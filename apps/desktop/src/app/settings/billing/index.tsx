@@ -34,6 +34,7 @@ import { StepUpInlineAction } from './inline-feedback'
 import { KeepGoingOnCreditsRow } from './keep-going-on-credits-row'
 import { externalActionLabel, openExternal } from './open-external'
 import { BillingPlansView } from './plans-view'
+import { SavantAccountSection } from './savant-account-section'
 import { createSimulatedBillingApi } from './simulated-api'
 import type { BillingStateResponse } from './types'
 import {
@@ -571,6 +572,8 @@ function BillingSettingsContent({
 
       {view.notice && <NoticeCard notice={view.notice} />}
 
+      <SavantAccountSection variant="classic" />
+
       <div className="@container mb-6">
         <div className="grid gap-3 @2xl:grid-cols-3">
           {view.summary.map(item => (
@@ -646,6 +649,7 @@ function RedesignBillingOverview({ accountRows, billing, view, onViewPlans }: Re
   return (
     <SettingsOverview>
       {view.notice && <NoticeCard inStack notice={view.notice} />}
+      <SavantAccountSection variant="redesign" />
       <SettingsGroup title={pages.account.planCredits}>
         <SettingsCard>
           {view.plan && <CurrentPlanRow onViewPlans={onViewPlans} plan={view.plan} />}

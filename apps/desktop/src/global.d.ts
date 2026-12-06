@@ -41,12 +41,12 @@ declare global {
       // Savant account (llmtrack panel). Sign-in lives in main: the session cookie never
       // reaches the renderer, and ensureKey returns a freshly created API key once.
       savantAuth?: {
-        account: () => Promise<{ message?: string; ok: boolean; user?: { email?: string; role?: string } | null }>
+        account: () => Promise<{ message?: string; ok: boolean; user?: { email?: string; name?: string; role?: string } | null }>
         ensureKey: () => Promise<{ hint?: string; key?: string; message?: string; ok: boolean; reused?: boolean }>
         login: (payload: { email: string; password: string }) => Promise<{
           message?: string
           ok: boolean
-          user?: { email?: string; role?: string } | null
+          user?: { email?: string; name?: string; role?: string } | null
         }>
         logout: () => Promise<{ ok: boolean }>
         openPanel: () => Promise<{ message?: string; ok: boolean }>
