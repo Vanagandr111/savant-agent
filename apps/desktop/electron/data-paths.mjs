@@ -40,19 +40,15 @@ export function resolveDesktopUserData(defaultPath, env = process.env) {
 
 export function resolveDesktopSavantHome({ home, env = process.env, platform = process.platform, directoryExists = () => false, readWindowsHome = () => null }) {
   const paths = platform === 'win32' ? path.win32 : path.posix
-  if (env.HERMES_HOME) {
-    return normalizeSavantHomeRoot(env.HERMES_HOME, paths)
+  // SAVANT_HOME is the only override. HERMES_HOME belongs to another product:
+  // honouring it would merge this app into that product's profile, gateways
+  // and API keys, which must stay separate.
+  if (env.SAVANT_HOME) {
+    return normalizeSavantHomeRoot(env.SAVANT_HOME, paths)
   }
   // Fresh-install rehearsals must not touch the real Savant home.
   if (env.HERMES_DESKTOP_USER_DATA_DIR) {
-    return paths.join(paths.resolve(env.HERMES_DESKTOP_USER_DATA_DIR), 'hermes-home')
-  }
-  if (platform === 'win32' && env.HERMES_HOME === undefined) {
-    // Explorer can miss setx changes. An explicit empty value opts out of that fallback.
-    const registryHome = readWindowsHome()
-    if (registryHome) {
-      return normalizeSavantHomeRoot(registryHome, paths)
-    }
+    return paths.join(paths.resolve(env.HERMES_DESKTOP_USER_DATA_DIR), 'savant-home')
   }
   // Savant keeps its own home. Another product's home (~/.hermes, %LOCALAPPDATA%\hermes)
   // is never adopted: its profiles, gateways and API keys belong to that product.
