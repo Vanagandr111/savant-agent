@@ -12,7 +12,7 @@ import {
 } from './registry'
 import type { BundledLocale, Locale } from './types'
 
-export const DEFAULT_LOCALE: BundledLocale = 'en'
+export const DEFAULT_LOCALE: BundledLocale = 'ru'
 
 export const LOCALE_OPTIONS = [
   {

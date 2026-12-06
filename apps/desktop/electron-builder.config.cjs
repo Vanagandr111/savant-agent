@@ -395,3 +395,17 @@ function windowsSigning() {
     }
   }
 }
+
+// The installer speaks Russian by default: the product ships to Russian users,
+// and NSIS otherwise picks the system UI language.
+Object.assign(module.exports, {
+  nsis: {
+    ...(module.exports.nsis || {}),
+    oneClick: true,
+    perMachine: false,
+    createDesktopShortcut: true,
+    runAfterFinish: true,
+    installerLanguages: ['ru_RU'],
+    language: '1049'
+  }
+})
