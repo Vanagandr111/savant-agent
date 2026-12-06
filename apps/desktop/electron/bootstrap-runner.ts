@@ -277,6 +277,14 @@ function downloadInstallScript(ref, destPath) {
             void 0
           }
 
+          // The packaged SHA belongs to the upstream history; this fork's
+          // repository does not carry it. Fall back to the default branch once.
+          if (ref !== 'main') {
+            downloadInstallScript('main', destPath).then(resolve, reject)
+
+            return
+          }
+
           reject(new Error(`Failed to download ${scriptName}: HTTP ${res.statusCode} from ${url}`))
 
           return
