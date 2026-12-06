@@ -27,9 +27,9 @@ export function platformDefaultSavantHome(home, env = process.env, platform = pr
   const suffix = env.HERMES_DATA_DIR_SUFFIX || ''
   if (platform === 'win32') {
     const base = (env.LOCALAPPDATA || '').trim() || path.win32.join(home, 'AppData', 'Local')
-    return path.win32.join(base, 'hermes') + suffix
+    return path.win32.join(base, 'Savant', 'home') + suffix
   }
-  return path.posix.join(home, '.hermes') + suffix
+  return path.posix.join(home, '.savant') + suffix
 }
 
 export function resolveDesktopUserData(defaultPath, env = process.env) {
@@ -54,13 +54,7 @@ export function resolveDesktopSavantHome({ home, env = process.env, platform = p
       return normalizeSavantHomeRoot(registryHome, paths)
     }
   }
-  const defaultHome = platformDefaultSavantHome(home, env, platform)
-  // Keep the legacy migration for ordinary installs, not isolated suffix runs.
-  if (platform === 'win32' && !env.HERMES_DATA_DIR_SUFFIX) {
-    const legacy = paths.join(home, '.hermes')
-    if (!directoryExists(defaultHome) && directoryExists(legacy)) {
-      return legacy
-    }
-  }
-  return defaultHome
+  // Savant keeps its own home. Another product's home (~/.hermes, %LOCALAPPDATA%\hermes)
+  // is never adopted: its profiles, gateways and API keys belong to that product.
+  return platformDefaultSavantHome(home, env, platform)
 }
