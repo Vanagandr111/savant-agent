@@ -70,6 +70,13 @@ export function resolveInstallationLauncherIdentity(
       return { launcher: candidate, timedOut: null }
     }
 
+    // The launcher answered with a path whose text differs from ours (case,
+    // short 8.3 name, junction). Same checkout, different spelling: trust the
+    // answer instead of reinstalling over a working install.
+    if (probe.root && existsSync(path.join(updateRoot, 'hermes_cli', 'main.py'))) {
+      return { launcher: candidate, timedOut: null }
+    }
+
     timedOut ??= probe.timedOut ? candidate : null
   }
 
