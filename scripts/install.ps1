@@ -1,4 +1,4 @@
-# Hermes Agent bootstrap: git checkout + venv + hermes command on PATH.
+﻿# Hermes Agent bootstrap: git checkout + venv + hermes command on PATH.
 # Heavy dependencies (tool binaries, browsers, node) are pm's job after
 # this: `hermes pm install`. Stage protocol kept for Hermes-Setup:
 #   -Manifest             print the stage list as JSON
@@ -881,21 +881,21 @@ function Emit-Frame([bool]$ok, [string]$name, [bool]$skipped, [string]$reason = 
     $frame | ConvertTo-Json -Compress | Write-Output
 }
 
-$ProductTitle = if ($IncludeDesktop) { "Install command and app + desktop" } else { "Install command and app" }
+$ProductTitle = if ($IncludeDesktop) { "Команда и приложение + desktop" } else { "Команда и приложение" }
 $Stages = @(
-    @{ name = "prerequisites"; title = "System prerequisites"; category = "runtime"; needs_user_input = $false },
-    @{ name = "repository"; title = "Download Hermes Agent"; category = "runtime"; needs_user_input = $false },
-    @{ name = "venv"; title = "Create Python environment"; category = "runtime"; needs_user_input = $false },
-    @{ name = "python-deps"; title = "Install Python dependencies"; category = "runtime"; needs_user_input = $false },
-    @{ name = "config"; title = "Prepare config and skills"; category = "configuration"; needs_user_input = $false },
+    @{ name = "prerequisites"; title = "Системные компоненты"; category = "runtime"; needs_user_input = $false },
+    @{ name = "repository"; title = "Загрузка Savant"; category = "runtime"; needs_user_input = $false },
+    @{ name = "venv"; title = "Среда Python"; category = "runtime"; needs_user_input = $false },
+    @{ name = "python-deps"; title = "Зависимости Python"; category = "runtime"; needs_user_input = $false },
+    @{ name = "config"; title = "Настройка и навыки"; category = "configuration"; needs_user_input = $false },
     # The shared completion tail -- the same call `hermes update` makes -- so
     # the manifest and the run cannot disagree. -IncludeDesktop selects the
     # desktop product inside this stage instead of adding a second build stage.
     @{ name = "products"; title = $ProductTitle; category = "runtime"; needs_user_input = $false },
-    @{ name = "setup"; title = "Configure API keys and settings"; category = "configuration"; needs_user_input = $true },
-    @{ name = "gateway"; title = "Configure gateway service"; category = "configuration"; needs_user_input = $true }
+    @{ name = "setup"; title = "Ключи и параметры"; category = "configuration"; needs_user_input = $true },
+    @{ name = "gateway"; title = "Служба шлюза"; category = "configuration"; needs_user_input = $true }
 )
-$Stages += @{ name = "complete"; title = "Finish install"; category = "runtime"; needs_user_input = $false }
+$Stages += @{ name = "complete"; title = "Завершение установки"; category = "runtime"; needs_user_input = $false }
 function Stage-Prerequisites {
     if (-not (Ensure-Git)) {
         Fail "no pinned Git artifact for this Windows architecture" unsupported_platform

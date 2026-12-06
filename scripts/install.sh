@@ -533,25 +533,25 @@ stage_names() {
 # "title|category|needs_user_input".
 products_record() {
     if [ "$INCLUDE_DESKTOP" = true ]; then
-        echo "Install command and app + desktop|runtime|false"
+        echo "Команда и приложение + desktop|runtime|false"
     else
-        echo "Install command and app|runtime|false"
+        echo "Команда и приложение|runtime|false"
     fi
 }
 
 # "$1" stage name -> its manifest record fields (title|category|needs_user_input).
 stage_record() {
     case "$1" in
-        prerequisites) echo "System prerequisites|runtime|false" ;;
-        repository)    echo "Download Hermes Agent|runtime|false" ;;
-        venv)          echo "Create Python environment|runtime|false" ;;
-        python-deps)   echo "Install Python dependencies|runtime|false" ;;
-        config)        echo "Prepare config and skills|configuration|false" ;;
+        prerequisites) echo "Системные компоненты|runtime|false" ;;
+        repository)    echo "Загрузка Savant|runtime|false" ;;
+        venv)          echo "Среда Python|runtime|false" ;;
+        python-deps)   echo "Зависимости Python|runtime|false" ;;
+        config)        echo "Настройка и навыки|configuration|false" ;;
         products)      products_record ;;
-        setup)         echo "Configure API keys and settings|configuration|true" ;;
-        gateway)       echo "Configure gateway service|configuration|true" ;;
+        setup)         echo "Ключи и параметры|configuration|true" ;;
+        gateway)       echo "Служба шлюза|configuration|true" ;;
         desktop)       echo "Build desktop app|runtime|false" ;;
-        complete)      echo "Finish install|runtime|false" ;;
+        complete)      echo "Завершение установки|runtime|false" ;;
     esac
 }
 
