@@ -18035,7 +18035,8 @@ ipcMain.handle('savant:ensure-key', async () => {
         syncSavantBillingAuth(persisted)
         return { hint: existing.key_hint ?? '', key: persisted, ok: true, reused: true }
       }
-      return { hint: existing.key_hint ?? '', ok: true, reused: true }
+      // The key exists on the server but this profile never stored it: mint a fresh one so the
+      // desktop keeps a local copy. The older key stays in the panel and is not deleted.
     }
     const models = await savantJson('/api/models')
     const catalogue: Array<{ id?: number; name?: string }> = models.body?.data ?? []
