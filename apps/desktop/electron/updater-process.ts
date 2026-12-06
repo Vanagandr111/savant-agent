@@ -64,7 +64,7 @@ export function resolveInstallationLauncherIdentity(
   let timedOut: string | null = null
 
   for (const candidate of realRoot ? historicalLauncherCandidates(updateRoot, isWindows, hermesHome) : []) {
-    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot)
+    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot, hermesHome)
 
     if (probe.root === realRoot) {
       return { launcher: candidate, timedOut: null }
@@ -184,7 +184,7 @@ export function discoverUserLauncherInstall(
   let timedOut: string | null = null
 
   for (const launcher of userBinLaunchers(isWindows, hermesHome)) {
-    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(launcher)
+    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(launcher, undefined, hermesHome)
 
     if (probe.root && existsSync(path.join(probe.root, 'hermes_cli', 'main.py'))) {
       return { found: { launcher, root: probe.root }, timedOut: null }
@@ -255,7 +255,7 @@ interface LauncherVersionProbe { command: string; args: string[]; options: Spawn
 // would hand an interpolated path to cmd.exe wholesale. Invoke cmd.exe
 // explicitly instead: a fixed argv, the path quoted verbatim and screened
 // for cmd metacharacters, and nothing else for the shell to interpret.
-function launcherVersionProbe(launcher: string, root?: string): LauncherVersionProbe | null {
+function launcherVersionProbe(launcher: string, root?: string, hermesHome?: string): LauncherVersionProbe | null {
   const viaCmd: boolean = process.platform === 'win32' && /\.cmd$/i.test(launcher)
 
   if (viaCmd && CMD_UNSAFE_PATH.test(launcher)) {
@@ -272,7 +272,14 @@ function launcherVersionProbe(launcher: string, root?: string): LauncherVersionP
       timeout: resolveProbeTimeoutMs(),
       windowsHide: true,
       windowsVerbatimArguments: viaCmd,
-      env: root ? { ...process.env, HERMES_INSTALL_ROOT: root } : process.env
+      // The launcher resolves its home from HERMES_HOME; without it a Savant
+      // checkout under %LOCALAPPDATA%\Savant\home reports another product's
+      // default root, the probe finds no install, and the app reinstalls.
+      env: {
+        ...process.env,
+        ...(hermesHome ? { HERMES_HOME: hermesHome } : {}),
+        ...(root ? { HERMES_INSTALL_ROOT: root } : {})
+      }
     }
   }
 }
@@ -288,9 +295,13 @@ interface LauncherDirectoryProbe {
   timedOut: boolean
 }
 
-function probeLauncherInstallDirectory(launcher: string, root?: string): LauncherDirectoryProbe {
+function probeLauncherInstallDirectory(
+  launcher: string,
+  root?: string,
+  hermesHome?: string
+): LauncherDirectoryProbe {
   try {
-    const probe: LauncherVersionProbe | null = launcherVersionProbe(launcher, root)
+    const probe: LauncherVersionProbe | null = launcherVersionProbe(launcher, root, hermesHome)
 
     if (!probe) {return { root: null, timedOut: false }}
     const result: SpawnSyncReturns<string> = spawnSync(probe.command, probe.args, { ...probe.options, encoding: 'utf8' })
