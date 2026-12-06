@@ -1473,11 +1473,11 @@ function Stage-Products {
 }
 
 function Set-LauncherUserPath([string]$binDir) {
+    # The user PATH is left alone on purpose. This product lives beside other
+    # installs that already publish their own commands; writing this folder in
+    # front of them would shadow those commands for every new console. The
+    # launchers stay reachable by their full path, and the app calls them that way.
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($userPath -notlike "*$binDir*") {
-        [Environment]::SetEnvironmentVariable("Path", "$binDir;$userPath", "User")
-        Write-Ok "added $binDir to your user PATH (new shells pick it up)"
-    }
     # The registry write only reaches shells started later. $env:Path is
     # process-wide, so prepending it here makes `hermes` resolve in the
     # caller's own window whenever this code runs in the caller's process

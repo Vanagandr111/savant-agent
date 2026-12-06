@@ -65,7 +65,7 @@ export const zhHantRedesign: RedesignOverlay = {
       agentsEmpty: '此對話中沒有作用中的子智慧體或背景程序。',
       subagentsHeader: (count: string) => `子智慧體（${count}）：`,
       subagentFallback: '子智慧體',
-      configFooter: '請在「設定」中變更，或在連線的機器上用 `hermes config edit` 編輯 config.yaml。',
+      configFooter: '請在「設定」中變更，或在連線的機器上用 `savant config edit` 編輯 config.yaml。',
       saveLegacyRefused:
         '未儲存：此機器無法匯出遮蔽、指定檔名或非 JSON 的副本。請更新 Savant，或不帶選項執行 /save，在連線的機器上寫入原始 JSON。',
       savedOnHost: (path: string) => `已儲存到連線的機器：${path}`,
@@ -890,7 +890,7 @@ export const zhHantRedesign: RedesignOverlay = {
     poolSlotTimeoutBody:
       '同時執行的智慧體過多，已達此電腦的上限。請在「設定」→「進階」中提高上限，或等待其中一個完成後重試。',
     handoff: {
-      timedOut: '等待 Savant 逾時。`hermes gateway` 是否正在執行？'
+      timedOut: '等待 Savant 逾時。`savant gateway` 是否正在執行？'
     },
     sessionUnavailable: '對話不可用',
     createSessionFailed: '無法建立新對話',
@@ -939,7 +939,7 @@ export const zhHantRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        '此機器上的 Savant 需要更新才能進行無對話設定。請在該機器上執行 hermes update，重新啟動 Savant，然後重試。你的對話保持不變。',
+        '此機器上的 Savant 需要更新才能進行無對話設定。請在該機器上執行 savant update，重新啟動 Savant，然後重試。你的對話保持不變。',
       intro: '完成幾項可選的偏好設定後，即可開始正常對話。設定過程不會建立對話。'
     },
     intro: {

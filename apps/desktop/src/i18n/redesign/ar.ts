@@ -58,7 +58,7 @@ export const arRedesign: RedesignOverlay = {
   promptNotices: {
     desktopCommands: {
       configFooter:
-        'غيّر الإعدادات من الإعدادات، أو حرّر config.yaml باستخدام `hermes config edit` على الجهاز الذي يشغّل Savant.',
+        'غيّر الإعدادات من الإعدادات، أو حرّر config.yaml باستخدام `savant config edit` على الجهاز الذي يشغّل Savant.',
       saveLegacyRefused:
         'لم يتم الحفظ: لا يستطيع Savant على هذا الجهاز تصدير نسخة منقّحة أو باسم محدد أو بغير JSON. حدّث Savant، أو شغّل /save دون خيارات لكتابة JSON خام على ذلك الجهاز.',
       savedOnHost: (path: string) => `تم الحفظ على الجهاز الذي يشغّل Savant: ${path}`,
@@ -680,7 +680,7 @@ export const arRedesign: RedesignOverlay = {
     poolSlotTimeoutBody:
       'يعمل عدد كبير جدًا من الوكلاء في وقت واحد بالنسبة إلى حد هذا الحاسوب. ارفع الحد من الإعدادات ← متقدم، أو انتظر حتى ينتهي أحدهم ثم أعد المحاولة.',
     handoff: {
-      timedOut: 'انتهت المهلة في انتظار Savant. هل `hermes gateway` قيد التشغيل؟'
+      timedOut: 'انتهت المهلة في انتظار Savant. هل `savant gateway` قيد التشغيل؟'
     },
     sessionUnavailable: 'المحادثة غير متاحة',
     createSessionFailed: 'فشل إنشاء محادثة جديدة',
@@ -719,7 +719,7 @@ export const arRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        'يحتاج Savant على هذا الجهاز إلى تحديث للإعداد دون محادثة. شغّل hermes update على ذلك الجهاز، وأعد تشغيل Savant، ثم أعد المحاولة. محادثاتك لم تتغير.'
+        'يحتاج Savant على هذا الجهاز إلى تحديث للإعداد دون محادثة. شغّل savant update على ذلك الجهاز، وأعد تشغيل Savant، ثم أعد المحاولة. محادثاتك لم تتغير.'
     },
     intro: {
       greeting: 'مرحبًا، أنا وكيلك.'

@@ -24,7 +24,7 @@ export const frDesktopCommands = {
   configHeader: 'Configuration (affichage, approbations, collage et voix ; le reste n’est pas affiché) :',
   configDefaults: '(valeurs par défaut)',
   configFooter:
-    'Modifiez les réglages dans Réglages, ou éditez config.yaml avec `hermes config edit` sur l’hôte de la passerelle.',
+    'Modifiez les réglages dans Réglages, ou éditez config.yaml avec `savant config edit` sur l’hôte de la passerelle.',
   historyHeader: (count: string) => `Historique de la conversation (${count} messages) :`,
   historyEmpty: 'Aucun message pour l’instant.',
   historyYou: 'Vous',

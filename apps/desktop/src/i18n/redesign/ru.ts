@@ -25,7 +25,7 @@ export const ruRedesign: RedesignOverlay = {
     },
     guide: {
       upgradeRequired:
-        'Для настройки без чата необходимо обновить Savant на этом компьютере. Выполните на нём hermes update, перезапустите Savant и повторите попытку. Ваши чаты не изменены.'
+        'Для настройки без чата необходимо обновить Savant на этом компьютере. Выполните на нём savant update, перезапустите Savant и повторите попытку. Ваши чаты не изменены.'
     }
   },
   common: {
@@ -80,7 +80,7 @@ export const ruRedesign: RedesignOverlay = {
     },
     desktopCommands: {
       configFooter:
-        'Меняйте настройки в «Настройках» или редактируйте config.yaml командой `hermes config edit` на подключённом компьютере.',
+        'Меняйте настройки в «Настройках» или редактируйте config.yaml командой `savant config edit` на подключённом компьютере.',
       historySavant: 'Агент',
       saveLegacyRefused:
         'Не сохранено: Savant на этом компьютере не умеет экспортировать скрытую, именованную или не-JSON копию. Обновите Savant или выполните /save без параметров, чтобы записать исходный JSON на подключённом компьютере.',
@@ -813,7 +813,7 @@ export const ruRedesign: RedesignOverlay = {
     poolSlotTimeoutBody:
       'Все слоты локальных бэкендов агентов заняты. Увеличьте лимит готовых бэкендов агентов в «Настройки» → «Дополнительно» или повторите попытку после освобождения неактивного бэкенда.',
     handoff: {
-      timedOut: 'Превышено время ожидания Savant. Выполняется ли `hermes gateway`?'
+      timedOut: 'Превышено время ожидания Savant. Выполняется ли `savant gateway`?'
     },
     sessionUnavailable: 'Чат недоступен',
     createSessionFailed: 'Не удалось создать новый чат',

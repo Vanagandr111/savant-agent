@@ -5,7 +5,7 @@ export const deFirstRun: FirstRunCopy = {
     title: 'Savant einrichten',
     resume: 'Einrichtung fortsetzen',
     upgradeRequired:
-      'Savant auf diesem Rechner benötigt ein Update für die Einrichtung ohne Sitzung. Führen Sie auf dem Rechner hermes update aus, starten Sie Savant neu und versuchen Sie es erneut. Ihre Chats bleiben unverändert.',
+      'Savant auf diesem Rechner benötigt ein Update für die Einrichtung ohne Sitzung. Führen Sie auf dem Rechner savant update aus, starten Sie Savant neu und versuchen Sie es erneut. Ihre Chats bleiben unverändert.',
     intro:
       'Ein paar optionale Einstellungen, dann Ihr normaler Chat. Die Einrichtung erstellt niemals eine Unterhaltung.',
     appearance: 'Darstellung',

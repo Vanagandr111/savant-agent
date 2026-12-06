@@ -94,7 +94,7 @@ export const deRedesign: RedesignOverlay = {
   promptNotices: {
     desktopCommands: {
       configFooter:
-        'Ändere Einstellungen unter Einstellungen oder bearbeite config.yaml mit `hermes config edit` auf dem verbundenen Rechner.',
+        'Ändere Einstellungen unter Einstellungen oder bearbeite config.yaml mit `savant config edit` auf dem verbundenen Rechner.',
       saveLegacyRefused:
         'Nicht gespeichert: Savant auf diesem Rechner kann keine geschwärzte, benannte oder Nicht-JSON-Kopie exportieren. Aktualisiere Savant oder führe /save ohne Optionen aus, um rohes JSON auf dem verbundenen Rechner zu schreiben.',
       savedOnHost: (path: string) => `Auf dem verbundenen Rechner gespeichert: ${path}`,
@@ -980,7 +980,7 @@ export const deRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        'Savant auf diesem Rechner benötigt ein Update für die Einrichtung ohne Chat. Führen Sie auf dem Rechner hermes update aus, starten Sie Savant neu und versuchen Sie es erneut. Ihre Chats bleiben unverändert.'
+        'Savant auf diesem Rechner benötigt ein Update für die Einrichtung ohne Chat. Führen Sie auf dem Rechner savant update aus, starten Sie Savant neu und versuchen Sie es erneut. Ihre Chats bleiben unverändert.'
     },
     intro: {
       greeting: 'Hallo, ich bin Ihr Agent.'

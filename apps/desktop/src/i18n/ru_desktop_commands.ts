@@ -23,7 +23,7 @@ export const ruDesktopCommands = {
   configHeader: 'Конфигурация (настройки отображения, подтверждений, вставки и голоса; остальное не показывается):',
   configDefaults: '(по умолчанию)',
   configFooter:
-    'Меняйте настройки в «Настройках» или редактируйте config.yaml командой `hermes config edit` на хосте шлюза.',
+    'Меняйте настройки в «Настройках» или редактируйте config.yaml командой `savant config edit` на хосте шлюза.',
   historyHeader: (count: string) => `История разговора (сообщений: ${count}):`,
   historyEmpty: 'Сообщений пока нет.',
   historyYou: 'Вы',

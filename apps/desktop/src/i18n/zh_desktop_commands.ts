@@ -21,7 +21,7 @@ export const zhDesktopCommands = {
   processesHeader: (count: string) => `后台进程（${count}）：`,
   configHeader: '配置（显示、审批、粘贴和语音设置；其他内容不显示）：',
   configDefaults: '（默认值）',
-  configFooter: '在“设置”中更改，或在网关主机上用 `hermes config edit` 编辑 config.yaml。',
+  configFooter: '在“设置”中更改，或在网关主机上用 `savant config edit` 编辑 config.yaml。',
   historyHeader: (count: string) => `对话历史（${count} 条消息）：`,
   historyEmpty: '还没有消息。',
   historyYou: '你',

@@ -122,7 +122,7 @@ const en: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `Runs on ${local ? 'this device' : owner}, including when this Desktop is closed. Only text is sent to agents on other computers.`,
     ownerCannotSeatPeers: place =>
-      `Savant on ${place} can’t seat agents from other computers yet. Update Savant there and run its gateway (hermes gateway run), then retry.`,
+      `Savant on ${place} can’t seat agents from other computers yet. Update Savant there and run its gateway (savant gateway run), then retry.`,
     peerGatewayChanged: place =>
       `${place} now runs a different Savant installation than this agent came from. Reconnect it, then retry.`,
     peerRouteMissing: 'A selected agent’s computer isn’t connected. Reconnect it, then retry.',
@@ -349,7 +349,7 @@ const ja: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `このデスクトップを閉じていても ${local ? 'このデバイス' : owner} で動作します。ほかのコンピューターのエージェントはテキストのみを受け取ります。`,
     ownerCannotSeatPeers: place =>
-      `${place} の Savant は、まだほかのコンピューターのエージェントを参加させられません。そこで Savant を更新し、ゲートウェイ（hermes gateway run）を実行してから、再試行してください。`,
+      `${place} の Savant は、まだほかのコンピューターのエージェントを参加させられません。そこで Savant を更新し、ゲートウェイ（savant gateway run）を実行してから、再試行してください。`,
     peerGatewayChanged: place =>
       `${place} は、このエージェントとは別の Savant インストールで動作しています。再接続してから、再試行してください。`,
     peerRouteMissing: '選択したエージェントのコンピューターが接続されていません。再接続してから、再試行してください。',
@@ -573,7 +573,7 @@ const zh: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `在 ${local ? '此设备' : owner} 上运行，即使此桌面端已关闭。其他电脑上的智能体仅接收文本。`,
     ownerCannotSeatPeers: place =>
-      `${place} 上的 Savant 暂时无法让其他电脑上的智能体加入。请在那里更新 Savant 并运行其网关（hermes gateway run），然后重试。`,
+      `${place} 上的 Savant 暂时无法让其他电脑上的智能体加入。请在那里更新 Savant 并运行其网关（savant gateway run），然后重试。`,
     peerGatewayChanged: place => `${place} 现在运行的 Savant 安装与此智能体来源的不同。请重新连接，然后重试。`,
     peerRouteMissing: '所选智能体的电脑未连接。请重新连接，然后重试。',
     pickBots: max => `选择 2–${max} 个智能体。`,
@@ -775,7 +775,7 @@ const zhHant: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `在 ${local ? '此裝置' : owner} 上執行，即使此桌面端已關閉。其他電腦上的智慧體僅接收文字。`,
     ownerCannotSeatPeers: place =>
-      `${place} 上的 Savant 暫時無法讓其他電腦上的智慧體加入。請在那裡更新 Savant 並執行其閘道（hermes gateway run），然後再試一次。`,
+      `${place} 上的 Savant 暫時無法讓其他電腦上的智慧體加入。請在那裡更新 Savant 並執行其閘道（savant gateway run），然後再試一次。`,
     peerGatewayChanged: place => `${place} 現在執行的 Savant 安裝與此智慧體來源的不同。請重新連線，然後再試一次。`,
     peerRouteMissing: '所選智慧體的電腦未連線。請重新連線，然後再試一次。',
     pickBots: max => `選擇 2–${max} 個智慧體。`,
@@ -961,7 +961,7 @@ const ar: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `تعمل على ${local ? 'هذا الجهاز' : owner} حتى عند إغلاق سطح المكتب هذا. تقبل الوكلاء على الأجهزة الأخرى النص فقط.`,
     ownerCannotSeatPeers: place =>
-      `لا يستطيع Savant على ${place} بعدُ ضمّ وكلاء من أجهزة أخرى. حدّث Savant هناك وشغّل بوابته (hermes gateway run)، ثم أعد المحاولة.`,
+      `لا يستطيع Savant على ${place} بعدُ ضمّ وكلاء من أجهزة أخرى. حدّث Savant هناك وشغّل بوابته (savant gateway run)، ثم أعد المحاولة.`,
     peerGatewayChanged: place =>
       `يعمل ${place} الآن بتثبيت Savant مختلف عن الذي جاء منه هذا الوكيل. أعد الاتصال به، ثم أعد المحاولة.`,
     peerRouteMissing: 'جهاز أحد الوكلاء المحددة غير متصل. أعد الاتصال به، ثم أعد المحاولة.',
@@ -1116,7 +1116,7 @@ const ru: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `Работает на ${local ? 'этом устройстве' : owner}, даже когда этот Desktop закрыт. На других компьютерах агенты принимают только текст.`,
     ownerCannotSeatPeers: place =>
-      `Savant на ${place} пока не может принимать агентов с других компьютеров. Обновите там Savant, запустите его шлюз (hermes gateway run) и повторите.`,
+      `Savant на ${place} пока не может принимать агентов с других компьютеров. Обновите там Savant, запустите его шлюз (savant gateway run) и повторите.`,
     peerGatewayChanged: place =>
       `На ${place} теперь работает другая установка Savant, не та, из которой этот агент. Переподключите его и повторите.`,
     peerRouteMissing: 'Компьютер одного из выбранных агентов не подключён. Переподключите его и повторите.',
@@ -1272,7 +1272,7 @@ const fr: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `Fonctionne sur ${local ? 'cet appareil' : owner}, même lorsque ce Desktop est fermé. Les agents des autres ordinateurs acceptent uniquement du texte.`,
     ownerCannotSeatPeers: place =>
-      `Savant sur ${place} ne peut pas encore accueillir de agents d’autres ordinateurs. Mettez-y Savant à jour et lancez sa passerelle (hermes gateway run), puis réessayez.`,
+      `Savant sur ${place} ne peut pas encore accueillir de agents d’autres ordinateurs. Mettez-y Savant à jour et lancez sa passerelle (savant gateway run), puis réessayez.`,
     peerGatewayChanged: place =>
       `${place} exécute maintenant une autre installation de Savant que celle de cet agent. Reconnectez-le, puis réessayez.`,
     peerRouteMissing: 'L’ordinateur d’un agent sélectionné n’est pas connecté. Reconnectez-le, puis réessayez.',
@@ -1430,7 +1430,7 @@ const de: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `Läuft auf ${local ? 'diesem Gerät' : owner}, auch wenn dieser Desktop geschlossen ist. Auf anderen Computern empfangen Agenten nur Text.`,
     ownerCannotSeatPeers: place =>
-      `Savant auf ${place} kann noch keine Agenten anderer Computer aufnehmen. Aktualisieren Sie Savant dort, starten Sie sein Gateway (hermes gateway run) und versuchen Sie es erneut.`,
+      `Savant auf ${place} kann noch keine Agenten anderer Computer aufnehmen. Aktualisieren Sie Savant dort, starten Sie sein Gateway (savant gateway run) und versuchen Sie es erneut.`,
     peerGatewayChanged: place =>
       `Auf ${place} läuft jetzt eine andere Savant-Installation als die, von der dieser Agent stammt. Verbinden Sie ihn neu und versuchen Sie es erneut.`,
     peerRouteMissing:
@@ -1586,7 +1586,7 @@ const es: BotsWording = {
     gatewayPeer: (owner, local = false) =>
       `Funciona en ${local ? 'este dispositivo' : owner}, incluso cuando este Desktop está cerrado. Los agentes de otros equipos solo reciben texto.`,
     ownerCannotSeatPeers: place =>
-      `Savant en ${place} todavía no puede incorporar agentes de otros equipos. Actualiza Savant allí, ejecuta su pasarela (hermes gateway run) y vuelve a intentarlo.`,
+      `Savant en ${place} todavía no puede incorporar agentes de otros equipos. Actualiza Savant allí, ejecuta su pasarela (savant gateway run) y vuelve a intentarlo.`,
     peerGatewayChanged: place =>
       `${place} ejecuta ahora otra instalación de Savant distinta de la de este agente. Vuelve a conectarlo y vuelve a intentarlo.`,
     peerRouteMissing:

@@ -22,7 +22,7 @@ export const zhHantDesktopCommands = {
   processesHeader: (count: string) => `背景程序（${count}）：`,
   configHeader: '設定（顯示、核准、貼上與語音設定；其他內容不顯示）：',
   configDefaults: '（預設值）',
-  configFooter: '請在「設定」中變更，或在閘道主機上用 `hermes config edit` 編輯 config.yaml。',
+  configFooter: '請在「設定」中變更，或在閘道主機上用 `savant config edit` 編輯 config.yaml。',
   historyHeader: (count: string) => `對話紀錄（${count} 則訊息）：`,
   historyEmpty: '還沒有訊息。',
   historyYou: '你',

@@ -5,7 +5,7 @@ export const frFirstRun: FirstRunCopy = {
     title: 'Configurer Savant',
     resume: 'Reprendre la configuration',
     upgradeRequired:
-      'Savant sur cet ordinateur doit être mis à jour pour la configuration sans session. Sur cet ordinateur, exécutez hermes update, redémarrez Savant, puis réessayez. Vos conversations restent inchangées.',
+      'Savant sur cet ordinateur doit être mis à jour pour la configuration sans session. Sur cet ordinateur, exécutez savant update, redémarrez Savant, puis réessayez. Vos conversations restent inchangées.',
     intro:
       'Quelques préférences facultatives, puis votre chat habituel. La configuration ne crée jamais de conversation.',
     appearance: 'Apparence',

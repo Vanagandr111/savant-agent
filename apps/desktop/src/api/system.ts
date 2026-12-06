@@ -266,7 +266,7 @@ export function getElevenLabsVoices(profile?: ProfileScope): Promise<ElevenLabsV
 }
 
 // ---------------------------------------------------------------------------
-// Maintenance operations (parity with `hermes doctor` / `hermes security
+// Maintenance operations (parity with `savant doctor` / `hermes security
 // audit` / `hermes backup` / `hermes debug share` and the dashboard System
 // page). All except debug share are spawn-based background actions tailed via
 // getActionStatus().

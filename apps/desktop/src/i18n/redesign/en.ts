@@ -33,7 +33,7 @@ export const enRedesign: RedesignOverlay = {
     },
     guide: {
       upgradeRequired:
-        'Savant on this machine needs an update for chatless setup. On that machine, run hermes update, restart Savant, then retry. Your chats are unchanged.'
+        'Savant on this machine needs an update for chatless setup. On that machine, run savant update, restart Savant, then retry. Your chats are unchanged.'
     }
   },
   connectors: {
@@ -133,7 +133,7 @@ export const enRedesign: RedesignOverlay = {
     },
     desktopCommands: {
       configFooter:
-        'Change settings in Settings, or edit config.yaml with `hermes config edit` on the machine running Savant.',
+        'Change settings in Settings, or edit config.yaml with `savant config edit` on the machine running Savant.',
       historySavant: 'Agent',
       saveLegacyRefused:
         'Not saved: Savant on this machine cannot export a redacted, named or non-JSON copy. Update Savant, or run /save with no options to write raw JSON on that machine.',
@@ -223,7 +223,7 @@ export const enRedesign: RedesignOverlay = {
         'One file with everything: every agent, settings, memory, skills, routines, chat history and keys. Keep it private.',
       replaces: ['Memory', 'Persona', 'Skills', 'Conversations', 'Routines', 'Settings', 'API keys and logins'],
       gatewayDown: agent =>
-        `The files arrived, but ${agent} did not start again, so its bots and routines are not running. Restart it from the Savant Cloud portal, or run \`hermes gateway start\` on it.`
+        `The files arrived, but ${agent} did not start again, so its bots and routines are not running. Restart it from the Savant Cloud portal, or run \`savant gateway start\` on it.`
     },
     vault: {
       otpHint:

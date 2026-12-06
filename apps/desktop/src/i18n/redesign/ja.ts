@@ -65,7 +65,7 @@ export const jaRedesign: RedesignOverlay = {
   promptNotices: {
     desktopCommands: {
       configFooter:
-        '設定画面で変更するか、接続先のマシンで `hermes config edit` を使って config.yaml を編集してください。',
+        '設定画面で変更するか、接続先のマシンで `savant config edit` を使って config.yaml を編集してください。',
       saveLegacyRefused:
         '保存されませんでした: このマシンは秘匿化・ファイル名指定・JSON 以外のコピーを書き出せません。Savant を更新するか、オプションなしで /save を実行して接続先のマシンに生の JSON を書き込んでください。',
       savedOnHost: (path: string) => `接続先のマシンに保存しました: ${path}`,
@@ -728,7 +728,7 @@ export const jaRedesign: RedesignOverlay = {
     poolSlotTimeoutBody:
       'すべてのローカルエージェントのバックエンドスロットが使用中です。「設定」→「詳細設定」で待機状態に保つエージェントのバックエンド数を増やすか、アイドル状態のバックエンドが解放された後に再試行してください。',
     handoff: {
-      timedOut: 'Savant の待機がタイムアウトしました。`hermes gateway` は起動していますか？'
+      timedOut: 'Savant の待機がタイムアウトしました。`savant gateway` は起動していますか？'
     },
     sessionUnavailable: 'チャットが利用できません',
     createSessionFailed: '新しいチャットを作成できませんでした',
@@ -774,7 +774,7 @@ export const jaRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        'チャットなしのセットアップには、このマシン上の Savant の更新が必要です。そのマシンで hermes update を実行し、Savant を再起動してから再試行してください。チャットは変更されません。'
+        'チャットなしのセットアップには、このマシン上の Savant の更新が必要です。そのマシンで savant update を実行し、Savant を再起動してから再試行してください。チャットは変更されません。'
     },
     intro: {
       greeting: 'こんにちは、あなたのエージェントです。'

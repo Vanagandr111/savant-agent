@@ -136,13 +136,13 @@ export const BROWSER_BRIDGE_STUBS = {
   },
   updates: {
     apply: async () => ({
-      command: 'hermes update',
+      command: 'savant update',
       manual: true,
-      message: 'Run `hermes update` on the server host',
+      message: 'Run `savant update` on the server host',
       ok: false
     }),
     check: async () => ({
-      message: 'Use `hermes update` on the server host',
+      message: 'Use `savant update` on the server host',
       reason: 'browser-hosted',
       supported: false
     }),

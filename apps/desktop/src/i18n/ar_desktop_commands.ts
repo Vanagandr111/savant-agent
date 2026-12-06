@@ -22,7 +22,7 @@ export const arDesktopCommands = {
   processesHeader: (count: string) => `عمليات في الخلفية (${count}):`,
   configHeader: 'الإعدادات (العرض والموافقات واللصق والصوت فقط؛ لا يُعرض أي شيء آخر):',
   configDefaults: '(القيم الافتراضية)',
-  configFooter: 'غيّر الإعدادات من الإعدادات، أو حرّر config.yaml باستخدام `hermes config edit` على مضيف البوابة.',
+  configFooter: 'غيّر الإعدادات من الإعدادات، أو حرّر config.yaml باستخدام `savant config edit` على مضيف البوابة.',
   historyHeader: (count: string) => `سجل المحادثة (${count} رسالة):`,
   historyEmpty: 'لا توجد رسائل بعد.',
   historyYou: 'أنت',

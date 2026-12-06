@@ -24,7 +24,7 @@ export const deDesktopCommands = {
   configHeader: 'Konfiguration (Anzeige, Freigaben, Einfügen und Sprache; alles andere wird nicht angezeigt):',
   configDefaults: '(Standardwerte)',
   configFooter:
-    'Ändere Einstellungen unter Einstellungen oder bearbeite config.yaml mit `hermes config edit` auf dem Gateway-Host.',
+    'Ändere Einstellungen unter Einstellungen oder bearbeite config.yaml mit `savant config edit` auf dem Gateway-Host.',
   historyHeader: (count: string) => `Gesprächsverlauf (${count} Nachrichten):`,
   historyEmpty: 'Noch keine Nachrichten.',
   historyYou: 'Du',

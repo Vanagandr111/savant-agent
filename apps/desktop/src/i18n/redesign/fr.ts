@@ -23,7 +23,7 @@ export const frRedesign: RedesignOverlay = {
     },
     guide: {
       upgradeRequired:
-        'Savant sur cette machine doit être mis à jour pour la configuration sans discussion. Sur cette machine, exécutez hermes update, redémarrez Savant, puis réessayez. Vos discussions restent inchangées.'
+        'Savant sur cette machine doit être mis à jour pour la configuration sans discussion. Sur cette machine, exécutez savant update, redémarrez Savant, puis réessayez. Vos discussions restent inchangées.'
     }
   },
   connectors: {
@@ -113,7 +113,7 @@ export const frRedesign: RedesignOverlay = {
     },
     desktopCommands: {
       configFooter:
-        'Modifiez les réglages dans Réglages, ou éditez config.yaml avec `hermes config edit` sur la machine qui exécute Savant.',
+        'Modifiez les réglages dans Réglages, ou éditez config.yaml avec `savant config edit` sur la machine qui exécute Savant.',
       saveLegacyRefused:
         'Non enregistré : Savant sur cette machine ne peut pas exporter de copie expurgée, nommée ou autre que JSON. Mettez à jour Savant, ou lancez /save sans option pour écrire le JSON brut sur cette machine.',
       savedOnHost: (path: string) => `Enregistré sur la machine qui exécute Savant : ${path}`,

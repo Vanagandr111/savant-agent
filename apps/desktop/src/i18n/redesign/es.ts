@@ -84,7 +84,7 @@ export const esRedesign: RedesignOverlay = {
   promptNotices: {
     desktopCommands: {
       configFooter:
-        'Cambia los ajustes en Ajustes, o edita config.yaml con `hermes config edit` en la máquina conectada.',
+        'Cambia los ajustes en Ajustes, o edita config.yaml con `savant config edit` en la máquina conectada.',
       saveLegacyRefused:
         'No guardado: Savant en esta máquina no puede exportar una copia censurada, con nombre o que no sea JSON. Actualiza Savant o ejecuta /save sin opciones para escribir el JSON sin procesar en la máquina conectada.',
       savedOnHost: (path: string) => `Guardado en la máquina conectada: ${path}`,
@@ -948,7 +948,7 @@ export const esRedesign: RedesignOverlay = {
   firstRun: {
     guide: {
       upgradeRequired:
-        'Savant en esta máquina necesita una actualización para configurar sin chat. Ejecuta hermes update en esa máquina, reinicia Savant y vuelve a intentarlo. Tus chats no han cambiado.'
+        'Savant en esta máquina necesita una actualización para configurar sin chat. Ejecuta savant update en esa máquina, reinicia Savant y vuelve a intentarlo. Tus chats no han cambiado.'
     },
     intro: {
       greeting: 'Hola, soy tu agente.'
