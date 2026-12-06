@@ -147,6 +147,14 @@ module.exports = {
       from: 'build/install-stamp.json',
       to: 'install-stamp.json'
     },
+    {
+      from: '../../LICENSE',
+      to: 'LICENSE'
+    },
+    {
+      from: '../../NOTICE.md',
+      to: 'NOTICE.md'
+    },
     ...(['bundled', 'store'].includes(process.env.HERMES_DESKTOP_VARIANT || '')
       ? [{ from: 'build/agent-payload', to: 'agent-payload' }]
       : []),
