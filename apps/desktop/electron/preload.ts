@@ -61,6 +61,11 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     openPanel: () => ipcRenderer.invoke('savant:open-panel'),
     logout: () => ipcRenderer.invoke('savant:logout')
   },
+  // Desktop updates from our own feed: check returns {available,current,version,url}, install downloads and runs it.
+  savantUpdate: {
+    check: () => ipcRenderer.invoke('savant:update-check'),
+    install: payload => ipcRenderer.invoke('savant:update-install', payload)
+  },
   getConnection: (profile, opts) => ipcRenderer.invoke('hermes:connection', profile, opts),
   // Loopback origin that hosts YouTube's player for the file:// renderer.
   getEmbedHostOrigin: () => ipcRenderer.invoke('hermes:embed-host:origin'),

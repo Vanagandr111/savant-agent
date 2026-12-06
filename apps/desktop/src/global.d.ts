@@ -51,6 +51,17 @@ declare global {
         logout: () => Promise<{ ok: boolean }>
         openPanel: () => Promise<{ message?: string; ok: boolean }>
       }
+      savantUpdate?: {
+        check: () => Promise<{
+          available: boolean
+          current: string
+          version?: string
+          url?: string
+          notes?: string
+          error?: string
+        }>
+        install: (payload: { url?: string; version?: string }) => Promise<{ ok: boolean; file?: string; error?: string }>
+      }
       getConnection: (profile?: string | null) => Promise<SavantConnection>
       // Registry-scoped backend resolution: dial (connectionId, profile). An
       // empty/local connectionId delegates to the legacy getConnection path.

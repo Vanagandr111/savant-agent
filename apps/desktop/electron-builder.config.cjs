@@ -113,7 +113,9 @@ module.exports = {
     : [
         publicUrl
           ? { provider: 'generic', url: publicUrl, channel }
-          : { provider: 'github', owner, repo, channel }
+          : process.env.SAVANT_UPDATE_URL
+            ? { provider: 'generic', url: feedContract.feedBaseUrl(process.env.SAVANT_UPDATE_URL), channel }
+            : { provider: 'github', owner, repo, channel }
       ],
   extraMetadata: {
     name: appNamePascal,
@@ -261,7 +263,7 @@ module.exports = {
   win: {
     executableName: windowsExecutableName,
     legalTrademarks: displayName,
-    target: ['msix'],
+    target: ['nsis'],
     // The updaters' relaunch waiter is PowerShell run outside the package. The
     // sealed payload's snapshot omits scripts/, so it ships as a resource
     // (RELAUNCH_WAITER_SCRIPT in electron/updater/relaunch-waiter.ts).

@@ -88,9 +88,9 @@ const identity = {
           // validated + re-signed by the Store on submission. Canary builds use
           // a distinct non-production identity name so a staged canary bundle
           // can never pass for a stable Partner Center submission.
-          identityName: canary ? 'NousResearchInc.HermesAgentCanary' : 'NousResearchInc.HermesAgent',
+          identityName: canary ? 'Savant.SavantAgentCanary' : 'Savant.SavantAgent',
           publisher: 'CN=EE6D86E4-606F-4E38-B940-AD7248C9D519',
-          publisherDisplayName: 'Nous Research Inc.'
+          publisherDisplayName: 'Savant'
         }
       }
     : {})

@@ -17744,9 +17744,26 @@ const readSavedKey = (): string => {
   }
 }
 
-const saveKey = (key: string): void => {
+type SavantSavedAccount = { key: string; email?: string; name?: string; role?: string }
+
+const readSavedAccount = (): SavantSavedAccount | null => {
   try {
-    fs.writeFileSync(savantKeyFile(), JSON.stringify({ key }), { mode: 0o600 })
+    const parsed = JSON.parse(fs.readFileSync(savantKeyFile(), 'utf8'))
+    if (typeof parsed?.key !== 'string') return null
+    return {
+      key: parsed.key,
+      email: typeof parsed.email === 'string' ? parsed.email : undefined,
+      name: typeof parsed.name === 'string' ? parsed.name : undefined,
+      role: typeof parsed.role === 'string' ? parsed.role : undefined
+    }
+  } catch {
+    return null
+  }
+}
+
+const saveKey = (key: string, account?: { email?: string; name?: string; role?: string }): void => {
+  try {
+    fs.writeFileSync(savantKeyFile(), JSON.stringify({ key, ...account }), { mode: 0o600 })
   } catch {
     // A read-only profile simply re-asks on the next launch; never block sign-in on it.
   }
@@ -17796,6 +17813,116 @@ const savantJson = async (
   return { body, status: response.status }
 }
 
+// ─── Savant update feed ─────────────────────────────────────────────────
+// Windows sideload builds carry no App Installer certificate, so the app reads its own feed
+// (latest.json on the update host) and runs the NSIS installer itself.
+const SAVANT_UPDATE_FEED = process.env.SAVANT_UPDATE_FEED || 'https://savant.subagent.bond/updates/latest.json'
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(part => Number.parseInt(part, 10) || 0)
+  const pb = b.split('.').map(part => Number.parseInt(part, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const delta = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (delta !== 0) return delta > 0 ? 1 : -1
+  }
+  return 0
+}
+
+type SavantUpdateInfo = {
+  available: boolean
+  current: string
+  version?: string
+  url?: string
+  notes?: string
+  error?: string
+}
+
+async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
+  const current = app.getVersion()
+  try {
+    const response = await fetch(SAVANT_UPDATE_FEED, { headers: { 'cache-control': 'no-cache' } })
+    if (!response.ok) return { available: false, current, error: `HTTP ${response.status}` }
+    const feed = (await response.json()) as { version?: string; url?: string; notes?: string }
+    if (!feed.version || !feed.url) return { available: false, current, error: 'bad feed' }
+    return {
+      available: compareVersions(feed.version, current) > 0,
+      current,
+      version: feed.version,
+      url: feed.url,
+      notes: feed.notes
+    }
+  } catch (error) {
+    return { available: false, current, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+async function savantDownloadUpdate(url: string, version: string): Promise<string> {
+  const dir = path.join(app.getPath('temp'), 'savant-update')
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, `Savant-${version}-setup.exe`)
+  const part = `${file}.part`
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(part)
+    https
+      .get(url, { headers: { 'user-agent': `Savant-Updater/${app.getVersion()}` } }, response => {
+        if (response.statusCode !== 200) {
+          out.close()
+          reject(new Error(`HTTP ${response.statusCode}`))
+          return
+        }
+        response.pipe(out)
+        out.on('finish', () => out.close(() => resolve()))
+      })
+      .on('error', error => {
+        out.close()
+        reject(error)
+      })
+  })
+  fs.renameSync(part, file)
+  return file
+}
+
+async function savantPromptUpdate(): Promise<void> {
+  if (!app.isPackaged) return
+  const info = await savantCheckUpdate()
+  if (!info.available || !info.url) return
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    buttons: ['Установить', 'Позже'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Обновление Savant',
+    message: `Доступна версия ${info.version}`,
+    detail: `У вас ${info.current}. Скачать обновление и установить его сейчас?`
+  })
+  if (response !== 0) return
+  try {
+    const file = await savantDownloadUpdate(info.url, info.version || 'update')
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+    setTimeout(() => app.quit(), 3000)
+  } catch (error) {
+    await dialog.showMessageBox({
+      type: 'error',
+      title: 'Обновление Savant',
+      message: 'Не удалось скачать обновление',
+      detail: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
+ipcMain.handle('savant:update-check', async () => savantCheckUpdate())
+ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; version?: string } = {}) => {
+  if (!payload?.url) return { ok: false, error: 'no url' }
+  try {
+    const file = await savantDownloadUpdate(payload.url, payload.version || 'update')
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+    setTimeout(() => app.quit(), 3000)
+    return { ok: true, file }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
 ipcMain.handle('savant:login', async (_event, payload: { email?: string; password?: string }) => {
   const email = (payload?.email ?? '').trim()
   const password = payload?.password ?? ''
@@ -17824,6 +17951,11 @@ ipcMain.handle('savant:login', async (_event, payload: { email?: string; passwor
     const body = await response.json().catch(() => null)
     const persisted = readSavedKey()
     if (persisted) {
+      saveKey(persisted, {
+        email: body?.user?.email,
+        name: body?.user?.name,
+        role: body?.user?.role
+      })
       syncSavantBillingAuth(persisted)
     }
     return { ok: Boolean(session), user: body?.user ?? null }
@@ -17850,6 +17982,17 @@ ipcMain.handle('savant:logout', async () => {
 
 ipcMain.handle('savant:account', async () => {
   if (!savantSessionCookie) {
+    // The session cookie lives in memory only; a saved key still means the account is connected.
+    const saved = readSavedAccount()
+    if (saved) {
+      syncSavantBillingAuth(saved.key)
+      return {
+        ok: true,
+        offline: true,
+        user: { email: saved.email, name: saved.name, role: saved.role },
+        hint: `${saved.key.slice(0, 3)}...${saved.key.slice(-4)}`
+      }
+    }
     return { message: 'Нет входа.', ok: false }
   }
   try {
@@ -17865,6 +18008,11 @@ ipcMain.handle('savant:account', async () => {
 })
 
 ipcMain.handle('savant:ensure-key', async () => {
+  const early = readSavedKey()
+  if (!savantSessionCookie && early) {
+    syncSavantBillingAuth(early)
+    return { key: early, ok: true, reused: true, saved: true }
+  }
   if (!savantSessionCookie) {
     return { message: 'Сначала войдите в аккаунт.', ok: false }
   }
@@ -17912,4 +18060,11 @@ ipcMain.handle('savant:ensure-key', async () => {
   } catch (error) {
     return { message: `Нет связи с сервером: ${error instanceof Error ? error.message : 'network'}`, ok: false }
   }
+})
+
+// Check our own update feed once the app is up; the dialog offers download and install.
+void app.whenReady().then(() => {
+  setTimeout(() => {
+    void savantPromptUpdate()
+  }, 15000)
 })
