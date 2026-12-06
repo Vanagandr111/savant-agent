@@ -37,6 +37,7 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
   const [accountUser, setAccountUser] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const [connected, setConnected] = useState('')
+  const [manualKey, setManualKey] = useState(false)
   const [model, setModel] = useState('')
   const [needsModel, setNeedsModel] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -146,6 +147,7 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
         return
       }
 
+      setManualKey(true)
       setError(`Ключ для аккаунта уже создан. Вставьте его в поле ниже: ${provision.hint ?? ''}`)
     } finally {
       setAccountBusy(false)
@@ -167,6 +169,7 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
       return
     }
 
+    setManualKey(true)
     setError('Создайте ключ в панели: Ключи → Создать, затем вставьте его ниже.')
   }
 
@@ -240,48 +243,56 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
           Открыть в браузере
         </Button>
 
-        <div className="my-4 flex items-center gap-2">
-          <span className="h-px flex-1 bg-border" />
-          <span className="text-[11px] text-muted-foreground">или ключ из личного кабинета</span>
-          <span className="h-px flex-1 bg-border" />
-        </div>
+        {error ? <p className="mt-3 text-xs text-destructive">{error}</p> : null}
 
-        <label className="block text-xs font-medium" htmlFor="savant-key">
-          Ключ доступа
-        </label>
-        <Input
-          className="mt-1 w-full"
-          id="savant-key"
-          onChange={event => setApiKey(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter') {
-              void submit()
-            }
-          }}
-          placeholder="sk-…"
-          value={apiKey}
-        />
-
-        {needsModel ? (
+        {/* A signed-in account receives its key from the panel, so the manual key
+            entry disappears after a successful sign-in. It stays available when
+            the panel could not hand a key over, or when the user chose the
+            browser path instead of the account form. */}
+        {accountUser && !manualKey ? null : (
           <>
-            <label className="mt-3 block text-xs font-medium" htmlFor="savant-model">
-              Модель
+            <div className="my-4 flex items-center gap-2">
+              <span className="h-px flex-1 bg-border" />
+              <span className="text-[11px] text-muted-foreground">или ключ из личного кабинета</span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+
+            <label className="block text-xs font-medium" htmlFor="savant-key">
+              Ключ доступа
             </label>
             <Input
               className="mt-1 w-full"
-              id="savant-model"
-              onChange={event => setModel(event.target.value)}
-              placeholder="имя модели"
-              value={model}
+              id="savant-key"
+              onChange={event => setApiKey(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  void submit()
+                }
+              }}
+              placeholder="sk-…"
+              value={apiKey}
             />
+
+            {needsModel ? (
+              <>
+                <label className="mt-3 block text-xs font-medium" htmlFor="savant-model">
+                  Модель
+                </label>
+                <Input
+                  className="mt-1 w-full"
+                  id="savant-model"
+                  onChange={event => setModel(event.target.value)}
+                  placeholder="имя модели"
+                  value={model}
+                />
+              </>
+            ) : null}
+
+            <Button className="mt-4 w-full" disabled={!apiKey.trim() || busy} onClick={() => void submit()}>
+              {busy ? 'Подключаю…' : 'Подключить по ключу'}
+            </Button>
           </>
-        ) : null}
-
-        {error ? <p className="mt-3 text-xs text-destructive">{error}</p> : null}
-
-        <Button className="mt-4 w-full" disabled={!apiKey.trim() || busy} onClick={() => void submit()}>
-          {busy ? 'Подключаю…' : 'Подключить по ключу'}
-        </Button>
+        )}
 
         <p className="mt-3 text-[11px] text-muted-foreground">Шлюз: {GATEWAY_BASE_URL}</p>
       </div>
