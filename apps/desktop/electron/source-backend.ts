@@ -83,7 +83,7 @@ export async function resolveSourceInstallationBackend(
   // The launcher sits beside the checkout it serves, so its presence already
   // proves the install. Probing such a launcher can stall a cold start for
   // minutes and made the app reinstall over a working checkout.
-  if (identity.trusted) {
+  if (identity.launcher && existsSync(path.join(root, 'hermes_cli', 'main.py'))) {
     return backend
   }
 
