@@ -15,7 +15,7 @@
 
 import {
   JsonRpcGatewayClient,
-  buildHermesWebSocketUrl,
+  buildSavantWebSocketUrl,
   type ConnectionState,
   type GatewayEvent,
   type GatewayEventName,
@@ -53,7 +53,7 @@ export class GatewayClient extends JsonRpcGatewayClient {
     }
 
     await super.connect(
-      buildHermesWebSocketUrl({
+      buildSavantWebSocketUrl({
         authParam,
         basePath: HERMES_BASE_PATH,
         path: "/api/ws",

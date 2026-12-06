@@ -1,5 +1,5 @@
 import {
-  buildHermesWebSocketUrl,
+  buildSavantWebSocketUrl,
   type ModelOptionProvider,
   type ModelOptionsResult,
 } from "@hermes/shared";
@@ -361,7 +361,7 @@ export async function buildWsUrl(
 ): Promise<string> {
   const profile = getManagementProfile(); // a plugin socket names it as its REST calls do (PLG-3)
   if (profile && path.startsWith("/api/plugins/") && !params?.profile) params = { ...params, profile };
-  return buildHermesWebSocketUrl({ authParam: await buildWsAuthParam(), basePath: BASE, params, path });
+  return buildSavantWebSocketUrl({ authParam: await buildWsAuthParam(), basePath: BASE, params, path });
 }
 
 /** Build a ``?profile=<name>`` query suffix, or "" when unset.
