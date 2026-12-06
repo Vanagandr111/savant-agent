@@ -94,8 +94,13 @@ export async function resolveSourceInstallationBackend(
 
     return backend
   } catch (err) {
-    // A definitive failure (ENOENT, non-zero exit) proves the install is unusable.
-    if (!isTimeoutError(err) || options.onProbeTimeout !== 'accept') {
+    const code: string | undefined = (err as NodeJS.ErrnoException | undefined)?.code
+    options.log?.(`[bootstrap] --version probe for ${root} failed: ${code ?? String(err)}`)
+
+    // A missing launcher is the only answer that proves the install unusable.
+    // Other failures (a non-zero exit, a stalled cold start) must not send the
+    // app back to the installer over a checkout that is already on disk.
+    if (code === 'ENOENT' || (isTimeoutError(err) && options.onProbeTimeout !== 'accept')) {
       return null
     }
 
