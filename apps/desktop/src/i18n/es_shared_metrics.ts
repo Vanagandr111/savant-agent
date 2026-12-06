@@ -1,0 +1,32 @@
+export const esSharedMetrics = {
+  consentTitle: '¿Compartir estadísticas de uso?',
+  dialogTitle: 'Estadísticas de uso',
+  consentBody:
+    'Savant puede contar cómo lo usas: duración de las sesiones, qué modelos y herramientas se ejecutan y cuándo algo falla. Nunca registra tus mensajes, archivos, rutas ni textos de error.',
+  whatIsCollected: 'Qué se cuenta',
+  collectedActivity: 'Sesiones: duración, resultado, tipo de error, tiempo activo por día',
+  collectedModels: 'Modelos: cuáles, totales de tokens',
+  collectedNames: 'Funciones: herramientas integradas, comandos, áreas de la app y ajustes usados o desactivados',
+  collectedMilestones:
+    'Configuración: qué pasos se completaron, conexiones con proveedores, cuántos skills, plugins y tareas',
+  collectedReliability:
+    'Estado de la app: fallos, velocidad de inicio y de respuesta, actualizaciones, conexiones de mensajería',
+  collectedUsage:
+    'Calidad del agente: ediciones fallidas, llamadas a herramientas rotas, bucles atascados, coste por tarea',
+  collectedMachine: 'Equipo: sistema operativo, rango de RAM, tipo de GPU, versión de Savant, uso de modelos locales',
+  sending:
+    'Si compartes, Savant envía las estadísticas a Savant agent una vez al día con un ID aleatorio para este perfil. Salvo un aviso único de que Savant se instaló, las estadísticas de antes de aceptar nunca se envían. Puedes cambiarlo cuando quieras en Configuración.',
+  readDocs: 'Leer todos los detalles',
+  share: 'Compartir con Savant agent',
+  off: 'No, gracias',
+  saveFailed: 'No se pudo guardar tu elección',
+  sendLabel: 'Compartir estadísticas de uso con Savant agent',
+  sendDesc:
+    'Solo recuentos, enviados una vez al día con un ID aleatorio para este perfil. Nunca tus mensajes, archivos, rutas ni textos de error.',
+  unavailable: 'Actualiza el backend de Savant para cambiar este ajuste.',
+  stripBody: 'Solo recuentos. Nunca tus mensajes ni archivos.',
+  stripReaskBody:
+    'Te lo preguntamos de nuevo: una versión anterior podía guardar «No, gracias» antes de que vieras esta pregunta.',
+  stripChoices: { share: 'Compartir con Savant agent', off: 'No, gracias' },
+  stripDetails: 'Detalles'
+}
