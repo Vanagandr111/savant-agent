@@ -112,15 +112,6 @@ function ClassicOverlayTitlebar({
       )}
       <div className="pointer-events-auto absolute right-[var(--titlebar-tools-right,0.75rem)] top-[calc(0.1875rem+var(--titlebar-height)/2)] flex -translate-y-1/2 items-center gap-1.5 [-webkit-app-region:no-drag]">
         {titlebarActions}
-        <Button
-          aria-label={closeLabel}
-          className="text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground"
-          onClick={onClose}
-          size="icon-titlebar"
-          variant="ghost"
-        >
-          <TitlebarIcon name="close" />
-        </Button>
       </div>
     </div>
   )
@@ -171,18 +162,6 @@ function PortalOverlayChrome({
           data-slot="overlay-chrome-end"
         >
           {titlebarActions}
-          {!hideClose && (
-            <Button
-              aria-label={closeLabel}
-              className="portal-chrome-button"
-              onClick={onClose}
-              size="icon-titlebar"
-              type="button"
-              variant="ghost"
-            >
-              <TitlebarIcon name="close" />
-            </Button>
-          )}
         </div>
       )}
       {edgeBadge && (
