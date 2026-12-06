@@ -408,9 +408,11 @@ def _install_defaults_for_homes(
     if _entries_out is not None:
         _entries_out[:] = resolved_entries
     if homes and _live_catalog_unreachable():  # an expired offline cache has none or just failed HTTP
-        # Offline: the in-tree defaults still install, but one the live catalog added since this release
-        # is unknown, so the pass is owed until the live catalog is read.
-        summary["owed"].append("live catalog")
+        # Savant ships its plugin catalog inside the checkout and publishes no
+        # live mirror: an unreachable live catalog is the normal state, not an
+        # unfinished pass. Marking it owed made every boot repeat the install
+        # tail, which the desktop showed as the installer starting over.
+        logger.info("live plugin catalog unreachable; defaults come from the checkout")
     if not resolved_entries:
         return summary
     from contextlib import nullcontext
