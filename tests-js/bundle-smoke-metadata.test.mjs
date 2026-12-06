@@ -51,7 +51,7 @@ test('channel smoke binds the complete admitted request, not a commit-build iden
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'channel-smoke-'))
   const token = randomBytes(8).toString('hex'), sequence = 65537
   const request = { schema: 1, buildId: randomBytes(16).toString('hex'), channel: `smoke-${token}`,
-    repository: 'NousResearch/hermes-agent', publicBase: 'https://releases.example.test', commit,
+    repository: 'Vanagandr111/savant-agent', publicBase: 'https://releases.example.test', commit,
     sourceVersion: '1.2.3', sequence, version: `0.0.${sequence}`,
     windowsVersion: `0.${Math.floor(sequence / 65536)}.${sequence % 65536}.0`, bundleEnv: {},
     identity: { token, displayName: 'Smoke Channel', appId: `com.example.preview-${token}`,
@@ -123,7 +123,7 @@ test.skipIf(process.platform === 'win32')('channel admission validates each dist
     const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
     const token = randomBytes(8).toString('hex')
     const request = { schema: 1, buildId: randomBytes(16).toString('hex'), channel: `smoke-${token}`,
-      repository: 'NousResearch/hermes-agent', publicBase: 'https://releases.example.test', commit,
+      repository: 'Vanagandr111/savant-agent', publicBase: 'https://releases.example.test', commit,
       sourceVersion: '1.2.3', sequence: 1, version: '0.0.1', windowsVersion: '0.0.1.0', bundleEnv: {},
       identity: { token, displayName: 'Smoke Channel', appId: `com.example.preview-${token}`,
         appNamePascal: `Smoke${token}`, artifactNamePascal: `Artifact${token}`,

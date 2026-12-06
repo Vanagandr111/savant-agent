@@ -45,7 +45,7 @@ INDEX = ROOT / "scripts" / "ci" / "catalog_core_imports"
 CATALOG = ROOT / "plugin-catalog"
 ARTIFACT = "catalog-core-imports"
 MARKETPLACE = "https://hermes-agent.nousresearch.com/marketplace"
-CATALOG_BLOB = "https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog"
+CATALOG_BLOB = "https://github.com/Vanagandr111/savant-agent/blob/main/plugin-catalog"
 # The live CI comment is one GitHub comment (65,536 characters for every section together).
 COMMENT_DETAIL_CHARS = 30_000
 

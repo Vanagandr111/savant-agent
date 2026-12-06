@@ -647,7 +647,7 @@ def _run_debug_share_nous(args, *, log_lines: int, redact: bool) -> None:
     print("\nShare this private link with the Savant agent team — only Savant agent staff "
           "(via Google login) can open it.\n"
           "\nPick up the discussion in:\n"
-          "  GitHub Issues        https://github.com/NousResearch/hermes-agent/issues\n"
+          "  GitHub Issues        https://github.com/Vanagandr111/savant-agent/issues\n"
           "  Savant agent Portal Support  https://client.subagent.bond/help\n"
           "  Discord              https://discord.gg/NousResearch")
 

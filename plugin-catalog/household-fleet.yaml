@@ -1,7 +1,7 @@
 # Plugin-catalog entry for household-fleet.
 #
 # This file is the artifact to submit: copy it to `plugin-catalog/household-fleet.yaml`
-# in NousResearch/hermes-agent and open a PR. The `sha` below is the exact commit it pins;
+# in Vanagandr111/savant-agent and open a PR. The `sha` below is the exact commit it pins;
 # re-pin (new PR) whenever the code changes upstream.
 name: household-fleet
 repo: https://github.com/rishiruben/hermes-household-fleet

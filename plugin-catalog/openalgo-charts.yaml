@@ -1,4 +1,4 @@
-# Entrada para o plugin-catalog do Hermes (NousResearch/hermes-agent).
+# Entrada para o plugin-catalog do Hermes (Vanagandr111/savant-agent).
 #
 # Destino: plugin-catalog/openalgo-charts.yaml no repositório upstream, via PR.
 # Sem isso o cartão em Settings -> Plugins mostra apenas "on disk" (plugin instalado

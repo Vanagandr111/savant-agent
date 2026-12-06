@@ -204,7 +204,7 @@ async function locateSavant(ssh, remoteSavantPath) {
     //   - version checking: `<python> --version` printed "Python x.y.z" instead of
     //     the Savant version, and
     //   - capability probing: `<python> serve --help` failed entirely.
-    // See https://github.com/NousResearch/hermes-agent/issues/74411
+    // See https://github.com/Vanagandr111/savant-agent/issues/74411
     return candidate
   }
 

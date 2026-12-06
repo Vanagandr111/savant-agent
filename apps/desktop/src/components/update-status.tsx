@@ -25,7 +25,7 @@ import {
   type UpdateTarget
 } from '@/store/updates'
 
-const RELEASE_NOTES_URL = 'https://github.com/NousResearch/hermes-agent/releases'
+const RELEASE_NOTES_URL = 'https://github.com/Vanagandr111/savant-agent/releases'
 const INSTALLER_URL = 'https://savant.subagent.bond/'
 
 export type UpdateStatusTone = 'idle' | 'available' | 'error' | 'unsupported'
