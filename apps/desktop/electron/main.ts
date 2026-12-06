@@ -17744,7 +17744,7 @@ app.on('window-all-closed', () => {
 // main because the panel sends no CORS headers and the renderer must never hold the cookie.
 const SAVANT_ACCOUNT_ORIGIN = 'https://client.subagent.bond'
 const SAVANT_KEY_NAME = 'Savant Desktop'
-const SAVANT_MODEL_NAME = 'modelX'
+const SAVANT_MODEL_NAME = 'pulsar-v0.2'
 let savantSessionCookie: null | string = null
 
 // The launcher keeps the key it was issued: the panel shows a key only once, so a second
@@ -18024,58 +18024,57 @@ ipcMain.handle('savant:account', async () => {
 })
 
 ipcMain.handle('savant:ensure-key', async () => {
-  const early = readSavedKey()
-  if (!savantSessionCookie && early) {
-    syncSavantBillingAuth(early)
-    return { key: early, ok: true, reused: true, saved: true }
-  }
   if (!savantSessionCookie) {
+    const offline = readSavedKey()
+    if (offline) {
+      syncSavantBillingAuth(offline)
+      return { key: offline, ok: true, reused: true, saved: true }
+    }
     return { message: 'Сначала войдите в аккаунт.', ok: false }
   }
   try {
-    const saved = readSavedKey()
-    if (saved) {
-      syncSavantBillingAuth(saved)
-      return { key: saved, ok: true, reused: true, saved: true }
-    }
-    const list = await savantJson('/api/keys')
-    if (list.status === 401) {
+    // The panel owns the key: one key per account, issued by login+password only.
+    // The user never types or sees it — the launcher just asks for it.
+    const issued = await savantJson('/api/launcher/key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: SAVANT_KEY_NAME, model: SAVANT_MODEL_NAME }),
+    })
+    if (issued.status === 401) {
       savantSessionCookie = null
       return { message: 'Сессия истекла, войдите снова.', ok: false }
     }
-    const keys: Array<{ key_hint?: string; name?: string }> = list.body?.data ?? []
-    const existing = keys.find(key => key.name === SAVANT_KEY_NAME)
-    if (existing) {
-      const persisted = readSavedKey()
-      if (persisted) {
-        syncSavantBillingAuth(persisted)
-        return { hint: existing.key_hint ?? '', key: persisted, ok: true, reused: true }
-      }
-      // The key exists on the server but this profile never stored it: mint a fresh one so the
-      // desktop keeps a local copy. The older key stays in the panel and is not deleted.
-    }
-    const models = await savantJson('/api/models')
-    const catalogue: Array<{ id?: number; name?: string }> = models.body?.data ?? []
-    const model = catalogue.find(entry => entry.name === SAVANT_MODEL_NAME)
-    if (!model?.id) {
-      return { message: 'Модель аккаунта не найдена на сервере.', ok: false }
-    }
-    const created = await savantJson('/api/keys', {
-      body: JSON.stringify({ models: [model.id], name: SAVANT_KEY_NAME }),
-      headers: { 'content-type': 'application/json' },
-      method: 'POST'
-    })
-    if (created.status >= 400) {
-      return { message: `Не удалось создать ключ (${created.status}).`, ok: false }
-    }
-    const key: string = created.body?.key ?? created.body?.api_key ?? ''
-    if (key) {
+    const key: string = issued.body?.key ?? ''
+    if (issued.status === 200 && key) {
       saveKey(key)
       syncSavantBillingAuth(key)
+      return {
+        key,
+        hint: issued.body?.key_hint ?? '',
+        ok: true,
+        reused: Boolean(issued.body?.reused),
+      }
     }
-    return { hint: created.body?.key_hint ?? '', key, ok: Boolean(key) }
+    // Panel unreachable or issue failed: fall back to the local copy, never mint extra keys.
+    const cached = readSavedKey()
+    if (cached) {
+      syncSavantBillingAuth(cached)
+      return { key: cached, ok: true, reused: true, saved: true }
+    }
+    return {
+      message: issued.body?.message || `Не удалось получить ключ (${issued.status}).`,
+      ok: false,
+    }
   } catch (error) {
-    return { message: `Нет связи с сервером: ${error instanceof Error ? error.message : 'network'}`, ok: false }
+    const cached = readSavedKey()
+    if (cached) {
+      syncSavantBillingAuth(cached)
+      return { key: cached, ok: true, reused: true, saved: true }
+    }
+    return {
+      message: `Нет связи с сервером: ${error instanceof Error ? error.message : 'network'}`,
+      ok: false,
+    }
   }
 })
 
