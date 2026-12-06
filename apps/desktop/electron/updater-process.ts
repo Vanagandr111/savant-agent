@@ -77,20 +77,26 @@ export function resolveInstallationLauncherIdentity(
     const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot, hermesHome)
 
     if (probe.root === realRoot) {
-      return { launcher: candidate, timedOut: null }
+      return { launcher: candidate, timedOut: null, trusted: true }
     }
 
     // The launcher answered with a path whose text differs from ours (case,
     // short 8.3 name, junction). Same checkout, different spelling: trust the
     // answer instead of reinstalling over a working install.
     if (probe.root && existsSync(path.join(updateRoot, 'hermes_cli', 'main.py'))) {
-      return { launcher: candidate, timedOut: null }
+      return { launcher: candidate, timedOut: null, trusted: true }
     }
 
     timedOut ??= probe.timedOut ? candidate : null
   }
 
-  return { launcher: legacyInstallationLauncher(updateRoot, isWindows), timedOut }
+  const legacy: string | null = legacyInstallationLauncher(updateRoot, isWindows)
+
+  return {
+    launcher: legacy,
+    timedOut,
+    ...(legacy && existsSync(path.join(updateRoot, 'hermes_cli', 'main.py')) ? { trusted: true } : {})
+  }
 }
 
 /**
