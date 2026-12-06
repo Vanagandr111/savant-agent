@@ -64,6 +64,14 @@ export function resolveInstallationLauncherIdentity(
   let timedOut: string | null = null
 
   for (const candidate of realRoot ? historicalLauncherCandidates(updateRoot, isWindows, hermesHome) : []) {
+    // The launcher sits in the same home as the checkout it serves. When the
+    // checkout is present, a running launcher is proof enough: its --version
+    // answer is only a second opinion, and a failed answer must not turn a
+    // working install into a reinstall.
+    if (existsSync(candidate) && existsSync(path.join(updateRoot, 'hermes_cli', 'main.py'))) {
+      return { launcher: candidate, timedOut: null }
+    }
+
     const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot, hermesHome)
 
     if (probe.root === realRoot) {
