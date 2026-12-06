@@ -80,6 +80,13 @@ export async function resolveSourceInstallationBackend(
     local: 'installed'
   }
 
+  // The launcher sits beside the checkout it serves, so its presence already
+  // proves the install. Probing such a launcher can stall a cold start for
+  // minutes and made the app reinstall over a working checkout.
+  if (identity.trusted) {
+    return backend
+  }
+
   try {
     // execProbe already retries a timeout once internally, so this is the whole
     // budget: two invocations, not a loop that multiplies that retry (#157543 review).

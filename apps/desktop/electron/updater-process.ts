@@ -46,6 +46,8 @@ export interface InstallationLauncherIdentity {
   launcher: string | null
   /** A historical launcher whose identity `--version` timed out: unknown, not absent (#79087). */
   timedOut: string | null
+  /** Proved by its place beside the checkout, not by `--version`; skip the probe. */
+  trusted?: boolean
 }
 
 /** resolveInstallationLauncher, keeping "a candidate did not answer in time" visible. */
@@ -69,7 +71,7 @@ export function resolveInstallationLauncherIdentity(
     // answer is only a second opinion, and a failed answer must not turn a
     // working install into a reinstall.
     if (existsSync(candidate) && existsSync(path.join(updateRoot, 'hermes_cli', 'main.py'))) {
-      return { launcher: candidate, timedOut: null }
+      return { launcher: candidate, timedOut: null, trusted: true }
     }
 
     const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot, hermesHome)
