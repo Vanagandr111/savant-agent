@@ -5,8 +5,11 @@ import { spawn } from 'node:child_process'
 import { buildDesktopBackendEnv } from './backend-env'
 import { windowsShellCommand } from './windows-child-options'
 
-/** Default probe budget. 5s false-negativeed healthy Windows cold starts (#61764). */
-const DEFAULT_PROBE_TIMEOUT_MS = 15_000
+/** Default probe budget. 5s false-negativeed healthy Windows cold starts (#61764).
+ *  A launcher's very first run also writes .pyc files for the whole tree, which
+ *  takes far longer than a warm start; a short budget then reads as "no install"
+ *  and the app starts the installer again. */
+const DEFAULT_PROBE_TIMEOUT_MS = 120_000
 
 /**
  * Resolve the backend probe timeout (ms).
