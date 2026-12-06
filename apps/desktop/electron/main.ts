@@ -1321,7 +1321,23 @@ if (isPrimaryInstance) {
 // ACTIVE_HERMES_ROOT — the canonical mutable Savant install. Same path
 // install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
 // up with identical layouts and can share one install.
-const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
+function activeSavantRoot(home) {
+  const canonical = path.join(home, 'hermes-agent')
+  const own = path.join(home, 'savant-agent')
+
+  try {
+    const config = fs.readFileSync(path.join(canonical, '.git', 'config'), 'utf8')
+
+    // A checkout cloned from anything but the Savant repository belongs to
+    // another product (upstream Hermes, a developer clone). Its CLI lacks the
+    // commands this app calls, so keep it untouched and use our own directory.
+    return /savant-agent/.test(config) ? canonical : own
+  } catch {
+    return canonical
+  }
+}
+
+const ACTIVE_HERMES_ROOT = activeSavantRoot(HERMES_HOME)
 setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
 // VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
 const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
