@@ -257,7 +257,7 @@ export function AgentDirectory({ onClose }: { onClose: () => void }) {
         <div className="agent-directory-sections">
           <section className="agent-directory-section">
             <div className="agent-directory-section-head">
-              <h2>Your agents</h2>
+              <h2>Ваши агенты</h2>
               <span className="agent-directory-section-count">{visible.length}</span>
             </div>
             {visible.length === 0 ? (
@@ -273,7 +273,7 @@ export function AgentDirectory({ onClose }: { onClose: () => void }) {
             <div className="agent-directory-surface agent-directory-shared-surface">
               <div className="agent-directory-shared-row">
                 <div className="agent-directory-card-copy">
-                  <span className="agent-directory-card-name">AI accounts &amp; keys</span>
+                  <span className="agent-directory-card-name">Аккаунты и ключи ИИ</span>
                   <span className="agent-directory-card-meta">Общие для всех агентов. Управление — в настройках.</span>
                 </div>
                 <button
