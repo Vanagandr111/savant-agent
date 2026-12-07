@@ -11,12 +11,15 @@ from typing import Any
 MOA_MARKER_PREFIX = "__HERMES_MOA_TURN_V1__"
 DEFAULT_MOA_PRESET_NAME = "default"
 
+# Savant ships its own gateway: both advisor slots and the aggregator start on
+# models the account can actually call (main + cheap), not foreign providers
+# that need their own keys.
 DEFAULT_MOA_REFERENCE_MODELS: list[dict[str, str]] = [
-    {"provider": "openai-codex", "model": "gpt-6.1-sol"},
-    {"provider": "openrouter", "model": "deepseek/deepseek-v4-pro"}]
+    {"provider": "custom", "model": "pulsar-v0.2"},
+    {"provider": "custom", "model": "deepseek-v4.1-flash"}]
 
 DEFAULT_MOA_AGGREGATOR: dict[str, str] = {
-    "provider": "openrouter", "model": "anthropic/claude-opus-4.8"}
+    "provider": "custom", "model": "pulsar-v0.2"}
 
 DEFAULT_MOA_REFERENCE_TIMEOUT: float | None = None
 

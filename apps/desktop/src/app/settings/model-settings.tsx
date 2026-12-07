@@ -417,8 +417,8 @@ function MainModelDefaults({ config, mainModel, onChange, providers }: MainModel
   )
 }
 
-/** Smart mode pins the main model to this id; the cheap model covers helper tasks. */
-const SMART_MAIN_MODEL = 'pulsar-v0.2'
+/** Smart mode defaults: one main model and one cheap model for helper tasks. */
+const SMART_MAIN_DEFAULT = 'pulsar-v0.2'
 
 export function ModelSettings({
   onMainModelChanged,
@@ -1084,6 +1084,13 @@ export function ModelSettings({
       return 'deepseek-v4.1-flash'
     }
   })
+  const [smartMain, setSmartMain] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('savant-smart-main') || SMART_MAIN_DEFAULT
+    } catch {
+      return SMART_MAIN_DEFAULT
+    }
+  })
   const [cheapMissing, setCheapMissing] = useState(false)
   const smartDefaultsApplied = useRef(false)
 
@@ -1124,9 +1131,10 @@ export function ModelSettings({
       setApplying(true)
       setError('')
       try {
-        if (mainModel.model !== SMART_MAIN_MODEL) {
-          const applied = await setMainModelAssignment({ model: SMART_MAIN_MODEL, provider }, scopeProfile)
-          setMainModel({ provider: applied.provider || provider, model: applied.model || SMART_MAIN_MODEL })
+        const mainChoice = smartMain.trim()
+        if (mainChoice && mainChoice !== 'auto' && mainModel.model !== mainChoice) {
+          const applied = await setMainModelAssignment({ model: mainChoice, provider }, scopeProfile)
+          setMainModel({ provider: applied.provider || provider, model: applied.model || mainChoice })
         }
         if (cheap) {
           for (const meta of auxRows) {
@@ -1144,7 +1152,7 @@ export function ModelSettings({
         setApplying(false)
       }
     },
-    [auxRows, cheapModel, endpointForProvider, m.loadFailed, mainModel, refresh, scopeProfile, setCaughtError]
+    [auxRows, cheapModel, endpointForProvider, m.loadFailed, mainModel, refresh, scopeProfile, setCaughtError, smartMain]
   )
 
   // First visit: smart is the default mode, applied once the data is ready.
@@ -1207,7 +1215,7 @@ export function ModelSettings({
     </div>
   )
 
-  const staleAux = { applying, onReset: () => void resetAuxiliaryModels(), taskLabel: auxiliaryTaskLabel }
+  const staleAux = { applying, onReset: () => void applyModelMode('smart'), taskLabel: auxiliaryTaskLabel }
 
   const mainNotices = (
     <>
@@ -1357,27 +1365,62 @@ export function ModelSettings({
             ))}
           </div>
           {modelMode === 'smart' && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <label className="text-xs text-muted-foreground" htmlFor="savant-cheap-model">
-                {m.cheapModel}
-              </label>
-              <Input
-                className="h-8 w-56"
-                id="savant-cheap-model"
-                onBlur={event => {
-                  const value = event.target.value.trim()
-                  if (value !== cheapModel) {
-                    setCheapModel(value)
-                    try {
-                      window.localStorage.setItem('savant-cheap-model', value)
-                    } catch {
-                      // Storage can be unavailable; the value holds for this session.
+            <div className="mt-2 grid gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="w-36 text-xs text-muted-foreground" htmlFor="savant-smart-main">
+                  {t.settings.subpages.modelMain}
+                </label>
+                <Input
+                  className="h-8 w-56"
+                  id="savant-smart-main"
+                  list="savant-smart-main-options"
+                  onBlur={event => {
+                    const value = event.target.value.trim()
+                    if (value !== smartMain) {
+                      setSmartMain(value)
+                      try {
+                        window.localStorage.setItem('savant-smart-main', value)
+                      } catch {
+                        // Storage can be unavailable; the value holds for this session.
+                      }
                     }
-                  }
-                }}
-                onChange={event => setCheapModel(event.target.value)}
-                value={cheapModel}
-              />
+                  }}
+                  onChange={event => setSmartMain(event.target.value)}
+                  value={smartMain}
+                />
+                <datalist id="savant-smart-main-options">
+                  <option value="auto" />
+                  {providers
+                    .flatMap(provider => provider.models ?? [])
+                    .filter((model, index, all) => all.indexOf(model) === index)
+                    .map(model => (
+                      <option key={model} value={model} />
+                    ))}
+                </datalist>
+                <span className="text-[11px] text-muted-foreground">auto = не менять основную</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="w-36 text-xs text-muted-foreground" htmlFor="savant-cheap-model">
+                  {m.cheapModel}
+                </label>
+                <Input
+                  className="h-8 w-56"
+                  id="savant-cheap-model"
+                  onBlur={event => {
+                    const value = event.target.value.trim()
+                    if (value !== cheapModel) {
+                      setCheapModel(value)
+                      try {
+                        window.localStorage.setItem('savant-cheap-model', value)
+                      } catch {
+                        // Storage can be unavailable; the value holds for this session.
+                      }
+                    }
+                  }}
+                  onChange={event => setCheapModel(event.target.value)}
+                  value={cheapModel}
+                />
+              </div>
             </div>
           )}
           {cheapMissing && <p className="mt-1.5 text-xs text-destructive">{m.cheapMissing}</p>}
@@ -1393,7 +1436,7 @@ export function ModelSettings({
               {subpage === undefined && <SectionHeading icon={Cpu} title={m.auxiliaryTitle} />}
               <Button
                 disabled={!mainModel || applying}
-                onClick={() => void resetAuxiliaryModels()}
+                onClick={() => void applyModelMode('smart')}
                 size="sm"
                 variant="textStrong"
               >

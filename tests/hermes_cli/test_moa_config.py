@@ -170,12 +170,13 @@ def test_print_config_marks_aggregator_as_billed_and_warns_on_provider_mismatch(
     moa_cmd._print_config({"model": {"provider": "openai-codex"}})
 
     out = capsys.readouterr().out
-    # Default preset's aggregator is on openrouter → the notice names both providers.
+    # Savant's default preset aggregates on its own gateway ("custom"), so a main
+    # model anywhere else still gets the mismatch notice naming both providers.
     notice = next(line for line in out.splitlines() if "Aggregator is on" in line)
-    assert "openrouter" in notice and "openai-codex" in notice
+    assert "custom" in notice and "openai-codex" in notice
 
 
-@pytest.mark.parametrize("cfg", [{"model": {"provider": "openrouter"}}, {}])
+@pytest.mark.parametrize("cfg", [{"model": {"provider": "custom"}}, {}])
 def test_billing_notice_silent_when_providers_match_or_main_unknown(cfg, capsys):
     from hermes_cli import moa_cmd
 
