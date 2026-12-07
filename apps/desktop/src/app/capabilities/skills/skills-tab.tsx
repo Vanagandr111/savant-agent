@@ -31,6 +31,8 @@ interface SkillsTabProps {
   onQueryChange?: (value: string) => void
   installedPending?: boolean
   installedError?: unknown
+  /** List only installed skills: the catalog's library half stays out. */
+  installedOnly?: boolean
   onRefresh: () => void
   agentControls?: boolean
   agentLayout?: boolean
@@ -50,6 +52,7 @@ function ScopedSkillsTab({
   skills,
   installedPending = false,
   installedError,
+  installedOnly = false,
   agentControls = true,
   agentLayout = false
 }: SkillsTabProps) {
@@ -240,6 +243,7 @@ function ScopedSkillsTab({
   return (
     <>
       <SkillCatalog
+        installedOnly={installedOnly}
         actions={
           <>
             <UpdateSkillsButton profile={profile} />

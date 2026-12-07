@@ -969,6 +969,26 @@ async def update_profile_soul(name: str, body: ProfileSoulUpdate):
     return {"ok": True}
 
 
+@router.post("/api/profiles/{name}/soul/reset")
+async def reset_profile_soul(name: str):
+    """Write the packaged default SOUL.md (the Savant soul) over the profile's copy,
+    discarding any customization. The default ships with the app, so it is whatever
+    this build carries."""
+    soul_path = _resolve_profile_dir(name) / "SOUL.md"
+
+    def _run():
+        from hermes_cli.default_soul import DEFAULT_SOUL_MD
+        from utils import atomic_write_text
+        atomic_write_text(soul_path, DEFAULT_SOUL_MD, preserve_mode=True, create_mode=0o644)
+
+    try:
+        await run_in_threadpool(_run)
+    except OSError as e:
+        _log.exception("POST /api/profiles/%s/soul/reset failed", name)
+        raise HTTPException(status_code=500, detail=f"Could not reset SOUL.md: {e}")
+    return {"ok": True}
+
+
 @router.put("/api/profiles/{name}/description")
 async def update_profile_description_endpoint(name: str, body: ProfileDescriptionUpdate):
     """Set or clear a profile's role description (kanban routing signal), stored as

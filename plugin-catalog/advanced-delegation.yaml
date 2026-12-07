@@ -24,6 +24,7 @@ description: 'Two extra delegation modes for `delegate_task`, next to the built-
   profile''s subagents use that profile''s credentials, SOUL.md and terminal policy.'
 maintainer: NousResearch
 tier: official
+default: true
 category: tools
 requires_hermes: ">=0.22.5"
 version: "1.2.0"

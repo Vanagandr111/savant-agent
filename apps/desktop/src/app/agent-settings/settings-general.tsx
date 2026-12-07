@@ -21,7 +21,7 @@ import { CopyButton } from '@/components/ui/copy-button'
 import { ErrorState } from '@/components/ui/error-state'
 import { PathText } from '@/components/ui/path-text'
 import { Switch } from '@/components/ui/switch'
-import { getProfileSoul, updateProfileSoul } from '@/hermes'
+import { getProfileSoul, resetProfileSoul, updateProfileSoul } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { PORTAL_AGENT_MASKS } from '@/lib/portal-profile-color'
 import { PROFILE_SWATCHES, resolveProfileColor } from '@/lib/profile-color'
@@ -251,6 +251,22 @@ export function AgentInstructionsSettings({ owner }: { owner: AgentSettingsOwner
     }
   }
 
+  async function resetToDefault() {
+    setDraft(current => ({ ...current, saving: true, error: '' }))
+    try {
+      await resetProfileSoul(owner.profile, owner)
+      await soul.refetch()
+      setDraft(current => ({ ...current, text: null, revision: current.revision + 1 }))
+    } catch (err) {
+      setDraft(current => ({
+        ...current,
+        error: err instanceof Error ? err.message : t.profiles.failedSaveSoul
+      }))
+    } finally {
+      setDraft(current => ({ ...current, saving: false }))
+    }
+  }
+
   if (soul.isPending) {
     return <PageLoader />
   }
@@ -291,6 +307,14 @@ export function AgentInstructionsSettings({ owner }: { owner: AgentSettingsOwner
                 SOUL.md · {c.characters}: {(draft.text ?? soul.data.content).length.toLocaleString(locale)}
               </span>
             )}
+            <Button
+              className="h-9"
+              disabled={draft.saving}
+              onClick={() => void resetToDefault()}
+              variant="secondary"
+            >
+              {t.profiles.resetSoul}
+            </Button>
             <Button
               aria-label={t.profiles.saveSoul}
               className="h-9"

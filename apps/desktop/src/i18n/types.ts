@@ -1889,6 +1889,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     remotePluginHint: string
     showAllToolsets: (count: number) => string
     tabSkills: string
+    tabInstalledPlugins: string;
+    tabInstalledSkills: string;
     tabToolsets: string
     configuringProfile: string
     all: string
@@ -2626,6 +2628,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     emptySoul: string
     saving: string
     saveSoul: string
+    resetSoul: string;
     deleteTitle: string
     deleteDescPrefix: string
     deleteDescMid: string

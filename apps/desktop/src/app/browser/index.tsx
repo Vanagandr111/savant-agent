@@ -1,5 +1,7 @@
 /** The Browser page: a placeholder for the in-app web browser (remote control of this machine
- *  through the same UI). Nothing is wired to a real browser engine yet. */
+ *  through the same UI). Nothing is wired to a real browser engine yet. The body mirrors the
+ *  chat surface — one full-height stream with the notice centred in it — so the page has the
+ *  same geometry as a conversation instead of a raised footer strip. */
 export function BrowserView({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex h-full min-h-0 w-full flex-col" data-slot="browser-view">
@@ -14,12 +16,16 @@ export function BrowserView({ onClose }: { onClose: () => void }) {
           Закрыть
         </button>
       </header>
-      <div className="flex flex-1 items-center justify-center p-8 text-center">
-        <div className="max-w-md space-y-2">
-          <p className="text-ds-body text-(--ui-text-secondary)">Здесь будет браузер внутри Savant.</p>
-          <p className="text-sm text-(--ui-text-tertiary)">
-            Страница открывается в этом же окне и служит для удалённой работы с компьютером.
-          </p>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex h-full max-w-3xl items-center justify-center px-6 py-8">
+          <div className="w-full max-w-xl rounded-xl border border-(--ui-stroke-tertiary) bg-(--ui-surface-secondary,transparent) px-8 py-7 text-center">
+            <p className="text-ds-body font-medium text-(--ui-text-primary)">
+              Браузер пока не работает
+            </p>
+            <p className="mt-2 text-sm text-(--ui-text-secondary)">
+              Мы этот раздел ещё делаем. Здесь откроется страница прямо внутри Savant.
+            </p>
+          </div>
         </div>
       </div>
     </div>

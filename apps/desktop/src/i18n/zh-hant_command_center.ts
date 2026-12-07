@@ -453,6 +453,7 @@ export const zhHantCommandCenter = {
     emptySoul: '空的 SOUL.md — 開始撰寫角色設定…',
     saving: '儲存中…',
     saveSoul: '儲存 SOUL.md',
+    resetSoul: '恢復預設',
     deleteTitle: '刪除設定檔？',
     deleteDescPrefix: '這將刪除 ',
     deleteDescMid: ' 並移除其 ',

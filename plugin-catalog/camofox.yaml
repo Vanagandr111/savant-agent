@@ -20,6 +20,7 @@ description: 'Camofox browser backend: browse with a self-hosted anti-detection 
   cores that still bundle Camofox.'
 maintainer: NousResearch
 tier: official
+default: true
 category: web
 version: "1.2.1"
 image: https://raw.githubusercontent.com/NousResearch/hermes-official-plugins/f814c83d070944b376f16b20379867d64cef3d4b/assets/camofox.jpg

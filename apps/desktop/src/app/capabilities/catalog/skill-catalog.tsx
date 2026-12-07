@@ -20,6 +20,8 @@ import { type CatalogEntry, parseCatalog } from './catalog-data'
 interface SkillCatalogProps {
   skills: SkillInfo[]
   agentLayout?: boolean
+  /** List only what is installed: no library rows, no library fetch. */
+  installedOnly?: boolean
   profile: ProfileScope
   query?: string
   onQueryChange?: (value: string) => void
@@ -193,6 +195,7 @@ export function SkillCatalog(props: SkillCatalogProps) {
 function ScopedSkillCatalog({
   skills,
   agentLayout,
+  installedOnly = false,
   profile,
   query,
   onQueryChange,
@@ -312,6 +315,7 @@ function ScopedSkillCatalog({
       actions={actions}
       agentLayout={agentLayout}
       installedEntries={catalog.entries}
+      installedOnly={installedOnly}
       installedPending={installedPending || identityPending}
       isInstalled={catalog.isInstalled}
       isInstalling={entry => installing.has(installIdentifier(entry) ?? '')}

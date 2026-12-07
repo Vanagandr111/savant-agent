@@ -530,6 +530,7 @@ export const arCommandCenter = {
     emptySoul: 'SOUL.md فارغ — ابدأ بكتابة الشخصية...',
     saving: 'جار الحفظ...',
     saveSoul: 'حفظ التعليمات',
+    resetSoul: 'إعادة الضبط',
     deleteTitle: 'حذف الملف الشخصي',
     deleteDescPrefix: 'سيؤدي هذا إلى حذف ',
     deleteDescMid: ' وإزالة ',

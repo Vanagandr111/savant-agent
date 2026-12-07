@@ -54,12 +54,12 @@ import { CapabilitySearch } from './ui/capability-search'
 
 // Skills Hub browsing lives inside the Skills tab. Legacy `?tab=hub` links resolve to
 // 'skills' through the tab aliases below, while a bare page opens on Plugins.
-const CAPABILITY_MODES = ['plugins', 'skills', 'connectors', 'toolsets'] as const
+const CAPABILITY_MODES = ['plugins', 'skills', 'installed-plugins', 'installed-skills', 'connectors', 'toolsets'] as const
 
 // The redesign splits today's Capabilities page in two: Connections owns apps and messaging,
 // Capabilities owns plugins and skills. Both keep classic's tab ids, so old deep links resolve.
 const CONNECTIONS_MODES = ['connectors', 'messaging'] as const
-const CAPABILITIES_MODES = ['plugins', 'skills'] as const
+const CAPABILITIES_MODES = ['plugins', 'skills', 'installed-plugins', 'installed-skills'] as const
 /** Old Hub links named the Skills tab; a bare `?tab=` value is not in `values`, so map it here. */
 const CAPABILITY_TAB_ALIASES = { hub: 'skills' } as const
 
@@ -136,9 +136,9 @@ export function CapabilitiesView({
   const { openAgentSettings } = useCapabilityAgentSettings(scope, mode)
 
   // Only fetch installed Skills / Tools lists when the active surface includes those tabs.
-  const wantsSkills = modes.includes('skills')
+  const wantsSkills = modes.includes('skills') || modes.includes('installed-skills')
   const wantsToolsets = modes.includes('toolsets')
-  const wantsPlugins = modes.includes('plugins')
+  const wantsPlugins = modes.includes('plugins') || modes.includes('installed-plugins')
   const { data: skills, isError: skillsFailed, error: skillsError } = useSkillsQuery(scope.profile, wantsSkills)
   const { data: toolsets, isError: toolsetsFailed } = useToolsetsQuery(scope.profile, wantsToolsets)
   const refreshCapabilities = useCallback(async () => {
@@ -156,7 +156,10 @@ export function CapabilitiesView({
   useRefreshHotkey(refreshCapabilities)
 
   // Plugins is small enough to warm from a sibling tab when this surface actually carries Plugins.
-  usePluginCatalogWarmup(mode, presentation.installedPlugins || !wantsPlugins)
+  usePluginCatalogWarmup(
+    mode,
+    presentation.installedPlugins || !wantsPlugins || mode === 'installed-plugins'
+  )
   useEffect(syncCatalogArcs, [])
 
   // Rotating placeholder nudges from the user's own data — teach that search
@@ -210,7 +213,7 @@ export function CapabilitiesView({
         <PluginsTab
           agentControls={agentControls}
           agentLayout={presentation.agentLayout}
-          installedOnly={presentation.installedPlugins}
+          installedOnly={presentation.installedPlugins || mode === 'installed-plugins'}
           key={`plugins-${scope.key}`}
           onQueryChange={setQuery}
           profile={scope.profile}
@@ -223,9 +226,39 @@ export function CapabilitiesView({
       <SkillsTab
         agentControls={agentControls}
         agentLayout={presentation.agentLayout}
+        installedOnly={mode === 'installed-skills'}
         installedError={skillsError}
         installedPending={!skills || skillsFailed}
         key={`skills-${scope.key}`}
+        onQueryChange={setQuery}
+        onRefresh={() => void refreshCapabilities()}
+        profile={scope.profile}
+        query={query}
+        skills={skills ?? []}
+      />
+    ),
+    'installed-plugins': () =>
+      redesign && !pluginsReachable ? (
+        <PluginsElsewhere onOpenAgentSettings={openAgentSettings} />
+      ) : (
+        <PluginsTab
+          agentControls={agentControls}
+          agentLayout={presentation.agentLayout}
+          installedOnly
+          key={`installed-plugins-${scope.key}`}
+          onQueryChange={setQuery}
+          profile={scope.profile}
+          query={query}
+          scopeLabel={scope.label}
+          scopeSelector={pluginsScopeSelector(agentControls, scope)}
+        />
+      ),
+    'installed-skills': () => (
+      <SkillsTab
+        agentControls={agentControls}
+        agentLayout={presentation.agentLayout}
+        installedOnly
+        key={`installed-skills-${scope.key}`}
         onQueryChange={setQuery}
         onRefresh={() => void refreshCapabilities()}
         profile={scope.profile}
@@ -652,6 +685,8 @@ function capabilityTabs(
   const tabs: Record<CapabilityMode, Omit<PageShellTab, 'id'>> = {
     skills: { label: t.skills.tabSkills, meta: skills?.length ?? null },
     plugins: { label: t.skills.tabPlugins },
+    'installed-plugins': { label: t.skills.tabInstalledPlugins },
+    'installed-skills': { label: t.skills.tabInstalledSkills, meta: skills?.length ?? null },
     connectors: { label: connectorsLabel ?? t.connectorsPage.title },
     messaging: { label: t.sidebar.nav.messaging },
     toolsets: { label: t.skills.tabToolsets, meta: toolsets ? visibleToolsetCount(toolsets) : null }

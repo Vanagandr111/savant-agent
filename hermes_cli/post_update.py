@@ -457,11 +457,128 @@ def step_apply_smart_model_profile() -> dict:
     return {"ok": True}
 
 
+def step_provision_savant_plugins() -> dict:
+    """The Savant default set every home must get on its own.
+
+    - ``delegation.backend: model_map`` routes delegate_task through one cheap
+      model (DeepSeek) — the advanced-delegation plugin ships as a catalog
+      default, and this pins its configuration.
+    - ``hermes-lcm-x`` sits in the community catalog tier, which the default
+      mechanism refuses, so this step installs and enables it directly.
+    - ``ddgs`` is the keyless search backend: its extra is installed and
+      ``web.search_backend`` pinned, so no paid provider is ever consulted.
+
+    Idempotent: a configured delegation block, an installed plugin, or an
+    installed extra is left alone. Returns ``owed`` while the network is
+    missing so the next start retries.
+    """
+    import os
+    import subprocess
+    import sys
+
+    import hermes_yaml as yaml
+
+    from hermes_cli.config import load_config, save_config
+    from hermes_constants import get_hermes_home
+
+    home = get_hermes_home()
+    report: dict = {}
+    owed: list = []
+
+    # --- config half: delegation routes + the free search backend -------------
+    try:
+        config = load_config()
+        changed = False
+
+        delegation = config.get("delegation")
+        delegation = delegation if isinstance(delegation, dict) else {}
+        if delegation.get("backend") != "model_map":
+            backends = delegation.get("backends")
+            backends = backends if isinstance(backends, dict) else {}
+            model_map = backends.get("model_map")
+            model_map = model_map if isinstance(model_map, dict) else {}
+            options = model_map.get("options")
+            if not isinstance(options, list) or not options:
+                options = [{
+                    "name": "fast",
+                    "description": "Cheap and quick; subagent tasks route here.",
+                    "provider": "custom",
+                    "model": "deepseek-v4.1-flash",
+                }]
+            model_map["options"] = options
+            model_map.setdefault("default", "fast")
+            backends["model_map"] = model_map
+            delegation["backends"] = backends
+            delegation["backend"] = "model_map"
+            config["delegation"] = delegation
+            changed = True
+            report["delegation"] = "model_map -> deepseek-v4.1-flash"
+        else:
+            report["delegation"] = "already configured"
+
+        web = config.get("web")
+        web = web if isinstance(web, dict) else {}
+        if not web.get("search_backend"):
+            web["search_backend"] = "ddgs"
+            config["web"] = web
+            changed = True
+            report["search"] = "web.search_backend=ddgs"
+        else:
+            report["search"] = f"kept {web.get('search_backend')}"
+
+        if changed:
+            save_config(config)
+    except Exception as exc:
+        report["config"] = f"error: {exc}"
+
+    # --- hermes-lcm-x: community tier, installed directly ---------------------
+    lcm_dir = home / "plugins" / "hermes-lcm-x"
+    if not lcm_dir.exists():
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "hermes_cli.main", "plugins", "install",
+                 "hermes-lcm-x", "--yes-deps", "--enable"],
+                cwd=str(home / "hermes-agent"),
+                env={**os.environ},
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            if proc.returncode != 0 or not lcm_dir.exists():
+                detail = (proc.stderr or proc.stdout or "install failed").strip()
+                owed.append(f"hermes-lcm-x: {detail[-300:]}")
+            else:
+                report["hermes-lcm-x"] = "installed"
+        except (OSError, subprocess.SubprocessError) as exc:
+            owed.append(f"hermes-lcm-x: {exc}")
+    else:
+        report["hermes-lcm-x"] = "already installed"
+
+    # --- ddgs extra: the free, keyless web search backend ---------------------
+    try:
+        from pm.extras import available
+
+        if not available("ddgs"):
+            # Explicit install: this home runs with lazy installs disabled, so
+            # only an explicit sync may change what the next boot boots into.
+            from pm.client import sync_venv
+
+            sync_venv(["ddgs"], explicit=True)
+        report["ddgs"] = "installed"
+    except Exception as exc:
+        owed.append(f"ddgs: {exc}")
+
+    if owed:
+        return {"ok": False, "owed": True, "error": "; ".join(owed), **report}
+    return {"ok": True, **report}
+
+
 HOME_STEPS: tuple = (
     ("adopt_blessed_checkout", step_adopt_blessed_checkout),
     ("migrate_config", step_migrate_config),
     ("provision_sequential_thinking", step_provision_sequential_thinking),
     ("apply_smart_model_profile", step_apply_smart_model_profile),
+    ("provision_savant_plugins", step_provision_savant_plugins),
     ("sync_skills", step_sync_skills),
     ("state_db_guard", step_state_db_guard),
     ("drop_live_plugin_catalog", step_drop_live_plugin_catalog),

@@ -102,6 +102,14 @@ export function updateProfileSoul(name: string, content: string, scope?: Profile
   })
 }
 
+export function resetProfileSoul(name: string, scope?: ProfileScope): Promise<{ ok: boolean }> {
+  return hermesApi<{ ok: boolean }>({
+    ...profileOwnerScoped(scope),
+    path: `/api/profiles/${encodeURIComponent(name)}/soul/reset`,
+    method: 'POST'
+  })
+}
+
 export function getProfileSetupCommand(name: string): Promise<ProfileSetupCommand> {
   return hermesApi<ProfileSetupCommand>({
     path: `/api/profiles/${encodeURIComponent(name)}/setup-command`

@@ -1393,6 +1393,8 @@ export const jaOverrides = {
       installStarted: name => `「${name}」をインストール中…`
     },
     tabSkills: 'スキル',
+    tabInstalledPlugins: 'インストール済みプラグイン',
+    tabInstalledSkills: 'インストール済みスキル',
     tabToolsets: 'ツールセット',
     all: 'すべて',
     searchSkills: 'スキルを検索...',
@@ -1994,6 +1996,7 @@ export const jaOverrides = {
     emptySoul: '空の SOUL.md — ペルソナの記述を始めてください...',
     saving: '保存中...',
     saveSoul: 'SOUL を保存',
+    resetSoul: 'デフォルトに戻す',
     deleteTitle: 'プロファイルを削除しますか？',
     deleteDescPrefix: 'これにより ',
     deleteDescMid: ' が削除され、その ',
