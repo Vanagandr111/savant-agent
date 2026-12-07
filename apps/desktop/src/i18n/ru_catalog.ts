@@ -69,7 +69,71 @@ export const ruCatalog = {
   installHint: 'Проверьте исходный код перед установкой. Изменения применяются к новым сессиям.',
   results: (count: number) =>
     `${count.toLocaleString('ru')} ${resultWord(count)}`,
-  back: 'Назад к результатам'
+  back: 'Назад к результатам',
+  tier: 'Уровень',
+  previousSlide: 'Предыдущий слайд',
+  nextSlide: 'Следующий слайд',
+  slideOf: (index: number, count: number) => `${index} из ${count}`,
+  tierLabels: { official: 'Официальный', verified: 'Проверенный', community: 'Сообщество' },
+  tiers: {
+    official: { title: 'Официальные плагины', blurb: 'Созданы и поддерживаются Savant agent.' },
+    verified: {
+      title: 'Проверенные плагины',
+      blurb: 'От компании-разработчика интеграции, проверены Savant agent.'
+    }
+  },
+  moreToExplore: 'Ещё в каталоге',
+  moreToExploreBlurb: 'Меньшие разделы каталога — всё в одном месте.',
+  skillsFor: (category: string) => `Навыки для «${category.toLowerCase()}».`,
+  discoverKind: (kind: string) => `Откройте: ${kind}`,
+  developer: {
+    heading: 'Режим разработчика',
+    title: 'Создавайте для Savant',
+    pitch: 'Создали инструмент, подключение, плагин или мод?',
+    pitchFollowUp: 'Хотите, но не знаете как?',
+    submit: 'Отправить мод',
+    docs: 'Документация разработчика'
+  },
+  toolsets: {
+    mostUsed: 'Часто используемые',
+    mostUsedBlurb: 'Тулсеты, которые Savant использует чаще всего в этом профиле.',
+    essentials: 'Основное',
+    essentialsBlurb: 'На чём держится большая часть работы в Savant.',
+    toolCount: (count: number) => {
+      const n = Math.abs(count) % 10
+      const nn = Math.abs(count) % 100
+      const word = n === 1 && nn !== 11 ? 'инструмент' : n >= 2 && n <= 4 && (nn < 12 || nn > 14) ? 'инструмента' : 'инструментов'
+      return `${count} ${word}`
+    },
+    callCount: (count: string, calls: number) => {
+      const n = Math.abs(calls) % 10
+      const nn = Math.abs(calls) % 100
+      const word = n === 1 && nn !== 11 ? 'вызов' : n >= 2 && n <= 4 && (nn < 12 || nn > 14) ? 'вызова' : 'вызовов'
+      return `${count} ${calls} ${word}`
+    },
+    themes: {
+      work: {
+        label: 'Просмотр, работа и автоматизация',
+        blurb: 'Управление браузером и рабочим столом, файлы, код и расписание задач.'
+      },
+      create: {
+        label: 'Смотреть, слушать и создавать',
+        blurb: 'Просмотр изображений и видео, расшифровка речи и создание медиа.'
+      },
+      recall: {
+        label: 'Память и знания',
+        blurb: 'Что помнит Savant, и какие навыки и истории он может искать.'
+      },
+      connect: {
+        label: 'Связь и подключения',
+        blurb: 'Аккаунты, другие агенты, умный дом и поиск вне интернета.'
+      },
+      more: {
+        label: 'Ещё инструменты',
+        blurb: 'Всё остальное, что этот профиль может включить.'
+      }
+    }
+  },
 } satisfies TranslationOverrides['catalog']
 
 export const ruSkillDeepLink = {

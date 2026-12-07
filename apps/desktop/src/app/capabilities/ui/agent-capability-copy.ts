@@ -75,7 +75,7 @@ const COPY: Record<BundledLocale, AgentCapabilityCopy> = {
       bannerTitle: 'Give this agent new expertise',
       bannerBody: count => `${count} ready-made skills, one click to add.`,
       browse: 'Browse the skill catalog',
-      builtIn: 'Built in',
+      builtIn: 'Встроенный',
       builtInDesc: (shown, total) =>
         shown < total ? `Ship with every agent. Showing ${shown} of ${total}.` : 'Ship with every agent.',
       added: 'Added from the catalog',

@@ -167,6 +167,7 @@ import { useTouchTitlebar } from '../shell/use-touch-titlebar'
 import { WslgWindowControls } from '../shell/wslg-window-controls'
 import { StableNavigateContext, useStableNavigateSource } from '../stable-navigate'
 import { UpdatesOverlay } from '../updates-overlay'
+import { UpdateProgressRibbon } from '../update-progress-ribbon'
 
 import { ContribWiringContext } from './context'
 import {
@@ -1320,6 +1321,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
           profile={activeGatewayProfile}
         />
         <UpdatesOverlay />
+        <UpdateProgressRibbon />
         <GatewayConnectingOverlay />
         <StartupOverlay />
         <UpdateHoldOverlay />

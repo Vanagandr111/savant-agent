@@ -268,20 +268,20 @@ export function AgentDirectory({ onClose }: { onClose: () => void }) {
           </section>
           <section className="agent-directory-section">
             <div className="agent-directory-section-head">
-              <h2>All agents</h2>
+              <h2>Все агенты</h2>
             </div>
             <div className="agent-directory-surface agent-directory-shared-surface">
               <div className="agent-directory-shared-row">
                 <div className="agent-directory-card-copy">
                   <span className="agent-directory-card-name">AI accounts &amp; keys</span>
-                  <span className="agent-directory-card-meta">Shared by all your agents. Managed in Settings.</span>
+                  <span className="agent-directory-card-meta">Общие для всех агентов. Управление — в настройках.</span>
                 </div>
                 <button
                   className="agent-directory-settings-link"
                   onClick={() => navigate(`${SETTINGS_ROUTE}?tab=billing`)}
                   type="button"
                 >
-                  Open in Settings
+                  Открыть в настройках
                 </button>
               </div>
             </div>

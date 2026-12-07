@@ -497,7 +497,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
     },
     {
       id: 'capabilities',
-      label: 'Plugins & skills',
+      label: 'Плагины и навыки',
       icon: 'plug',
       area: 'capabilities',
       route: CAPABILITIES_ROUTE,
