@@ -2,7 +2,7 @@
   "name": "savant",
   "productName": "Savant",
   "private": true,
-  "version": "1.0.27",
+  "version": "1.0.28",
   "description": "Native desktop shell for Hermes Agent.",
   "author": "Nous Research",
   "repository": {

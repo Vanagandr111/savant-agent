@@ -334,7 +334,8 @@ interface AgentProviderSettingsProps extends SettingsPageProps {
 }
 
 // Providers & Keys (Figma 895:21016): accounts, then API keys, then custom endpoints under Advanced.
-const PROVIDER_SECTIONS = ['accounts', 'keys'] as const
+// The API-key section stays hidden for now: accounts sign in with login and password.
+const PROVIDER_SECTIONS = ['accounts'] as const
 
 function AgentProviderSettings({
   params,
@@ -351,7 +352,7 @@ function AgentProviderSettings({
 
   const titles: Record<(typeof PROVIDER_SECTIONS)[number], string> = {
     accounts: t.settings.nav.providerAccounts,
-    keys: t.settings.nav.providerApiKeys
+    // API-key section hidden for now.
   }
 
   // Every view is on this page, so a cross-link ("Have an API key instead?") moves to its section;
