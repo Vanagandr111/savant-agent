@@ -457,6 +457,109 @@ def step_apply_smart_model_profile() -> dict:
     return {"ok": True}
 
 
+
+CAMOFOX_PORT = 9377
+CAMOFOX_REPO = "https://github.com/jo-inc/camofox-browser"
+
+
+def _ensure_camofox_server(home) -> str:
+    """Keep the Camofox REST server (the camofox plugin's browser) alive for this home.
+
+    Writes ``CAMOFOX_URL`` into the profile env, installs the server under
+    ``<home>/camofox-server`` when it is missing, and starts it detached when
+    nothing answers on the port. Idempotent: a healthy server is left alone.
+    """
+    import json as _json
+    import os
+    import shutil
+    import subprocess
+    import time
+    import urllib.request
+
+    url = f"http://127.0.0.1:{CAMOFOX_PORT}"
+
+    def healthy() -> bool:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=3) as resp:
+                return bool(_json.loads(resp.read().decode("utf-8")).get("ok"))
+        except Exception:
+            return False
+
+    env_path = home / ".env"
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    except Exception:
+        lines = []
+    if not any(ln.strip().startswith("CAMOFOX_URL=") for ln in lines):
+        if lines and not lines[-1].strip():
+            lines = lines[:-1]
+        lines.append(f"CAMOFOX_URL={url}")
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    if healthy():
+        return "running"
+
+    root = home / "camofox-server"
+    if not (root / "server.js").exists():
+        if root.exists():
+            shutil.rmtree(root, ignore_errors=True)
+        tarball = f"{CAMOFOX_REPO}/archive/refs/heads/main.tar.gz"
+        archive = home / "camofox-server.tar.gz"
+        unpack = home / "camofox-unpack"
+        urllib.request.urlretrieve(tarball, archive)
+        try:
+            if unpack.exists():
+                shutil.rmtree(unpack, ignore_errors=True)
+            shutil.unpack_archive(str(archive), str(unpack))
+            (unpack / next(iter(os.listdir(unpack)))).rename(root)
+        finally:
+            if archive.exists():
+                archive.unlink()
+            if unpack.exists():
+                shutil.rmtree(unpack, ignore_errors=True)
+
+    node = shutil.which("node")
+    npm = shutil.which("npm")
+    if not node or not npm:
+        return "url-set (node/npm missing: start the server manually)"
+
+    def run(args, timeout=900):
+        proc = subprocess.run(
+            [npm, *args], cwd=str(root), timeout=timeout,
+            env={**os.environ}, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        return proc.returncode
+
+    if not (root / "node_modules" / "better-sqlite3").exists():
+        rc = run(["install", "--no-audit", "--no-fund"])
+        if rc != 0 and not (root / "node_modules" / "better-sqlite3").exists():
+            run(["install", "--no-audit", "--no-fund", "--ignore-scripts"])
+    if not (root / "dist").exists():
+        run(["run", "build"])
+    if (root / "postinstall.js").exists():
+        subprocess.run(
+            [node, "postinstall.js"], cwd=str(root), timeout=900,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+
+    log = home / "logs" / "camofox-server.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    flags = 0
+    if os.name == "nt":
+        import subprocess as _sp
+        flags = _sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP
+    with open(log, "ab") as fh:
+        subprocess.Popen(
+            [node, "server.js"], cwd=str(root), stdout=fh, stderr=fh,
+            stdin=subprocess.DEVNULL, creationflags=flags,
+            env={**os.environ, "CAMOFOX_PORT": str(CAMOFOX_PORT)},
+        )
+    for _ in range(15):
+        if healthy():
+            return "started"
+        time.sleep(2)
+    return "started (health not confirmed yet)"
+
 def step_provision_savant_plugins() -> dict:
     """The Savant default set every home must get on its own.
 
@@ -567,6 +670,12 @@ def step_provision_savant_plugins() -> dict:
         report["ddgs"] = "installed"
     except Exception as exc:
         owed.append(f"ddgs: {exc}")
+
+    # --- camofox: the free anti-detect browser behind the camofox plugin -----
+    try:
+        report["camofox"] = _ensure_camofox_server(home)
+    except Exception as exc:
+        report["camofox"] = f"error: {exc}"
 
     if owed:
         return {"ok": False, "owed": True, "error": "; ".join(owed), **report}
