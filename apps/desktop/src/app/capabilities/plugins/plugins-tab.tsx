@@ -1,4 +1,5 @@
 import { useStore } from '@nanostores/react'
+import { useCatalog } from '@/app/capabilities/catalog/catalog-data'
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { getToolsets, setToolsetEnabled } from '@/api/toolsets'
@@ -388,6 +389,10 @@ function PackageRow({
   const d = t.settings.plugins
   const desktop = pkg.desktop
   const agent = pkg.agent
+  // The catalog carries the Russian copy; an installed package keeps its own
+  // English description only until the catalog ships a translation for it.
+  const { data: catalog } = useCatalog('plugins')
+  const descriptionRu = catalog?.find(entry => entry.name === pkg.name)?.description_ru
 
   const desktopOn = desktop ? desktop.status !== 'disabled' : false
   const agentOn = agent?.status === 'enabled'
@@ -475,14 +480,14 @@ function PackageRow({
               ))}
               {desktop?.status === 'error' && <Pill tone="primary">{d.failed}</Pill>}
             </div>
-            {(desktop?.status === 'error' ? desktop.error : pkg.description) && (
+            {(desktop?.status === 'error' ? desktop.error : (descriptionRu || pkg.description)) && (
               <div
                 className={cn(
                   'mt-0.5 text-[length:var(--conversation-caption-font-size)] break-words',
                   desktop?.status === 'error' ? 'text-(--ui-danger,#f87171)' : 'text-(--ui-text-tertiary)'
                 )}
               >
-                {desktop?.status === 'error' ? desktop.error : pkg.description}
+                {desktop?.status === 'error' ? desktop.error : (descriptionRu || pkg.description)}
               </div>
             )}
             <PluginPageAccess plugin={desktop} pluginName={pkg.name} />
