@@ -334,9 +334,134 @@ def step_provision_runtimes() -> dict:
 # step registries — boot_bootstrap gates each list with the matching record
 # ---------------------------------------------------------------------------
 
+def step_provision_sequential_thinking() -> dict:
+    """Ship the sequential-thinking MCP server to this home.
+
+    The system prompt tells agents to plan through that tool, so every fresh
+    install must already have it: npm-install the official package under
+    ``<home>/mcp-servers/sequential-thinking`` and register the stdio entry in
+    config.yaml. Idempotent — an existing entry is never rewritten. Returns
+    ``owed`` while npm is still missing (the first boot may run before the
+    runtime stage put npm on PATH), so the next start retries it.
+    """
+    import shutil
+    import subprocess
+
+    from hermes_constants import get_hermes_home
+
+    home = get_hermes_home()
+    prefix = home / "mcp-servers" / "sequential-thinking"
+    index_js = (
+        prefix / "node_modules" / "@modelcontextprotocol"
+        / "server-sequential-thinking" / "dist" / "index.js"
+    )
+
+    if not index_js.is_file():
+        npm = shutil.which("npm")
+        if not npm:
+            return {"ok": False, "owed": True, "error": "npm not on PATH yet"}
+        prefix.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = subprocess.run(
+                [
+                    npm, "install", "--prefix", str(prefix),
+                    "--no-audit", "--no-fund", "--loglevel=error",
+                    "@modelcontextprotocol/server-sequential-thinking",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"ok": False, "owed": True, "error": str(exc)}
+        if proc.returncode != 0 or not index_js.is_file():
+            detail = (proc.stderr or proc.stdout or "npm install failed").strip()
+            return {"ok": False, "owed": True, "error": detail[-500:]}
+
+    from hermes_cli.mcp_config import _get_mcp_servers, _save_mcp_server
+
+    if "sequential-thinking" not in _get_mcp_servers():
+        saved = _save_mcp_server(
+            "sequential-thinking",
+            {
+                "command": "node",
+                "args": [str(index_js)],
+                "lazy": True,
+            },
+        )
+        if not saved:
+            return {"ok": False, "owed": True, "error": "config rejected the server entry"}
+    return {"ok": True}
+
+
+def step_apply_smart_model_profile() -> dict:
+    """Seed the smart model profile into homes that still run the defaults.
+
+    Helper tasks take the cheap model while vision/mcp/triage/kanban/curator
+    stay on the main model — the layout the reference config uses. A home that
+    already carries an ``auxiliary`` section keeps whatever it configured, and
+    the cheap model is added to the provider catalog so the settings UI can
+    offer it.
+    """
+    import hermes_yaml as yaml
+
+    from hermes_cli.config import load_config, save_config
+    from hermes_constants import get_hermes_home
+
+    # The question is what the FILE carries: load_config() always returns the
+    # schema defaults (every helper task on ``auto``), which would make any
+    # "already configured" check pass on a fresh home.
+    config_path = get_hermes_home() / "config.yaml"
+    raw = {}
+    if config_path.is_file():
+        try:
+            raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            return {"ok": False, "error": "config.yaml is not parseable"}
+    file_aux = raw.get("auxiliary")
+    if isinstance(file_aux, dict) and any(
+        isinstance(v, dict) and v.get("model") for v in file_aux.values()
+    ):
+        return {"ok": True, "skipped": "smart profile already present"}
+
+    config = load_config()
+
+    model_cfg = config.get("model") if isinstance(config.get("model"), dict) else {}
+    main_provider = model_cfg.get("provider") or "auto"
+    cheap = {"provider": main_provider, "model": "deepseek-v4.1-flash"}
+    main = {"provider": "auto"}
+    config["auxiliary"] = {
+        "vision": dict(main),
+        "compression": dict(cheap),
+        "skills_hub": dict(cheap),
+        "approval": dict(cheap),
+        "mcp": dict(main),
+        "title_generation": dict(cheap),
+        "triage_specifier": dict(main),
+        "kanban_decomposer": dict(main),
+        "profile_describer": dict(cheap),
+        "goal_judge": dict(cheap),
+        "curator": dict(main),
+    }
+
+    # Keep the cheap model visible to the settings UI (it is discovered from
+    # the gateway too, but discovery only sees what the key may call today).
+    custom = config.get("custom_providers")
+    if isinstance(custom, list):
+        for provider in custom:
+            models = provider.get("models") if isinstance(provider, dict) else None
+            if isinstance(models, dict) and "deepseek-v4.1-flash" not in models:
+                models["deepseek-v4.1-flash"] = {}
+
+    save_config(config)
+    return {"ok": True}
+
+
 HOME_STEPS: tuple = (
     ("adopt_blessed_checkout", step_adopt_blessed_checkout),
     ("migrate_config", step_migrate_config),
+    ("provision_sequential_thinking", step_provision_sequential_thinking),
+    ("apply_smart_model_profile", step_apply_smart_model_profile),
     ("sync_skills", step_sync_skills),
     ("state_db_guard", step_state_db_guard),
     ("drop_live_plugin_catalog", step_drop_live_plugin_catalog),
