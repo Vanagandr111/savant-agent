@@ -417,6 +417,9 @@ function MainModelDefaults({ config, mainModel, onChange, providers }: MainModel
   )
 }
 
+/** Smart mode pins the main model to this id; the cheap model covers helper tasks. */
+const SMART_MAIN_MODEL = 'pulsar-v0.2'
+
 export function ModelSettings({
   onMainModelChanged,
   scopeProfile: requestedProfile,
@@ -1065,6 +1068,106 @@ export function ModelSettings({
     }
   }, [m.loadFailed, mainModel, refresh, scopeProfile, setCaughtError])
 
+  // Savant model modes: auto = one chosen model, manual = per-task setup,
+  // smart = main model plus a cheap model on the helper tasks.
+  const [modelMode, setModelMode] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('savant-model-mode') || 'smart'
+    } catch {
+      return 'smart'
+    }
+  })
+  const [cheapModel, setCheapModel] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('savant-cheap-model') || 'deepseek-v4.1-flash'
+    } catch {
+      return 'deepseek-v4.1-flash'
+    }
+  })
+  const [cheapMissing, setCheapMissing] = useState(false)
+  const smartDefaultsApplied = useRef(false)
+
+  const applyModelMode = useCallback(
+    async (mode: 'auto' | 'manual' | 'smart') => {
+      const persist = (value: string) => {
+        setModelMode(value)
+        try {
+          window.localStorage.setItem('savant-model-mode', value)
+        } catch {
+          // Storage can be unavailable; the mode still holds for this session.
+        }
+      }
+
+      if (mode === 'auto') {
+        persist(mode)
+        await resetAuxiliaryModels()
+        return
+      }
+      if (mode === 'manual') {
+        persist(mode)
+        return
+      }
+      if (!mainModel) {
+        return
+      }
+
+      const provider = mainModel.provider
+      const cheap = cheapModel.trim()
+      const catalog = findCatalogProvider(providers, provider)?.models ?? []
+      if (cheap && catalog.length > 0 && !catalog.includes(cheap)) {
+        setCheapMissing(true)
+        return
+      }
+      setCheapMissing(false)
+      persist(mode)
+
+      setApplying(true)
+      setError('')
+      try {
+        if (mainModel.model !== SMART_MAIN_MODEL) {
+          const applied = await setMainModelAssignment({ model: SMART_MAIN_MODEL, provider }, scopeProfile)
+          setMainModel({ provider: applied.provider || provider, model: applied.model || SMART_MAIN_MODEL })
+        }
+        if (cheap) {
+          for (const meta of auxRows) {
+            await setModelAssignment(
+              { model: cheap, provider, scope: 'auxiliary', task: meta.key, ...endpointForProvider(provider) },
+              scopeProfile
+            )
+          }
+        }
+        setSwitchStaleAux([])
+        await refresh()
+      } catch (err) {
+        setCaughtError(err, m.loadFailed)
+      } finally {
+        setApplying(false)
+      }
+    },
+    [auxRows, cheapModel, endpointForProvider, m.loadFailed, mainModel, refresh, scopeProfile, setCaughtError]
+  )
+
+  // First visit: smart is the default mode, applied once the data is ready.
+  // When the cheap model is missing from the catalog the apply stops early,
+  // the flag stays unset, and the next visit retries after it shows up.
+  useEffect(() => {
+    if (smartDefaultsApplied.current || loading || applying || !mainModel || auxRows.length === 0) {
+      return
+    }
+    let stored: string | null = null
+    try {
+      stored = window.localStorage.getItem('savant-model-mode')
+    } catch {
+      stored = null
+    }
+    if (stored) {
+      smartDefaultsApplied.current = true
+      return
+    }
+    smartDefaultsApplied.current = true
+    void applyModelMode('smart')
+  }, [applyModelMode, applying, auxRows.length, loading, mainModel])
+
   const recycleStaleBackend = useCallback(async () => {
     setRestartingBackend(true)
     setError('')
@@ -1228,6 +1331,58 @@ export function ModelSettings({
         </section>
       )}
       {mainFooter}
+      {showMain && (
+        <section data-slot="savant-model-mode">
+          <SectionHeading icon={Cpu} title={m.modeTitle} />
+          <p className="mb-2 text-xs text-muted-foreground">
+            {modelMode === 'auto' ? m.modeAutoHint : modelMode === 'manual' ? m.modeManualHint : m.modeSmartHint}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['auto', m.modeAuto],
+                ['manual', m.modeManual],
+                ['smart', m.modeSmart]
+              ] as const
+            ).map(([mode, label]) => (
+              <Button
+                disabled={applying || (mode === 'smart' && !mainModel)}
+                key={mode}
+                onClick={() => void applyModelMode(mode)}
+                size="sm"
+                variant={modelMode === mode ? 'textStrong' : 'text'}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {modelMode === 'smart' && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <label className="text-xs text-muted-foreground" htmlFor="savant-cheap-model">
+                {m.cheapModel}
+              </label>
+              <Input
+                className="h-8 w-56"
+                id="savant-cheap-model"
+                onBlur={event => {
+                  const value = event.target.value.trim()
+                  if (value !== cheapModel) {
+                    setCheapModel(value)
+                    try {
+                      window.localStorage.setItem('savant-cheap-model', value)
+                    } catch {
+                      // Storage can be unavailable; the value holds for this session.
+                    }
+                  }
+                }}
+                onChange={event => setCheapModel(event.target.value)}
+                value={cheapModel}
+              />
+            </div>
+          )}
+          {cheapMissing && <p className="mt-1.5 text-xs text-destructive">{m.cheapMissing}</p>}
+        </section>
+      )}
       <ModelAdvanced enabled={agentLayout} open={advancedOpen} title={t.settings.sections.advanced}>
         {agentLayout && mainDefaults}
         {advancedChildren}

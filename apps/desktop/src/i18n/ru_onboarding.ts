@@ -15,7 +15,7 @@ export const ruOnboarding: TranslationOverrides['onboarding'] = {
   chooseLater: 'Выберу провайдера позже',
   recommended: 'Рекомендуется',
   connected: 'Подключено',
-  featuredPitch: 'Одна подписка, 300+ передовых моделей — рекомендуемый способ запускать Savant',
+  featuredPitch: 'Одна подписка и передовые модели — рекомендуемый способ запускать Savant',
   fireworksPitch: 'Прямой API моделей — передовые модели на хостинге Fireworks',
   openRouterPitch: 'Один ключ, сотни моделей — надёжный вариант по умолчанию',
   apiKeyOptions: {

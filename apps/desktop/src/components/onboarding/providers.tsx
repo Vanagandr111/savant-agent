@@ -63,6 +63,15 @@ export function FeaturedProviderRow({
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {freeTier ? t.freeTier.providerRowPitch : t.onboarding.featuredPitch}
         </p>
+        <a
+          className="mt-0.5 inline-block text-xs font-medium text-primary hover:underline"
+          href="https://subagent.bond"
+          onClick={event => event.stopPropagation()}
+          rel="noreferrer"
+          target="_blank"
+        >
+          subagent.bond
+        </a>
       </div>
       <ChevronRight className="size-4 shrink-0 text-primary transition group-hover:translate-x-0.5" />
     </button>

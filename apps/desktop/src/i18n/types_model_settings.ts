@@ -38,6 +38,15 @@ export interface ModelSettingsTranslations {
   restartingBackend: string
   restartFailed: string
   auxiliaryTitle: string
+  modeTitle: string
+  modeAuto: string
+  modeManual: string
+  modeSmart: string
+  modeAutoHint: string
+  modeManualHint: string
+  modeSmartHint: string
+  cheapModel: string
+  cheapMissing: string
   resetAllToMain: string
   staleAuxDismiss: string
   auxiliaryDesc: string

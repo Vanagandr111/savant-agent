@@ -449,13 +449,14 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged }: Set
                 label: t.settings.nav.providerAccounts,
                 onSelect: () => openProviderView('accounts')
               },
+              /* API-keys view hidden for now: accounts sign in with login and password.
               {
                 active: activeView === 'providers' && providerView === 'keys',
                 icon: KeyRound,
                 id: 'pview:keys',
                 label: t.settings.nav.providerApiKeys,
                 onSelect: () => openProviderView('keys')
-              },
+              }, */
               {
                 active: activeView === 'providers' && providerView === 'custom-endpoints',
                 icon: Globe,

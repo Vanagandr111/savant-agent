@@ -205,6 +205,7 @@ function OAuthPicker({
     <section className="mb-5 grid gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <SettingsCategoryHeading icon={KeyRound} title={p.connectAccount} />
+        {/* API-key entry hidden for now: accounts sign in with login and password.
         <Button
           className="text-[length:var(--conversation-caption-font-size)]"
           onClick={onWantApiKey}
@@ -213,7 +214,7 @@ function OAuthPicker({
           variant="textStrong"
         >
           {p.haveApiKey}
-        </Button>
+        </Button> */}
       </div>
       <p className="-mt-2 mb-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
         {p.intro}
@@ -244,8 +245,9 @@ function OAuthPicker({
           {others.map(p => (
             <ProviderRow key={p.id} onSelect={select} provider={p} />
           ))}
+          {/* API-key providers hidden for now.
           <FireworksProviderRow onClick={onWantApiKey} />
-          <OpenRouterProviderRow onClick={onWantApiKey} />
+          <OpenRouterProviderRow onClick={onWantApiKey} /> */}
         </>
       )}
       {collapsible && (
