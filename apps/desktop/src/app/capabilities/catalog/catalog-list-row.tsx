@@ -1,5 +1,6 @@
 import { Codicon } from '@/components/ui/codicon'
 import { RowButton } from '@/components/ui/row-button'
+import { localizedDescription } from './catalog-description'
 import { useI18n } from '@/i18n'
 import { Lock } from '@/lib/icons'
 import { cn } from '@/lib/utils'
@@ -66,7 +67,7 @@ export function CatalogListRow({
           )}
         </span>
         <span className="mt-1 line-clamp-2 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
-          {entry.description}
+          {localizedDescription(entry)}
         </span>
         <span className="pointer-events-auto relative mt-2 block">
           <CatalogMetadata entry={entry} limit={2} onCategory={onCategory} onSearch={onSearch} onTag={onTag} />

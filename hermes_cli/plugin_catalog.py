@@ -118,6 +118,7 @@ class PluginCatalogEntry:
     sha: str                  # 40-hex pinned commit — mandatory
     description: str
     maintainer: str
+    description_ru: str = ""   # Russian catalog copy; the desktop shows it under the ru locale
     tier: str = "community"
     category: str = "desktop"
     requires_hermes: str = ""
@@ -144,6 +145,7 @@ class PluginCatalogEntry:
         caps = self.capabilities
         return {
             "name": self.name, "repo": self.repo, "sha": self.sha, "description": self.description,
+            "description_ru": self.description_ru,
             "maintainer": self.maintainer, "tier": self.tier, "category": self.category,
             "requires_hermes": self.requires_hermes,
             "subdir": self.subdir, "docs_url": self.docs_url, "version": self.version, "image": self.image,
@@ -215,6 +217,7 @@ def entry_from_mapping(data: Any, label: str) -> Optional[PluginCatalogEntry]:
     return PluginCatalogEntry(
         name=name, repo=repo, sha=sha,
         description=str(data.get("description") or "").strip(),
+        description_ru=str(data.get("description_ru") or "").strip(),
         maintainer=str(data.get("maintainer") or "").strip(), tier=tier, category=category,
         requires_hermes=str(data.get("requires_hermes") or "").strip(),
         subdir=str(data.get("subdir") or "").strip(), docs_url=docs_url,

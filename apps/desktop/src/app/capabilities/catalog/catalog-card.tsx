@@ -6,6 +6,7 @@ import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/utils'
 
 import { type CatalogEntry, catalogLabel } from './catalog-data'
+import { localizedDescription } from './catalog-description'
 import { CatalogDates, CatalogHeaderMeta, CatalogMetadata, CatalogRating } from './catalog-metadata'
 
 export function catalogIcon(category: string) {
@@ -137,7 +138,7 @@ export const CatalogCard = memo(function CatalogCard({ entry, action, accentInde
             <CatalogRating entry={entry} />
           </span>}
           <span className="catalog-card-description line-clamp-4 min-h-0 text-[length:var(--conversation-caption-font-size)] leading-relaxed text-(--ui-text-secondary)">
-            {entry.description}
+            {localizedDescription(entry)}
           </span>
         </div>
       </div>

@@ -12,6 +12,7 @@ import { Masonry } from '@/components/ui/masonry'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tip } from '@/components/ui/tooltip'
+import { localizedDescription } from './catalog-description'
 import { useI18n } from '@/i18n'
 import { memoArgs } from '@/lib/memo-args'
 import { cn } from '@/lib/utils'
@@ -673,7 +674,7 @@ function AgentCatalog({
             {shown.map(entry => (
               <AgentCapabilityRow
                 controls={renderAction(entry)}
-                description={entry.description}
+                description={localizedDescription(entry)}
                 entryId={entry.id}
                 key={entry.id}
                 name={entry.name}

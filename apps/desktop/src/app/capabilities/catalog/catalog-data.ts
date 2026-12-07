@@ -12,6 +12,8 @@ export interface CatalogEntry {
   id: string
   name: string
   description: string
+  /** Russian copy of the description; the desktop shows it under the ru locale. */
+  description_ru?: string
   overview: string
   category: string
   categoryLabel: string
@@ -142,11 +144,13 @@ function catalogEntry(kind: CatalogKind, row: any): CatalogEntry {
   const requirements = strings(kind === 'plugins' ? caps.requiresEnv : row.envVars)
   const author = text(row.maintainer ?? row.author)
   const description = text(row.description)
+  const descriptionRu = text(row.description_ru)
 
   return {
     id: `${source}:${identifier}`,
     name,
     description,
+    description_ru: descriptionRu || undefined,
     overview: text(row.overview),
     category,
     categoryLabel,

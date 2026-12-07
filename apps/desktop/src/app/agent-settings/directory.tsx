@@ -123,7 +123,7 @@ function AgentRows({ agents, isDefault, selected }: AgentRowsProps) {
       <PageSidebarCaption>{t.agents.agentsCount(agents.length)}</PageSidebarCaption>
       {agents.map(agent => (
         <PageSidebarRow
-          aria-label={`${agent.label} · ${agent.gateway}`}
+          aria-label={`${agent.label} · ${gatewayLabel(agent.gateway, t.updates.versionDetailsClient)}`}
           current={selected?.(agent)}
           key={agent.id}
           onClick={() => navigate(agentTabHref(agent, search))}
@@ -144,6 +144,10 @@ interface AgentNavigationProps {
 
 /** The agents list on every agent tab: the selected agent's neighbours stay one click away, and
  *  switching agents keeps whichever tab (and settings section) the page is on. */
+/** The backend labels the local gateway "This device" in English; show the UI's own word. */
+const gatewayLabel = (gateway: string, localLabel: string): string =>
+  gateway === 'This device' ? localLabel : gateway
+
 export function AgentNavigation({ profile, connectionId }: AgentNavigationProps) {
   const { t } = useI18n()
   const { agents, isDefault, failed, retry } = useAgentRoster()
@@ -177,11 +181,12 @@ function AgentDirectoryGrid({ agents, isDefault }: Omit<AgentRowsProps, 'selecte
       <div className="agent-directory-grid">
         {agents.map(agent => {
           const defaultAgent = isDefault(agent)
-          const subtitle = defaultAgent ? `${t.profiles.defaultBadge} · ${agent.gateway}` : agent.gateway
+          const gw = gatewayLabel(agent.gateway, t.updates.versionDetailsClient)
+          const subtitle = defaultAgent ? `${t.profiles.defaultBadge} · ${gw}` : gw
 
           return (
             <button
-              aria-label={`${agent.label} · ${agent.gateway}`}
+              aria-label={`${agent.label} · ${gatewayLabel(agent.gateway, t.updates.versionDetailsClient)}`}
               className="agent-directory-card"
               key={agent.id}
               onClick={() => navigate(agentTabHref(agent, search))}
