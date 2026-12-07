@@ -21,12 +21,14 @@ const PRODUCT = 'Savant'
 
 interface SavantSetupProps {
   enabled: boolean
+  /** Set when the form was opened from inside the app (Accounts and tariff). */
+  onRequestClose?: () => void
   onCompleted?: () => void
   profile: string
   requestGateway: OnboardingContext['requestGateway']
 }
 
-export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: SavantSetupProps) {
+export function SavantSetup({ enabled, onRequestClose, onCompleted, profile, requestGateway }: SavantSetupProps) {
   const onboarding = useStore($desktopOnboarding)
   useStore($gateway)
   const connectionId = activeGatewayConnectionId()
@@ -67,7 +69,9 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
     return null
   }
 
-  if (onboarding.configured && !connected) {
+  // A configured install hides the first-run gate, but never the form the user
+  // just asked for from Accounts and tariff.
+  if (onboarding.configured && !connected && !onRequestClose) {
     return null
   }
 
@@ -103,6 +107,9 @@ export function SavantSetup({ enabled, onCompleted, profile, requestGateway }: S
       setConnected(accountUser || email.trim() || 'аккаунт')
       setApiKey('')
       window.setTimeout(() => setConnected(''), 2500)
+      if (onRequestClose) {
+        window.setTimeout(onRequestClose, 2500)
+      }
     } finally {
       setBusy(false)
     }

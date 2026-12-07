@@ -5,8 +5,10 @@ import { FreeTierSignInDialog } from '@/components/free-tier/sign-in-dialog'
 import { SavantSetup } from '@/components/savant-setup'
 import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
 import { SharedMetricsConsentDialog } from '@/components/shared-metrics/consent-dialog'
+import { $savantSignInOpen, closeSavantSignIn } from '@/store/savant-sign-in'
 import { isAuxiliaryWindow } from '@/store/windows'
 import type { OnboardingContext } from '@/store/onboarding'
+import { useStore } from '@nanostores/react'
 
 type MainWindowOverlaysProps = {
   enabled: boolean
@@ -23,6 +25,8 @@ export function MainWindowOverlays({
   onSelectModel,
   onCompleted
 }: MainWindowOverlaysProps) {
+  const savantSignInOpen = useStore($savantSignInOpen)
+
   if (isAuxiliaryWindow()) {
     return null
   }
@@ -32,7 +36,8 @@ export function MainWindowOverlays({
       <DesktopInstallOverlay />
       {/* Key gate: the gateway is baked in, the user supplies only the access key. */}
       <SavantSetup
-        enabled={enabled}
+        enabled={enabled || savantSignInOpen}
+        onRequestClose={savantSignInOpen ? closeSavantSignIn : undefined}
         onCompleted={onCompleted}
         profile={profile}
         requestGateway={requestGateway}

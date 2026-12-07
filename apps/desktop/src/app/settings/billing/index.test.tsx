@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type I18nContextValue, I18nProvider, useI18n } from '@/i18n'
-import { $freeTierSignIn } from '@/store/free-tier-sign-in'
+import { $savantSignInOpen } from '@/store/savant-sign-in'
 import { $shellChoice } from '@/store/shell-variant'
 
 import { formatMoney } from './billing-amounts'
@@ -641,15 +641,15 @@ describe('BillingSettings', () => {
   it('renders logged-out as a connect card whose sign-in opens the shared dialog', async () => {
     apiMocks.fetchBillingState.mockResolvedValue(okBilling(loggedOutBillingState))
     apiMocks.fetchSubscriptionState.mockResolvedValue(okSubscription(loggedOutSubscriptionState))
-    $freeTierSignIn.set({ status: 'closed' })
+    $savantSignInOpen.set(false)
 
     renderBilling()
 
     expect(await screen.findByText('Connect your Savant agent account')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect($freeTierSignIn.get()).toEqual({ status: 'requested' })
+    expect($savantSignInOpen.get()).toBe(true)
     expect(apiMocks.openExternal).not.toHaveBeenCalled()
-    $freeTierSignIn.set({ status: 'closed' })
+    $savantSignInOpen.set(false)
     expect(screen.queryByText('Payment method')).toBeNull()
     expect(screen.queryByText('Usage')).toBeNull()
   })

@@ -7,7 +7,7 @@ import { en } from '@/i18n/en'
 import { fmtDate } from '@/lib/time'
 import { formatPercentUsed, formatResetsIn } from '@/lib/usage-percent'
 import { FREE_TIER_MODEL } from '@/store/free-tier'
-import { openFreeTierSignIn } from '@/store/free-tier-sign-in'
+import { openSavantSignIn } from '@/store/savant-sign-in'
 
 import type { BillingRefusal, BillingResult } from './api'
 import { useBillingApi } from './api'
@@ -245,7 +245,7 @@ export function deriveBillingView(
   if (!billing.logged_in || subscription?.logged_in === false) {
     return {
       notice: {
-        action: { label: b.state.notice.loggedOut.action, onSelect: openFreeTierSignIn },
+        action: { label: b.state.notice.loggedOut.action, onSelect: openSavantSignIn },
         message: b.state.notice.loggedOut.message,
         title: b.state.notice.loggedOut.title
       },
@@ -371,7 +371,7 @@ function emptySummary(b: Translations['settings']['billing']): BillingSummaryIte
 function freeTierView(billing: BillingStateResponse, b: Translations['settings']['billing']): BillingView {
   return {
     notice: {
-      action: { label: b.freeTier.signIn, onSelect: openFreeTierSignIn },
+      action: { label: b.freeTier.signIn, onSelect: openSavantSignIn },
       message: b.freeTier.message,
       title: b.freeTier.title,
       tone: 'info'
