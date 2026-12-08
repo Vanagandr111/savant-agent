@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "commit": "b65507555009d2e822094c990734d91aadf4c50e",
+  "branch": "main",
+  "builtAt": "2026-12-08T15:26:57.190Z",
+  "dirty": false,
+  "source": "local",
+  "commitDate": null,
+  "baseVersion": null,
+  "displayVersion": null,
+  "distance": null,
+  "payload": "bootstrap",
+  "distribution": "desktop-app",
+  "updateMechanism": "self",
+  "tag": null
+}
