@@ -7,6 +7,10 @@ ONE forced refresh. Any later 401 in the same turn (or a refresh that handed bac
 that just failed) waits out ``TRANSIENT_AUTH_BACKOFF_S`` and retries with the store's current
 key, adopting a peer's rotation but never POSTing again. A dead grant (refresh rejected)
 still fails fast through rotation, and so does an entitlement 403.
+
+The handling keys on the ROUTE, not the provider name (§ ``_is_savant_inference_route``): the same
+gateway serves deployments that reach it as a named ``custom`` provider with a panel-issued static
+key, and those must not bench their only key over a blip.
 """
 
 from __future__ import annotations
@@ -77,6 +81,55 @@ def _entry_for(pool: Any, credential_id: Optional[str], api_key_hint: Optional[s
     return next((e for e in entries if api_key_hint and e.runtime_api_key == api_key_hint), None)
 
 
+# ── Route identity ──────────────────────────────────────────────────────────
+# The "still-valid key refused for a few seconds" 401 shape documented above belongs to the Savant
+# inference GATEWAY, not to the ``nous`` provider name. A deployment can reach that same gateway as a
+# named ``custom`` provider (``model.provider: custom`` + ``https://client.subagent.bond/v1`` with a
+# panel-issued static key); keying this handling on ``provider == "nous"`` left exactly that
+# deployment with no recovery at all: the pool "refreshed" a key that has no grant to redeem — which
+# only benches the sole row for 5 minutes (``EXHAUSTED_TTL_401_SECONDS``) — and the turn ended on the
+# "your API key is invalid or was revoked" card for what was a transient edge refusal.
+_SAVANT_INFERENCE_HOST = "client.subagent.bond"
+
+
+def _is_savant_inference_route(agent: Any) -> bool:
+    """True when this session talks to the Savant inference gateway, however it spells its provider."""
+    if (getattr(agent, "provider", "") or "").strip().lower() == "nous":
+        return True
+    from utils import base_url_host_matches
+    base_url = getattr(agent, "base_url", "") or ""
+    return bool(base_url) and base_url_host_matches(base_url, _SAVANT_INFERENCE_HOST)
+
+
+def _can_redeem_grant(entry: Any) -> bool:
+    """Whether the pool has anything to re-mint for *entry*: an OAuth row holding a refresh token.
+
+    A panel-issued static key (``auth_type: api_key``) has no grant; ``try_refresh_matching`` on it
+    only benches the row, so backing off and retrying with the key in hand is the whole recovery."""
+    return getattr(entry, "auth_type", "") == "oauth" and bool(getattr(entry, "refresh_token", None))
+
+
+def _adopt_reissued_key(agent: Any) -> bool:
+    """Adopt a key the Portal/settings re-issued while this turn was in flight.
+
+    A panel login writes the key into ``.env`` and a live worker keeps its init-time value, so the
+    next request would keep sending a key the server no longer honours. ``_try_refresh_env_client_credentials``
+    re-resolves the env-sourced credential and rebuilds the client; it is a no-op when nothing changed.
+    True only when a DIFFERENT key is now live, so the caller retries at once instead of backing off
+    the key that is no longer in force."""
+    adopt = getattr(agent, "_try_refresh_env_client_credentials", None)
+    if not callable(adopt):
+        return False
+    before = getattr(agent, "api_key", None)
+    try:
+        adopted = adopt()
+    except Exception:  # pragma: no cover - a credential edit must never break the recovery path
+        _ra().logger.debug("env credential re-resolution failed during auth recovery", exc_info=True)
+        return False
+    return bool(adopted) and getattr(agent, "api_key", None) != before
+
+
+
 def _retry_after_backoff(agent: Any, pool: Any, episode: dict[str, Any], *, failed_key: Optional[str],
                          entry_id: Optional[str], credential_id: Optional[str], has_retried_429: bool):
     """Wait out a server-side 401 on an unexpired key, then retry with the store's current key."""
@@ -123,21 +176,29 @@ def recover_auth_failure(agent, pool, *, status_code, has_retried_429, error_con
         return False, has_retried_429
     provider = agent.provider
     # Only a 401 is the "valid key refused" shape worth backing off on; a non-entitlement 403
-    # keeps the capped-refresh path and fails fast.
-    nous = provider == "nous" and status_code == 401
-    failed = _entry_for(pool, credential_id, api_key_hint) if nous else pool._identify_failed_entry(
+    # keeps the capped-refresh path and fails fast. The shape is the ROUTE's (Savant gateway),
+    # not the provider name's — see ``_is_savant_inference_route``.
+    savant = status_code == 401 and _is_savant_inference_route(agent)
+    failed = _entry_for(pool, credential_id, api_key_hint) if savant else pool._identify_failed_entry(
         credential_id, api_key_hint)
-    entry_id = getattr(failed, "id", None) or (credential_id if nous else None)
-    if nous:
+    entry_id = getattr(failed, "id", None) or (credential_id if savant else None)
+    if savant:
+        if _adopt_reissued_key(agent):
+            # The Portal/settings re-issued the key mid-turn: send the new one now, no wait.
+            log.info(
+                "Savant agent 401 — adopted a re-issued key for pool entry %s and retrying immediately",
+                entry_id or "?")
+            return True, has_retried_429
         episode = _episode(agent, provider, entry_id)
-        if episode["refreshes"] >= 1:
-            # The one forced refresh of this episode already happened: never re-redeem the grant.
+        if episode["refreshes"] >= 1 or not _can_redeem_grant(failed):
+            # The one forced refresh of this episode already happened, or this credential has no grant
+            # to redeem (a panel-issued static key): never re-redeem, never bench a still-valid key.
             return _retry_after_backoff(
                 agent, pool, episode, failed_key=api_key_hint, entry_id=entry_id,
                 credential_id=credential_id, has_retried_429=has_retried_429)
     # At the cap the pool may still adopt a bearer a peer rotated, but it never POSTs again.
     target = entry_id or credential_id
-    capped = not nous and bool(target) and _episode(agent, provider, target)["refreshes"] >= _MAX_AUTH_REFRESH_ATTEMPTS
+    capped = not savant and bool(target) and _episode(agent, provider, target)["refreshes"] >= _MAX_AUTH_REFRESH_ATTEMPTS
     # Refresh the entry that supplied the failing key, not current(): refreshing a healthy entry
     # burns its single-use refresh token for a failure it never had.
     refresh_kwargs = {"api_key_hint": api_key_hint}
@@ -156,7 +217,7 @@ def recover_auth_failure(agent, pool, *, status_code, has_retried_429, error_con
         # Bench the capped row with the provider's reason; a row already DEAD stays DEAD.
         return (True, False) if rotate_and_swap(401, label, bench=capped) else (False, has_retried_429)
     refreshed_id = getattr(refreshed, "id", None)
-    if nous:
+    if savant:
         episode = _episode(agent, provider, refreshed_id or entry_id)
         episode["refreshes"] += 1
         if api_key_hint and getattr(refreshed, "runtime_api_key", None) == api_key_hint:
