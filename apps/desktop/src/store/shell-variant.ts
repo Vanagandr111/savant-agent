@@ -41,14 +41,19 @@ export function forcedShellFromQuery(): boolean | null {
 const $shellForced = atom(forcedShellFromQuery())
 
 /** Resolves the effective shell preference given the release kill switch (`PORTAL_SHELL_RELEASE_ENABLED`),
- *  persisted choice, and one-load `?shell=…` override. When the kill switch is `false`, users always
- *  default to classic regardless of stored preferences; `?shell=redesign` remains a local dev escape hatch. */
+ *  persisted choice, and one-load `?shell=…` override.
+ *
+ *  Classic is gone: every path resolves to the portal, including a stored `false` (migrated in the
+ *  codec above) and a `?shell=classic` boot override. The parameters stay in the signature because
+ *  callers pass them — `shell-policy.ts` names which behaviour each window agrees on — but no value
+ *  can select classic any more. `PORTAL_SHELL_RELEASE_ENABLED` remains exported for the kill switch
+ *  it guards elsewhere. */
 export function resolvePortalPreferred(
-  choice: boolean | null,
-  forced: boolean | null,
-  enabled: boolean = PORTAL_SHELL_RELEASE_ENABLED
+  _choice: boolean | null,
+  _forced: boolean | null,
+  _enabled: boolean = PORTAL_SHELL_RELEASE_ENABLED
 ): boolean {
-  return enabled ? (forced ?? choice) !== false : forced === true
+  return true
 }
 
 /** The redesign preference this window runs with: a forced `?shell=…` boot shell, else the stored

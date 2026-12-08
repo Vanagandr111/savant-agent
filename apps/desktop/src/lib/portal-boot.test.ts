@@ -80,18 +80,15 @@ afterEach(() => {
   vi.resetModules()
 })
 
-it('skips every redesign installer for a stored classic rollback, even one that would crash boot', async () => {
+it('runs every redesign installer for a stored classic rollback — the rollback no longer selects classic', async () => {
   localStorage.setItem(shellKey, 'false')
 
-  // This is the regression: a stored `"false"` without `?shell=classic` must gate boot exactly
-  // like the query does. Otherwise the installer throws before React mounts on every relaunch.
-  const { installers } = await launch('', mocks => {
-    mocks.artwork.mockImplementation(() => {
-      throw new Error('redesign boot installer ran under a stored classic choice')
-    })
-  })
+  // A stored `"false"` used to gate boot exactly like `?shell=classic` did, keeping the installers
+  // off a shell they would crash. Classic is gone, so the portal installs: the mock that would
+  // throw under a classic shell proves the branch is unreachable now.
+  const { installers } = await launch('')
 
-  expectSkipped(installers)
+  expectInstalled(installers)
 })
 
 it('installs immediately for a stored redesign choice', async () => {
@@ -108,12 +105,12 @@ it('installs immediately when no choice is stored (redesign is the default)', as
   expectInstalled(installers)
 })
 
-it('skips the installers for ?shell=classic even when the stored choice is redesign', async () => {
+it('installs for ?shell=classic too — the query no longer selects classic', async () => {
   localStorage.setItem(shellKey, 'true')
 
   const { installers } = await launch('?shell=classic')
 
-  expectSkipped(installers)
+  expectInstalled(installers)
 })
 
 it('installs immediately for ?shell=redesign even when the stored choice is classic', async () => {

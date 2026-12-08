@@ -17259,6 +17259,11 @@ app.whenReady().then(async () => {
     return
   }
 
+  // Unattended self-update: the feed is checked once this delay has passed, and a newer build
+  // installs silently and restarts the app — no dialog, no installer to find. Deferred so it never
+  // races the boot sequence, and self-limiting (see savantAutoUpdate).
+  setTimeout(() => void savantAutoUpdate(), SAVANT_AUTO_UPDATE_DELAY_MS)
+
   if (NVIDIA_DRIVER_MAJOR !== null) {
     rememberLog(nvidiaEglRecovery.startupMessage)
   }
@@ -17942,6 +17947,50 @@ async function savantPromptUpdate(): Promise<void> {
       message: 'Не удалось скачать обновление',
       detail: error instanceof Error ? error.message : String(error)
     })
+  }
+}
+
+/** Unattended self-update: check the feed shortly after boot, install quietly, restart.
+ *
+ *  `savantPromptUpdate` offers the same install behind a dialog, but nothing ever called the check
+ *  on its own — a client moved only when the user found a button, so a release nobody clicked stayed
+ *  unreleased and the About page kept reporting a build skew no one could clear by hand. This path
+ *  asks nobody: the same `/S` installer and quit, one attempt per feed version (a receipt in the log
+ *  keeps a feed that keeps offering the same build from looping), and a failure that logs instead of
+ *  interrupting the session. */
+const SAVANT_AUTO_UPDATE_DELAY_MS = 20_000
+const SAVANT_AUTO_UPDATE_RETRY_MS = 6 * 60 * 60 * 1000
+
+function savantAutoUpdateReceiptPath(): string {
+  return path.join(HERMES_HOME, 'logs', 'savant-auto-update.json')
+}
+
+function savantAutoUpdateReceipt(): { at?: number; version?: string } {
+  try {
+    return JSON.parse(fs.readFileSync(savantAutoUpdateReceiptPath(), 'utf8')) as { at?: number; version?: string }
+  } catch {
+    return {}
+  }
+}
+
+async function savantAutoUpdate(): Promise<void> {
+  if (!app.isPackaged) return
+  const info = await savantCheckUpdate()
+  if (!info.available || !info.url || !info.version) return
+
+  const receipt = savantAutoUpdateReceipt()
+  const now = Date.now()
+  if (receipt.version === info.version && now - (receipt.at ?? 0) < SAVANT_AUTO_UPDATE_RETRY_MS) return
+
+  try {
+    const file = await savantDownloadUpdate(info.url, info.version)
+    fs.mkdirSync(path.dirname(savantAutoUpdateReceiptPath()), { recursive: true })
+    fs.writeFileSync(savantAutoUpdateReceiptPath(), JSON.stringify({ at: now, version: info.version }))
+    rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+    setTimeout(() => app.quit(), 3000)
+  } catch (error) {
+    rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
