@@ -3,6 +3,7 @@ import { MemoryRouter, Route } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $apiRequestScope } from '@/api/client'
+import { DEFAULT_LOCALE, translateNow } from '@/i18n'
 import { $artifactRegistry, upsertArtifact } from '@/store/artifacts'
 import { $cronJobs } from '@/store/cron'
 import { bindDesktopMetrics, resetDesktopMetricsForTests } from '@/store/desktop-metrics'
@@ -14,6 +15,7 @@ import { $interfaceMode, setInterfaceMode } from '@/store/interface-mode'
 import { $newVersionReady } from '@/store/new-version'
 import { $trayCleared, $traySeen } from '@/store/notification-tray'
 import { $portalAccent } from '@/store/portal-accent'
+import { $freshSessionRequest } from '@/store/profile'
 import { $renameSplash } from '@/store/rename-splash'
 import { $sessions, $sessionsLoadError, $sessionsLoading } from '@/store/session'
 import { $shellChoice } from '@/store/shell-variant'
@@ -24,17 +26,22 @@ import type { SessionInfo } from '@/types/hermes'
 import { ComposerModelRow } from '../chat/composer/controls'
 import type { ChatBarState } from '../chat/composer/types'
 import { $artworkChoice, installArtworkAttributes } from '../redesign/artwork'
+import { appearanceAdvancedCopy } from '../settings/appearance-advanced-copy'
 
 import { DeveloperViewOffer } from './developer-view-offer'
 import { discoveryCopy } from './discovery-copy'
 import { firstTimeCopy } from './first-time-copy'
 import { HeldExchange } from './held-exchange'
+import { MakeItYours } from './make-it-yours'
 import { NotificationBell } from './notification-tray'
 import { SplashCoveredRoutes } from './splash-layer'
 import { LandingGreeting } from './starter-ideas'
 
-const copy = firstTimeCopy('en')
-const tray = discoveryCopy('en').tray
+// No I18nProvider in these renders: the components fall back to DEFAULT_LOCALE, so the
+// expectations must read the same pack the shell actually shows.
+const LOCALE = DEFAULT_LOCALE
+const copy = firstTimeCopy(LOCALE)
+const tray = discoveryCopy(LOCALE).tray
 const chat = { id: 'chat-1', title: 'Quarterly plan' } as SessionInfo
 const SIGN_UP = { kind: 'sign_up_required', signUpUrl: 'https://portal.example/sign-up' } as const
 
@@ -138,7 +145,23 @@ describe('the first-time splash in the shell', () => {
     renderShell()
     settle([chat])
     expect(splash()).toBeNull()
-    expect(screen.getByRole('region', { name: discoveryCopy('en').renameSplash.title })).toBeTruthy()
+    expect(screen.getByRole('region', { name: discoveryCopy(LOCALE).renameSplash.title })).toBeTruthy()
+  })
+
+  // Classic is no longer offered from the UI: the welcome has no way back to it.
+  it('offers no way back to the classic design', () => {
+    renderShell()
+    settle([])
+
+    const first = firstTime()
+    expect(first).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /classic|классик/i })).toBeNull()
+
+    // The only way in opens a chat; it does not offer a design to go back to.
+    fireEvent.click(first!.querySelector<HTMLButtonElement>('.discovery-welcome-actions button')!)
+
+    expect(firstTime()).toBeNull()
+    expect(screen.queryByRole('button', { name: /classic|классик/i })).toBeNull()
   })
 
   it('shows all four places with their line and example together, at rest with nothing lit', () => {
@@ -310,26 +333,27 @@ describe('the first-time splash in the shell', () => {
     }
   })
 
-  it('moves to Make it yours and back, with focus on each step', async () => {
+  it('opens a fresh chat, without a second step to pass through', () => {
     renderShell()
     settle([])
 
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
-    const title = screen.getByRole('heading', { level: 1, name: copy.splash.theme.title })
-    await vi.waitFor(() => expect(title.ownerDocument.activeElement).toBe(title))
-    expect(screen.getByRole('region', { name: copy.splash.theme.title })).toBeTruthy()
+    const before = $freshSessionRequest.get()
+    fireEvent.click(screen.getByRole('button', { name: copy.splash.startChat }))
 
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.theme.back }))
-    const next = screen.getByRole('button', { name: copy.splash.style.action })
-    await vi.waitFor(() => expect(next.ownerDocument.activeElement).toBe(next))
+    expect(firstTime()).toBeNull()
+    expect($freshSessionRequest.get()).toBe(before + 1)
+    // The welcome is one screen: no theme step to land on.
+    expect(screen.queryByRole('region', { name: copy.splash.theme.title })).toBeNull()
   })
 
   it('makes it yours: eight colours, light or dark and the artworks, as radio groups that change the app at once', () => {
     window.localStorage.setItem('hermes-boot-color-scheme', 'dark')
     const disposeArtwork = installArtworkAttributes(window.document.createElement('html'))
-    renderShell()
-    settle([])
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
+    render(
+      <ThemeProvider>
+        <MakeItYours />
+      </ThemeProvider>
+    )
 
     const colors = screen.getByRole('group', { name: copy.splash.theme.color })
     expect(
@@ -344,10 +368,15 @@ describe('the first-time splash in the shell', () => {
     fireEvent.click(within(mode).getByRole('radio', { name: copy.splash.theme.dark }))
     expect(window.document.documentElement.classList.contains('dark')).toBe(true)
 
-    const spacing = screen.getByRole('group', { name: 'Spacing' })
-    fireEvent.click(within(spacing).getByRole('radio', { name: 'Compact' }))
+    // The density row's wording comes from the same packs the shell reads: the advanced-copy
+    // title and the settings labels, both in the locale these renders fall back to.
+    const spacingTitle = appearanceAdvancedCopy(LOCALE).density[0]
+    const spacing = screen.getByRole('group', { name: spacingTitle })
+    fireEvent.click(within(spacing).getByRole('radio', { name: translateNow('settings.appearance.sessionDensityCompact') }))
     expect(window.localStorage.getItem('hermes.desktop.portalDensity.v1')).toBe('compact')
-    fireEvent.click(within(spacing).getByRole('radio', { name: 'Comfortable' }))
+    fireEvent.click(
+      within(spacing).getByRole('radio', { name: translateNow('settings.appearance.sessionDensityComfortable') })
+    )
 
     const artworks = screen.getByRole('group', { name: copy.splash.theme.artwork.title })
     expect(within(artworks).getAllByRole('radio')).toHaveLength(7)
@@ -386,8 +415,7 @@ describe('the first-time splash in the shell', () => {
   it('ends with one way in where nothing needs a sign up, and with Sign up or Look around where it does', () => {
     renderShell()
     settle([])
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
-    expect(screen.getByRole('button', { name: copy.splash.start })).toBeTruthy()
+    expect(screen.getByRole('button', { name: copy.splash.startChat })).toBeTruthy()
     expect(screen.queryByRole('button', { name: copy.splash.signUp })).toBeNull()
     expect(screen.queryByRole('button', { name: copy.splash.lookAround })).toBeNull()
     cleanup()
@@ -400,15 +428,14 @@ describe('the first-time splash in the shell', () => {
     vi.stubGlobal('location', { href: 'https://hermes.example/#/', assign })
     renderShell()
     settle([])
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
-    expect(screen.queryByRole('button', { name: copy.splash.start })).toBeNull()
+    // No chat to start until the visitor signs up: the way in is Sign up, not Start a chat.
+    expect(screen.queryByRole('button', { name: copy.splash.startChat })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: copy.splash.lookAround }))
     expect(firstTime()).toBeNull()
     expect(assign).not.toHaveBeenCalled()
 
     act(() => $firstTimeSplash.set('reopened'))
-    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
     fireEvent.click(screen.getByRole('button', { name: copy.splash.signUp }))
     expect(firstTime()).toBeNull()
     expect($guidanceLedger.get().firstTimeSplash).toBe('seen')

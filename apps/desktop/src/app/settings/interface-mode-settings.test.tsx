@@ -5,38 +5,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/en'
 
 import { InterfaceModeSettings } from './interface-mode-settings'
+import { settingSearchTargets } from './settings-manifest'
 
 afterEach(() => {
   cleanup()
   vi.resetModules()
-  vi.doUnmock('@hermes/shared')
 })
 
 describe('InterfaceModeSettings', () => {
   it('mounts outside its feedback provider without throwing', () => {
     expect(() => render(<InterfaceModeSettings />)).not.toThrow()
-    expect(screen.getByText(en.simplifiedAgents.title)).toBeTruthy()
+    expect(window.document.getElementById('setting-field-appearance.interface-mode')).not.toBeNull()
   })
 
-  it('hides the redesign toggle when PORTAL_SHELL_RELEASE_ENABLED is false', async () => {
-    vi.resetModules()
-    vi.doMock('@hermes/shared', async () => {
-      const actual = await vi.importActual<Record<string, unknown>>('@hermes/shared')
+  // Classic is gone from the user-facing UI: no switch that turns the redesign off, and no search
+  // result pointing at one.
+  it('offers no way back to the classic interface', () => {
+    render(<InterfaceModeSettings />)
 
-      return { ...actual, PORTAL_SHELL_RELEASE_ENABLED: false }
-    })
-    const { InterfaceModeSettings: KilledSettings } = await import('./interface-mode-settings')
-    const { settingSearchTargets } = await import('./settings-manifest')
-
-    render(<KilledSettings />)
-    expect(screen.queryByText(en.simplifiedAgents.title)).toBeNull()
-    expect(screen.getByText(en.interfaceMode.title)).toBeTruthy()
-    expect(settingSearchTargets(en, false).some(target => target.label === en.simplifiedAgents.title)).toBe(false)
-  })
-
-  it('omits the shell toggle when includeShellToggle is false so Appearance Advanced does not duplicate it', () => {
-    render(<InterfaceModeSettings includeShellToggle={false} />)
-    expect(screen.queryByText(en.simplifiedAgents.title)).toBeNull()
-    expect(screen.getByText(en.interfaceMode.title)).toBeTruthy()
+    expect(window.document.getElementById('setting-field-appearance.simplified-agents')).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(settingSearchTargets(en, true).map(target => target.id)).not.toContain('appearance.simplified-agents')
   })
 })

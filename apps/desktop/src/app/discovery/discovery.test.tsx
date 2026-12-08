@@ -103,6 +103,18 @@ describe('the rename splash in the shell', () => {
     expect(splash()).toBeNull()
   })
 
+  // Classic is no longer offered from the UI: the way out is the splash's own Done button.
+  it('offers no way back to the classic design', () => {
+    renderShell()
+    act(() => {
+      $sessions.set([chat])
+      $sessionsLoading.set(false)
+    })
+
+    expect(window.document.querySelector('[data-splash="rename"]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /classic|классик/i })).toBeNull()
+  })
+
   it('closes on any nav click, lets the click through, and does not come back', () => {
     const onNav = vi.fn()
     renderShell()

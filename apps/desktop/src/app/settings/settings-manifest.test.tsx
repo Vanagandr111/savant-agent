@@ -196,12 +196,14 @@ describe('the redesign’s deep-link anchors', () => {
 })
 
 describe('classic compatibility and live shell switching', () => {
-  it('routes the classic redesign toggle to the top of Appearance', () => {
+  // Classic is no longer a choice, so its toggle is not a manifest row either: nothing to route,
+  // nothing for the palette to land on.
+  it('offers no classic-design toggle in the manifest or in search', () => {
     $shellChoice.set(false)
 
-    expect(settingDefinition('config:appearance', SETTING_IDS.appearance.simplifiedAgents)?.subpage).toBe('general')
-    expect(settingSearchTargets(TRANSLATIONS.en, false, 'en').map(row => row.id)).toContain(
-      SETTING_IDS.appearance.simplifiedAgents
+    expect(settingDefinition('config:appearance', 'appearance.simplified-agents')).toBeUndefined()
+    expect(settingSearchTargets(TRANSLATIONS.en, false, 'en').map(row => row.label)).not.toContain(
+      TRANSLATIONS.en.simplifiedAgents.title
     )
   })
 

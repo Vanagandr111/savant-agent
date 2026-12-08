@@ -21,8 +21,10 @@ export interface FirstTimeCopy {
      *  places are named by the rail itself (renamed-names.ts). */
     placeNames: { connections: string }
     lines: Record<FirstTimeSplashPlace, { line: string; example: string }>
-    /** Under the rows: the way to the second step. */
+    /** Under the rows: the way to the second step (the rename splash's own). */
     style: { title: string; line: string; action: string }
+    /** The way in from the welcome's rows. */
+    startChat: string
     /** The second step. */
     theme: {
       eyebrow: string
@@ -199,7 +201,8 @@ const en: FirstTimeCopy = {
     footnote: 'Click anywhere in the nav to close. Find this again in notifications.',
     signUp: 'Sign up',
     lookAround: 'Look around',
-    start: 'Let’s get to work'
+    start: 'Let’s get to work',
+    startChat: 'Start a chat'
   },
   tray: {
     signUp: {
@@ -357,7 +360,8 @@ const fr: FirstTimeCopy = {
     footnote: 'Cliquez n’importe où dans la navigation pour fermer. Retrouvez cette page dans les notifications.',
     signUp: 'S’inscrire',
     lookAround: 'Jeter un œil',
-    start: 'Au travail'
+    start: 'Au travail',
+    startChat: 'Démarrer une conversation'
   },
   tray: {
     signUp: {
@@ -515,7 +519,8 @@ const de: FirstTimeCopy = {
     footnote: 'Klicke irgendwo in die Navigation, um zu schließen. Du findest das wieder unter Benachrichtigungen.',
     signUp: 'Registrieren',
     lookAround: 'Umschauen',
-    start: 'An die Arbeit'
+    start: 'An die Arbeit',
+    startChat: 'Chat starten'
   },
   tray: {
     signUp: {
@@ -674,7 +679,8 @@ const es: FirstTimeCopy = {
     footnote: 'Haz clic en cualquier parte de la navegación para cerrar. Encuéntralo de nuevo en las notificaciones.',
     signUp: 'Regístrate',
     lookAround: 'Echar un vistazo',
-    start: 'Manos a la obra'
+    start: 'Manos a la obra',
+    startChat: 'Iniciar un chat'
   },
   tray: {
     signUp: {
@@ -832,7 +838,8 @@ const ja: FirstTimeCopy = {
     footnote: 'ナビゲーションのどこかをクリックすると閉じます。通知からもう一度開けます。',
     signUp: '登録',
     lookAround: '見てまわる',
-    start: 'さっそく始める'
+    start: 'さっそく始める',
+    startChat: 'チャットを始める'
   },
   tray: {
     signUp: {
@@ -990,7 +997,8 @@ const zh: FirstTimeCopy = {
     footnote: '点击导航中的任意位置即可关闭。可在通知中再次找到此页。',
     signUp: '注册',
     lookAround: '先看看',
-    start: '开始工作'
+    start: '开始工作',
+    startChat: '开始对话'
   },
   tray: {
     signUp: {
@@ -1148,7 +1156,8 @@ const zhHant: FirstTimeCopy = {
     footnote: '點按導覽中的任何位置即可關閉。可在通知中再次找到此頁。',
     signUp: '註冊',
     lookAround: '先看看',
-    start: '開始工作'
+    start: '開始工作',
+    startChat: '開始對話'
   },
   tray: {
     signUp: {
@@ -1306,7 +1315,8 @@ const ru: FirstTimeCopy = {
     footnote: 'Нажмите в любом месте навигации, чтобы закрыть. Эту страницу можно снова найти в уведомлениях.',
     signUp: 'Зарегистрироваться',
     lookAround: 'Осмотреться',
-    start: 'За работу'
+    start: 'За работу',
+    startChat: 'Начать диалог'
   },
   tray: {
     signUp: {
@@ -1464,7 +1474,8 @@ const ar: FirstTimeCopy = {
     footnote: 'انقر في أي مكان في شريط التنقل للإغلاق. ستجد هذه الصفحة مجددًا في الإشعارات.',
     signUp: 'سجّل',
     lookAround: 'ألقِ نظرة',
-    start: 'لنبدأ العمل'
+    start: 'لنبدأ العمل',
+    startChat: 'ابدأ محادثة'
   },
   tray: {
     signUp: {

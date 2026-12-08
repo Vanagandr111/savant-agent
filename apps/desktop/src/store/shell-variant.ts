@@ -5,14 +5,21 @@ import { atom, computed } from 'nanostores'
 import { persistentAtom } from '@/lib/persisted'
 
 import { DESKTOP_BUTTON_ACTIONS, recordAction, recordFeatureToggle } from './desktop-metrics'
-import { provideClassicRecovery, providePortalPresentation } from './shell-presentation'
+import { providePortalPresentation } from './shell-presentation'
 import { isBrowserWindow } from './windows'
 
 export { PORTAL_SHELL_RELEASE_ENABLED }
 
-/** The persisted explicit choice: null until the user picks, `false` = classic rollback. */
+/** The persisted explicit choice: null until the user picks, `false` = classic rollback.
+ *
+ *  Classic is no longer offered. A rollback stored by a build that still had "switch back to
+ *  classic" is migrated here, at the read: `'false'` decodes to the portal, so a user who once
+ *  picked classic comes back to the redesign on the next boot instead of being stranded on a shell
+ *  this app no longer presents. Doing it in the codec covers every path that reads the preference —
+ *  the cold-launch atom, another window's `storage` event, and a machine-snapshot adoption — so no
+ *  caller has to remember the migration. */
 export const $shellChoice = persistentAtom<boolean | null>('hermes.desktop.agentShell.v1', null, {
-  decode: raw => (raw === 'true' ? true : raw === 'false' ? false : null),
+  decode: raw => (raw === 'true' || raw === 'false' ? true : null),
   encode: value => (value === null ? null : String(value))
 })
 
@@ -64,8 +71,6 @@ export const rendersPortalShell = (
 export const $portalShell = computed([$shellChoice, $shellForced], choice => rendersPortalShell(choice))
 // The icon layer reads this through the dependency-free `shell-presentation` leaf.
 providePortalPresentation($portalShell)
-// The root error boundary's escape hatch, through the same leaf (it must not import this store).
-provideClassicRecovery(() => setPortalPreferred(false))
 
 export function usePortalShell(): boolean {
   return useStore($portalShell)

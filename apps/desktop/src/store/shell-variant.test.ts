@@ -39,24 +39,27 @@ it('boots the portal shell when no choice is stored', async () => {
   expect($portalShell.get()).toBe(true)
 })
 
-it('keeps an explicit classic rollback across launches and can restore the portal shell', async () => {
+// Classic is no longer offered: a rollback stored by an earlier build must not survive a launch.
+it('migrates a stored classic rollback to the portal shell on the next launch', async () => {
   const first = await launch()
   first.setPortalPreferred(false)
+  expect(localStorage.getItem(shellKey)).toBe('false')
+
   const next = await launch()
-  expect(next.$portalPreferred.get()).toBe(false)
-  next.setPortalPreferred(true)
-  const restored = await launch()
-  expect(restored.$portalPreferred.get()).toBe(true)
+  expect(next.$portalPreferred.get()).toBe(true)
+  expect(next.$portalShell.get()).toBe(true)
+  expect(paintedShell()).toBe('portal')
 })
 
 it('marks <html> on load and follows runtime toggles both ways; classic leaves no shell attribute', async () => {
   localStorage.setItem(shellKey, 'false')
-  const classic = await launch()
-  expect(paintedShell()).toBeNull()
-  classic.setPortalPreferred(true)
+  const shell = await launch()
+  expect(shell.$portalPreferred.get()).toBe(true)
   expect(paintedShell()).toBe('portal')
-  classic.setPortalPreferred(false)
+  shell.setPortalPreferred(false)
   expect(paintedShell()).toBeNull()
+  shell.setPortalPreferred(true)
+  expect(paintedShell()).toBe('portal')
 
   localStorage.removeItem(shellKey)
   await launch()
@@ -81,6 +84,10 @@ it('forces classic for this load with ?shell=classic without overwriting the sto
   // An explicit click still persists even though this load already renders classic.
   forced.setPortalPreferred(false)
   expect(localStorage.getItem(shellKey)).toBe('false')
+
+  // The dev escape hatch is one load only: the stored rollback reads back as the portal shell.
+  const next = await launch()
+  expect(next.$portalPreferred.get()).toBe(true)
 })
 
 it('forces the redesign with ?shell=redesign without overwriting a stored rollback', async () => {

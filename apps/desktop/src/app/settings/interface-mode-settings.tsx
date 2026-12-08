@@ -1,14 +1,12 @@
 import { useStore } from '@nanostores/react'
-import { createContext, useContext } from 'react'
+import { createContext } from 'react'
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
-import { $desktopMetricsGate } from '@/store/desktop-metrics'
 import { $interfaceMode, INTERFACE_MODES, setInterfaceMode } from '@/store/interface-mode'
-import { $portalPreferred, PORTAL_SHELL_RELEASE_ENABLED, setPortalPreferred } from '@/store/shell-variant'
 
-import { ListRow, ToggleRow } from './primitives'
+import { ListRow } from './primitives'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
 
 interface InterfaceModeFeedbackState {
@@ -18,54 +16,28 @@ interface InterfaceModeFeedbackState {
 
 export const InterfaceModeFeedbackContext = createContext<InterfaceModeFeedbackState | null>(null)
 
-export function RedesignedInterfaceToggle() {
-  const { t } = useI18n()
-  const preferred = useStore($portalPreferred)
-  const ids = SETTING_IDS.appearance
-  const metricsGate = useStore($desktopMetricsGate)
-  const feedback = useContext(InterfaceModeFeedbackContext)
-
-  if (!PORTAL_SHELL_RELEASE_ENABLED) {
-    return null
-  }
-
-  return (
-    <ToggleRow
-      checked={preferred}
-      description={t.simplifiedAgents.description}
-      id={settingElementId(ids.simplifiedAgents)}
-      label={t.simplifiedAgents.title}
-      onChange={enabled => {
-        setPortalPreferred(enabled)
-        feedback?.setShowFeedback(preferred && !enabled && metricsGate === 'on')
-      }}
-    />
-  )
-}
-
-export function InterfaceModeSettings({ includeShellToggle = true }: { includeShellToggle?: boolean } = {}) {
+/** The interface's simple/advanced choice. The redesign itself is not a choice: the portal is the
+ *  only shell this app presents. */
+export function InterfaceModeSettings() {
   const { t } = useI18n()
   const mode = useStore($interfaceMode)
   const ids = SETTING_IDS.appearance
 
   return (
-    <>
-      {includeShellToggle && <RedesignedInterfaceToggle />}
-      <ListRow
-        action={
-          <SegmentedControl
-            onChange={id => {
-              triggerHaptic('selection')
-              setInterfaceMode(id)
-            }}
-            options={INTERFACE_MODES.map(id => ({ id, label: t.interfaceMode[id].label }))}
-            value={mode}
-          />
-        }
-        description={t.interfaceMode.hint}
-        id={settingElementId(ids.interfaceMode)}
-        title={t.interfaceMode.title}
-      />
-    </>
+    <ListRow
+      action={
+        <SegmentedControl
+          onChange={id => {
+            triggerHaptic('selection')
+            setInterfaceMode(id)
+          }}
+          options={INTERFACE_MODES.map(id => ({ id, label: t.interfaceMode[id].label }))}
+          value={mode}
+        />
+      }
+      description={t.interfaceMode.hint}
+      id={settingElementId(ids.interfaceMode)}
+      title={t.interfaceMode.title}
+    />
   )
 }
