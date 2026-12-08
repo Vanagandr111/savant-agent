@@ -7,11 +7,13 @@ import { $cronJobs } from '@/store/cron'
 import { $trayCleared, $traySeen } from '@/store/notification-tray'
 import type { CronJob } from '@/types/cron'
 
+import { DEFAULT_LOCALE } from '@/i18n'
 import { discoveryCopy } from './discovery-copy'
 import { NotificationBell } from './notification-tray'
 import { notificationTray } from './tray-items'
 
-const copy = discoveryCopy('en')
+const LOCALE = DEFAULT_LOCALE
+const copy = discoveryCopy(LOCALE)
 
 /** One routine whose newest run finished. `last_run_silent: false` is what the scheduler records
  *  for a run that produced output; silent ticks record true. */

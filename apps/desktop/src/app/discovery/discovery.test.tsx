@@ -15,12 +15,14 @@ import { $sessions, $sessionsLoadError, $sessionsLoading } from '@/store/session
 import { $shellChoice } from '@/store/shell-variant'
 import type { SessionInfo } from '@/types/hermes'
 
+import { DEFAULT_LOCALE } from '@/i18n'
 import { ChatDiscovery } from './chat-discovery'
 import { discoveryCopy } from './discovery-copy'
 import { NotificationBell } from './notification-tray'
 import { SplashCoveredRoutes } from './splash-layer'
 
-const copy = discoveryCopy('en')
+const LOCALE = DEFAULT_LOCALE
+const copy = discoveryCopy(LOCALE)
 const chat = { id: 'chat-1', title: 'Quarterly plan' } as SessionInfo
 
 /** The redesigned shell's pieces the splash deals with: the rail (with its bell) and the chat area

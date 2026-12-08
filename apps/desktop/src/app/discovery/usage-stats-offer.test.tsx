@@ -23,6 +23,7 @@ import { $shellChoice } from '@/store/shell-variant'
 import { $usageStatsOfferPlace } from '@/store/usage-stats-offer'
 import { $visitorAccess } from '@/store/visitor-access'
 
+import { DEFAULT_LOCALE } from '@/i18n'
 import { discoveryCopy } from './discovery-copy'
 import { firstTimeCopy } from './first-time-copy'
 import { NotificationBell } from './notification-tray'
@@ -44,8 +45,9 @@ vi.mock('@/store/gateway', async importOriginal => ({
 // Onboarding's due check answered "not due": the consent host may read the answer.
 markOnboardingDecided()
 
-const copy = usageStatsCopy('en')
-const tray = discoveryCopy('en').tray
+const LOCALE = DEFAULT_LOCALE
+const copy = usageStatsCopy(LOCALE)
+const tray = discoveryCopy(LOCALE).tray
 const initialOnboarding = $desktopOnboarding.get()
 const initialProfile = $activeGatewayProfile.get()
 const initialScope = $apiRequestScope.get()
@@ -156,7 +158,7 @@ describe('usage-stats offer placement', () => {
 })
 
 describe('the sidebar’s foot while sign up is required', () => {
-  const account = firstTimeCopy('en').account
+  const account = firstTimeCopy(LOCALE).account
 
   it('offers Create an Account first, and the usage-stats question only once sign up is behind them', async () => {
     $visitorAccess.set({ kind: 'sign_up_required', signUpUrl: 'https://portal.example/sign-up' })
