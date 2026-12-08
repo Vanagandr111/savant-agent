@@ -110,10 +110,12 @@ const MASKS: readonly { at: number; swatch: PortalAgentSwatch }[] = [
   }
 ]
 
-/** The default agent, and any colour without a readable hue: the violet mask — the same violet
- *  the classic shell gives the primary agent (`PRIMARY_AVATAR_COLOR`), so the editor, the chat and
- *  the agent/chat lists all start on one colour instead of gold-vs-violet. */
-const BRAND = MASKS.find(entry => entry.swatch.id === 'violet')!.swatch
+/** The default agent, and any colour without a readable hue: the Savant gold mask — the colour the
+ *  built-in agent keeps unless the user picks another one in Edit agent (see `resolveProfileColor`
+ *  and the `builtinAgent` rule in `store/portal-agent-avatar.ts`, both of which resolve to null so
+ *  this mask is what draws). The editor, the chat and the agent/chat lists therefore all start on
+ *  gold, not on an arbitrary hue. */
+const BRAND = MASKS.find(entry => entry.swatch.id === 'gold')!.swatch
 
 /** All eight Figma theme color masks in Figma's exact order (17032:1351). */
 export const PORTAL_AGENT_MASKS: readonly PortalAgentSwatch[] = MASKS.map(entry => entry.swatch)

@@ -4,10 +4,10 @@ import { PORTAL_AGENT_HUES, PORTAL_AGENT_MASKS, portalAgentSwatch } from './port
 import { PROFILE_SWATCHES, profileColor } from './profile-color'
 
 describe('portalAgentSwatch', () => {
-  it('draws the default agent and unreadable colours in the violet mask', () => {
-    expect(portalAgentSwatch(null)).toMatchObject({ hue: '#6d28d9', id: 'violet', solid: '#6d28d9' })
-    expect(portalAgentSwatch('var(--accent)')).toMatchObject({ hue: '#6d28d9', id: 'violet', solid: '#6d28d9' })
-    expect(portalAgentSwatch('#808080').id).toBe('violet')
+  it('draws the default agent and unreadable colours in the gold mask', () => {
+    expect(portalAgentSwatch(null)).toMatchObject({ hue: '#70540f', id: 'gold', solid: '#6b5110' })
+    expect(portalAgentSwatch('var(--accent)')).toMatchObject({ hue: '#70540f', id: 'gold', solid: '#6b5110' })
+    expect(portalAgentSwatch('#808080').id).toBe('gold')
   })
 
   it('exposes all nine Figma Artwork theme color masks with accessible light-mode solids (HADESK-232/233)', () => {
