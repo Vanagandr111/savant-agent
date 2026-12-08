@@ -16,6 +16,7 @@ import { $notifications, clearNotifications } from '@/store/notifications'
 import { bindApi, taskKey } from './api'
 import { TaskDrawer } from './drawer'
 import { en, KANBAN_LOCALES } from './i18n'
+import { inEnglish } from './test-i18n'
 import type { KanbanTaskDetail } from './types'
 
 vi.mock('@/hermes', () => ({ setApiRequestProfile: vi.fn() }))
@@ -87,9 +88,11 @@ afterEach(() => {
 
 function openDrawer() {
   return render(
-    <QueryClientProvider client={client}>
-      <TaskDrawer columns={['todo', 'ready', 'done']} id="t_example" onClose={vi.fn()} onOpen={vi.fn()} />
-    </QueryClientProvider>
+    inEnglish(
+      <QueryClientProvider client={client}>
+        <TaskDrawer columns={['todo', 'ready', 'done']} id="t_example" onClose={vi.fn()} onOpen={vi.fn()} />
+      </QueryClientProvider>
+    )
   )
 }
 

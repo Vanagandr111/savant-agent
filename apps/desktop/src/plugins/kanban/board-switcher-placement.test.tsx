@@ -30,6 +30,7 @@ import type * as KanbanApi from './api'
 import { $boardSlug } from './api'
 import { KanbanBoardPage } from './board'
 import { KANBAN_LOCALES } from './i18n'
+import { inEnglish } from './test-i18n'
 
 vi.mock('./api', async importOriginal => ({
   ...(await importOriginal<typeof KanbanApi>()),
@@ -72,7 +73,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const withQuery = (ui: ReactNode) => <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
+const withQuery = (ui: ReactNode) => (
+  <QueryClientProvider client={queryClient}>{inEnglish(ui)}</QueryClientProvider>
+)
 
 // Another page's (or this page's) painted workspace header: the one Slot that
 // reads the area, as the workspace zone renders it.

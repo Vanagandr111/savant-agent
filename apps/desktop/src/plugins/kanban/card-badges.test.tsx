@@ -19,6 +19,7 @@ import type * as KanbanApi from './api'
 import { $boardSlug } from './api'
 import { KanbanBoardPage } from './board'
 import { KANBAN_LOCALES } from './i18n'
+import { inEnglish } from './test-i18n'
 
 vi.mock('./api', async importOriginal => ({
   ...(await importOriginal<typeof KanbanApi>()),
@@ -83,9 +84,11 @@ afterEach(() => {
 
 const renderBoard = () =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <KanbanBoardPage />
-    </QueryClientProvider>
+    inEnglish(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <KanbanBoardPage />
+      </QueryClientProvider>
+    )
   )
 
 const tileOf = (title: string) => screen.getByText(title).closest<HTMLElement>('[draggable="true"]')!

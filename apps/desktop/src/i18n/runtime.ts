@@ -46,8 +46,16 @@ export function translateFrom(
     return active
   }
 
-  if (locale !== DEFAULT_LOCALE) {
-    const fallback = render(resolvePath(source(DEFAULT_LOCALE), key), args)
+  // `DEFAULT_LOCALE` is the *default language* (Russian for Savant), not the
+  // completeness floor: every bundle is authored in English first, so English
+  // is the last stop before the raw key. Skipping it here shipped literal
+  // `bot.editTitle` keys to Russian users whenever a bundle had no ru entry.
+  for (const fallbackLocale of new Set<Locale>([DEFAULT_LOCALE, 'en'])) {
+    if (fallbackLocale === locale) {
+      continue
+    }
+
+    const fallback = render(resolvePath(source(fallbackLocale), key), args)
 
     if (fallback !== null) {
       return fallback

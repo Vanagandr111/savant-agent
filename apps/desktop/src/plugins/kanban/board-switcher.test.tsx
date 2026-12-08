@@ -16,6 +16,7 @@ import type * as KanbanApi from './api'
 import { $boardSlug, bindApi } from './api'
 import { BoardSwitcher } from './board-switcher'
 import { KANBAN_LOCALES } from './i18n'
+import { inEnglish } from './test-i18n'
 
 vi.mock('./api', async importOriginal => ({
   ...(await importOriginal<typeof KanbanApi>()),
@@ -48,9 +49,11 @@ afterEach(() => {
 
 const mount = () =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <BoardSwitcher />
-    </QueryClientProvider>
+    inEnglish(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <BoardSwitcher />
+      </QueryClientProvider>
+    )
   )
 
 function bindPersistence() {

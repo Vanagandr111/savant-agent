@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerPluginLocales } from '@/i18n/plugin-i18n'
 
 import { en, KANBAN_LOCALES } from './i18n'
+import { inEnglish } from './test-i18n'
 import type { KanbanTask } from './types'
 import { RunClock } from './ui'
 
@@ -37,7 +38,7 @@ describe('RunClock', () => {
       current_run_started_at: now - 90 // retry run: 90s ago
     }
 
-    render(<RunClock task={task} />)
+    render(inEnglish(<RunClock task={task} />))
 
     expect(screen.getByText(`${en.working} · 1m`)).toBeTruthy()
   })
@@ -52,13 +53,13 @@ describe('RunClock', () => {
       started_at: now - 7200
     }
 
-    render(<RunClock task={task} />)
+    render(inEnglish(<RunClock task={task} />))
 
     expect(screen.getByText(`${en.working} · 2h`)).toBeTruthy()
   })
 
   it('renders nothing when neither timestamp is present', () => {
-    const { container } = render(<RunClock task={{ id: 't1', title: 'bare', status: 'running' }} />)
+    const { container } = render(inEnglish(<RunClock task={{ id: 't1', title: 'bare', status: 'running' }} />))
 
     expect(container.textContent).toBe('')
   })
