@@ -6,6 +6,8 @@ import { useI18n } from '@/i18n'
 import { notifyError } from '@/store/notifications'
 import {
   CHAT_FONT_SUGGESTIONS,
+  DEFAULT_CHAT_FONT_FAMILY,
+  chatFontFamilyOrDefault,
   normalizeChatFontFamily,
   resolveChatFontFamily,
   setChatFontFamilyFromConfig
@@ -23,8 +25,10 @@ import { ListRow } from './primitives'
 const AUTOSAVE_DELAY_MS = 550
 const CONFIG_PATH = 'desktop.font_family'
 
+/** An unset key resolves to our own face (the entry the list shows picked), so a person who changed
+ *  the font always has the default one line away. */
 function fontFamilyFromConfig(config: SavantConfigRecord): string {
-  return normalizeChatFontFamily(getNested(config, CONFIG_PATH))
+  return chatFontFamilyOrDefault(getNested(config, CONFIG_PATH))
 }
 
 /**
@@ -72,7 +76,8 @@ export function ChatFontSetting() {
     }
 
     const version = saveVersion
-    const value = normalizeChatFontFamily(draft)
+    // Clearing the field means "back to our face", not "no font": the key always carries a family.
+    const value = normalizeChatFontFamily(draft) || DEFAULT_CHAT_FONT_FAMILY
 
     if (value === fontFamilyFromConfig(loadedConfig)) {
       return
@@ -120,7 +125,9 @@ export function ChatFontSetting() {
     setChatFontFamilyFromConfig(value)
   }
 
-  const value = draft ?? ''
+  // An unset key still reads as our own face: the list shows the default picked, and the app paints
+  // the same face, so the picker never claims a state the app is not in.
+  const value = draft === null ? '' : draft || DEFAULT_CHAT_FONT_FAMILY
 
   return (
     <ListRow
@@ -139,7 +146,12 @@ export function ChatFontSetting() {
               )}
               value={value}
             />
-            <Button disabled={!value || draft === null} onClick={() => update('')} size="inline" variant="text">
+            <Button
+              disabled={draft === null}
+              onClick={() => update(DEFAULT_CHAT_FONT_FAMILY)}
+              size="inline"
+              variant="text"
+            >
               {copy.chatFontReset}
             </Button>
           </div>

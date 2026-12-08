@@ -84,6 +84,10 @@ describe('ChatFontSetting', () => {
   it('publishes the live family and persists only desktop.font_family, keeping sibling keys', async () => {
     render(<ChatFontSetting />)
 
+    // An unset key reads as our own face — the default the list ships with.
+    expect((screen.getByRole('combobox', { name: 'Chat Font' }) as HTMLInputElement).value).toBe('Savant Sans')
+    expect($chatFontFamily.get()).toBe('Savant Sans')
+
     fireEvent.change(screen.getByRole('combobox', { name: 'Chat Font' }), { target: { value: 'OpenDyslexic' } })
     expect($chatFontFamily.get()).toBe('OpenDyslexic')
 
@@ -117,7 +121,8 @@ describe('ChatFontSetting', () => {
 
     expect($chatFontFamily.get()).toBe('Avenir')
     act(() => mocks.profileSwitch?.())
-    expect($chatFontFamily.get()).toBe('')
+    // Clearing for a profile switch means "back to our own face", not "no font".
+    expect($chatFontFamily.get()).toBe('Savant Sans')
     expect((screen.getByRole('combobox', { name: 'Chat Font' }) as HTMLInputElement).disabled).toBe(true)
 
     mocks.configUpdatedAt = 2
