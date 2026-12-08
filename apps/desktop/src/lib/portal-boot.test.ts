@@ -121,13 +121,11 @@ it('installs immediately for ?shell=redesign even when the stored choice is clas
   expectInstalled(installers)
 })
 
-it('installs once, at runtime, when a stored-classic session switches to the redesign', async () => {
+it('installs once per launch even when the stored choice flips afterwards', async () => {
   localStorage.setItem(shellKey, 'false')
 
   const { shell, installers } = await launch()
-  expectSkipped(installers)
-
-  shell.setPortalPreferred(true)
+  // A stored rollback no longer holds the installers off: the portal boots on every launch.
   expectInstalled(installers)
 
   // Later toggles must not reinstall: the boot installers run at most once per launch.
