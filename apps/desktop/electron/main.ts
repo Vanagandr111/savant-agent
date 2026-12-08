@@ -17816,6 +17816,25 @@ const syncSavantBillingAuth = (key: string): void => {
   }
 }
 
+// Signing out for real also revokes this machine's copy of the key: the panel shows a key only
+// once, so leaving it behind would keep the launcher wired to the account the user just left.
+// Only OUR token is dropped — a `nous` refresh token from a real OAuth sign-in stays untouched.
+const forgetSavantBillingAuth = (key: string): void => {
+  if (!key) return
+  try {
+    const file = path.join(HERMES_HOME, 'auth.json')
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const entry = parsed?.providers?.nous
+    if (!entry || typeof entry !== 'object' || entry.access_token !== key) return
+    delete entry.access_token
+    delete entry.expires_at
+    delete entry.portal_base_url
+    fs.writeFileSync(file, JSON.stringify(parsed, null, 2), { mode: 0o600 })
+  } catch {
+    // Nothing stored / read-only profile: removing the key file below is what matters.
+  }
+}
+
 const savantJson = async (
   path: string,
   init: RequestInit = {}
@@ -17991,8 +18010,22 @@ ipcMain.handle('savant:open-panel', async () => {
   }
 })
 
-ipcMain.handle('savant:logout', async () => {
+ipcMain.handle('savant:logout', async (_event, payload: { forget?: boolean } = {}) => {
   savantSessionCookie = null
+  // A plain logout only drops the in-memory panel session. `forget` (the Settings "Выйти" button)
+  // also removes the persisted key and its billing token, so the machine really leaves the account
+  // and the sign-in card comes back instead of a signed-out user still holding a live key.
+  if (payload?.forget) {
+    forgetSavantBillingAuth(readSavedKey())
+    try {
+      fs.rmSync(savantKeyFile(), { force: true })
+    } catch (error) {
+      return {
+        message: error instanceof Error ? error.message : 'Не удалось удалить сохранённый ключ.',
+        ok: false
+      }
+    }
+  }
   return { ok: true }
 })
 

@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     ensureKey: () => ipcRenderer.invoke('savant:ensure-key'),
     login: payload => ipcRenderer.invoke('savant:login', payload),
     openPanel: () => ipcRenderer.invoke('savant:open-panel'),
-    logout: () => ipcRenderer.invoke('savant:logout')
+    logout: options => ipcRenderer.invoke('savant:logout', options)
   },
   // Desktop updates from our own feed: check returns {available,current,version,url}, install downloads and runs it.
   savantUpdate: {

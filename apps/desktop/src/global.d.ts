@@ -48,7 +48,7 @@ declare global {
           ok: boolean
           user?: { email?: string; name?: string; role?: string } | null
         }>
-        logout: () => Promise<{ ok: boolean }>
+        logout: (options?: { forget?: boolean }) => Promise<{ message?: string; ok: boolean }>
         openPanel: () => Promise<{ message?: string; ok: boolean }>
       }
       savantUpdate?: {
