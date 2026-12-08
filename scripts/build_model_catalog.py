@@ -36,6 +36,7 @@ os.environ.setdefault("HERMES_HOME", os.path.join(os.path.expanduser("~"), ".her
 from hermes_cli.models import (
     OPENROUTER_MODELS,
     PREFERRED_SILENT_DEFAULT_MODEL,
+    PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER,
     _PROVIDER_MODELS,
 )
 
@@ -53,7 +54,7 @@ def _openrouter_entry(mid: str, desc: str) -> dict:
 
 def _nous_entry(mid: str) -> dict:
     entry: dict = {"id": mid}
-    if mid == PREFERRED_SILENT_DEFAULT_MODEL:
+    if mid == PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER.get("nous", PREFERRED_SILENT_DEFAULT_MODEL):
         entry["default"] = True
     return entry
 
@@ -64,7 +65,7 @@ def build_catalog() -> dict:
         "updated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "metadata": {
             "source": "hermes-agent repo",
-            "docs": "https://hermes-agent.nousresearch.com/docs/reference/model-catalog",
+            "docs": "https://savant.subagent.bond/docs/reference/model-catalog",
         },
         "providers": {
             "openrouter": {
@@ -84,7 +85,7 @@ def build_catalog() -> dict:
             },
             "nous": {
                 "metadata": {
-                    "display_name": "Nous Portal",
+                    "display_name": "Savant agent Portal",
                     "note": (
                         'The entry labeled "default": true is the model Hermes '
                         "silently lands on when the user never picked one."

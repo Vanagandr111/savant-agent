@@ -246,7 +246,7 @@ class TestFallbackChain:
     releases (opus 4.8, etc.) never reach the picker.
     """
 
-    PRIMARY = "https://hermes-agent.nousresearch.com/docs/api/model-catalog.json"
+    PRIMARY = "https://savant.subagent.bond/docs/api/model-catalog.json"
     FALLBACK = (
         "https://raw.githubusercontent.com/Vanagandr111/savant-agent"
         "/main/website/static/api/model-catalog.json"
@@ -362,21 +362,27 @@ class TestDefaultModelFromCache:
 
 
     def test_shipped_manifest_labels_the_silent_default(self, isolated_home):
-        """Contract with the in-repo manifest: both provider blocks label the
-        same default entry the code constant points at."""
+        """Contract with the in-repo manifest: each provider block labels the
+        default entry the code constant for THAT provider points at."""
         from hermes_cli import model_catalog
-        from hermes_cli.models import PREFERRED_SILENT_DEFAULT_MODEL
+        from hermes_cli.models import (
+            PREFERRED_SILENT_DEFAULT_MODEL,
+            PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER,
+        )
 
         repo_root = Path(model_catalog.__file__).resolve().parent.parent
         manifest = json.loads(
             (repo_root / "website" / "static" / "api" / "model-catalog.json").read_text()
         )
         for provider in ("openrouter", "nous"):
+            expected = PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER.get(
+                provider, PREFERRED_SILENT_DEFAULT_MODEL
+            )
             block = manifest["providers"][provider]
             labeled = [m["id"] for m in block["models"] if m.get("default")]
-            assert labeled == [PREFERRED_SILENT_DEFAULT_MODEL], (
+            assert labeled == [expected], (
                 f"{provider}: exactly one entry must be labeled default and it "
-                f"must match PREFERRED_SILENT_DEFAULT_MODEL"
+                f"must match the provider's silent-default constant ({expected})"
             )
 
 
@@ -706,13 +712,14 @@ class TestManifestMatchesInRepoLists:
             "git add website/static/api/model-catalog.json"
         )
 
-    def test_nous_lists_portal_served_muse_spark_but_not_contributor_twins(self):
-        """The Portal serves plain muse-spark; only the -contributor twins are OpenRouter-only."""
-        from hermes_cli.models_catalog_static import _PROVIDER_MODELS, OPENROUTER_MODELS
+    def test_nous_lists_only_the_portals_own_ids(self):
+        """``nous`` is the Savant agent Portal, not an OpenRouter mirror: the curated list must be
+        exactly the ids ``client.subagent.bond/v1/models`` serves, so neither the picker nor the
+        post-update catalog seed can offer an id the key rejects."""
+        from hermes_cli.models_catalog_static import _PROVIDER_MODELS, PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER
 
         nous = _PROVIDER_MODELS["nous"]
-        twins = [m for m, _ in OPENROUTER_MODELS if m.startswith("meta/muse-spark-") and m.endswith("-contributor")]
-        assert twins
-        for twin in twins:
-            assert twin.removesuffix("-contributor") in nous
-            assert twin not in nous
+        assert nous == ["pulsar-v0.2", "deepseek-v4.1-flash"]
+        # No OpenRouter-style vendor-prefixed ids may leak into the Portal row.
+        assert all("/" not in mid for mid in nous)
+        assert PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER["nous"] in nous

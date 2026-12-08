@@ -200,7 +200,11 @@ _ALIBABA_TOKEN_PLAN_MODELS = [
 # Curated per-provider lists. ``-cn`` twins share the international catalog on a domestic endpoint.
 _PROVIDER_MODELS: dict[str, list[str]] = _CuratedCatalog({
     "moa": ["default"],
-    "nous": [mid for mid, _ in OPENROUTER_MODELS if mid not in _OPENROUTER_ONLY and not mid.endswith(":free")],
+    # Savant agent Portal serves a short first-party list (client.subagent.bond/v1/models).
+    # The upstream OpenRouter-derived snapshot below advertised ~40 ids the Portal rejects,
+    # and `hermes update` seeds this list into the disk catalog cache — so the picker showed
+    # dozens of rows the key could never call.
+    "nous": ["pulsar-v0.2", "deepseek-v4.1-flash"],
     # Used by /model counts and provider_model_ids fallback when /v1/models is unavailable.
     "openai": list(_OPENAI_CHAT_MODELS),
     "openai-api": [
@@ -630,6 +634,14 @@ _PROVIDER_ALIASES = _CatalogAliases((
 # low-cost model rather than the curated lists' entry [0]: aggregator lists are ordered
 # most-capable-first, so [0] is the priciest Anthropic flagship.
 PREFERRED_SILENT_DEFAULT_MODEL = "z-ai/glm-5.3"
+
+# Per-provider silent defaults for providers whose catalog is not the OpenRouter mirror.
+# ``nous`` (Savant agent Portal) serves its own ids, so the OpenRouter default above would
+# name a model the Portal rejects; ``get_preferred_silent_default_model`` falls back to this
+# map only when the cached manifest carries no ``"default": true`` label.
+PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER: dict[str, str] = {
+    "nous": "pulsar-v0.2",
+}
 
 
 # Providers whose *silent* auto-default goes through the cost-safe catalog-labeled default

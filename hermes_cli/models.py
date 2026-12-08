@@ -37,6 +37,7 @@ from hermes_cli.models_catalog_static import (
     CANONICAL_PROVIDERS,
     OPENROUTER_MODELS,
     PREFERRED_SILENT_DEFAULT_MODEL,
+    PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER,
     VERCEL_AI_GATEWAY_MODELS,
     _AGGREGATOR_PROVIDERS,
     _AZURE_FOUNDRY_RESPONSES_PREFIXES,
@@ -462,7 +463,7 @@ def get_nous_recommended_aux_model(
 
 def get_preferred_silent_default_model(provider: str = "openrouter") -> str:
     """Silent-default model id: the cached remote catalog's ``"default": true`` label (never hits the
-    network — safe on hot paths), else :data:`PREFERRED_SILENT_DEFAULT_MODEL`."""
+    network — safe on hot paths), else the provider's own fallback constant."""
     try:
         from hermes_cli.model_catalog import get_default_model_from_cache
         labeled = get_default_model_from_cache(provider)
@@ -470,7 +471,7 @@ def get_preferred_silent_default_model(provider: str = "openrouter") -> str:
             return labeled
     except Exception:
         pass
-    return PREFERRED_SILENT_DEFAULT_MODEL
+    return PREFERRED_SILENT_DEFAULT_MODEL_BY_PROVIDER.get(provider, PREFERRED_SILENT_DEFAULT_MODEL)
 
 
 def _is_anthropic_frontier_tier(model_id: Optional[str]) -> bool:
