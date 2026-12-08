@@ -17884,8 +17884,15 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     if (!response.ok) return { available: false, current, error: `HTTP ${response.status}` }
     const feed = (await response.json()) as { version?: string; url?: string; notes?: string }
     if (!feed.version || !feed.url) return { available: false, current, error: 'bad feed' }
+    // A newer version number is not the only thing worth installing. When the
+    // packaged renderer is provably behind the checkout, the feed can already
+    // match `current` and the banner stays up forever: only an installer
+    // carrying the matching stamp clears it, and nobody should have to find
+    // that link by hand. `detectRendererSkew` fails quiet, so a dev run or a
+    // non-git build simply reports no skew and the version compare decides.
+    const skewed = (await detectRendererSkew()).outOfSync
     return {
-      available: compareVersions(feed.version, current) > 0,
+      available: compareVersions(feed.version, current) > 0 || skewed,
       current,
       version: feed.version,
       url: feed.url,
