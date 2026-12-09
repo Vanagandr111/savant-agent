@@ -125,7 +125,7 @@ import {
   readBundleSwapStamp,
   relaunchIntoSwappedBundle
 } from './bundle-swap'
-import { buildApplyScript, readStagedResourceUpdate, resourcePackageUrl } from './savant-resource-update'
+import { buildApplyScript, resourcePackageUrl, waitForStagedResourceUpdate } from './savant-resource-update'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
 import { provisionCliLinks, shouldProvisionBundledCliLinks } from './cli-provision'
@@ -18031,7 +18031,9 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
     child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
   })
 
-  const verified = readStagedResourceUpdate(staged)
+  // The fresh extraction can still be locked by Defender/Search for a moment;
+  // retry before calling the package incomplete (that fall back = installer).
+  const verified = await waitForStagedResourceUpdate(staged)
   if (!verified) {
     throw new Error('staged update package is incomplete')
   }

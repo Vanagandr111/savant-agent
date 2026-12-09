@@ -1,9 +1,14 @@
-import { expect, it, describe } from 'vitest'
+import { expect, it, describe, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { buildApplyScript, readStagedResourceUpdate, resourcePackageUrl } from './savant-resource-update'
+import {
+  buildApplyScript,
+  readStagedResourceUpdate,
+  resourcePackageUrl,
+  waitForStagedResourceUpdate
+} from './savant-resource-update'
 
 describe('resourcePackageUrl', () => {
   it('points at the versioned zip next to the installer', () => {
@@ -70,6 +75,35 @@ describe('readStagedResourceUpdate', () => {
     })
 
     expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+})
+
+describe('waitForStagedResourceUpdate', () => {
+  it('returns as soon as the package reads clean', async () => {
+    const read = vi.fn().mockReturnValue({ dir: 'staged', commit: 'abc' })
+
+    expect(await waitForStagedResourceUpdate('staged', 5, 1, read)).toEqual({ dir: 'staged', commit: 'abc' })
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a package the OS still has locked instead of falling back', async () => {
+    // A fresh extraction: the first reads throw on the locked files, the
+    // third one succeeds — exactly the Defender/scan window in the field.
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce(null)
+      .mockReturnValue({ dir: 'staged', commit: 'abc123' })
+
+    expect(await waitForStagedResourceUpdate('staged', 5, 1, read)).toEqual({ dir: 'staged', commit: 'abc123' })
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives up after the attempt budget, so a real bad package still fails', async () => {
+    const read = vi.fn().mockReturnValue(null)
+
+    expect(await waitForStagedResourceUpdate('staged', 3, 1, read)).toBeNull()
+    expect(read).toHaveBeenCalledTimes(3)
   })
 })
 

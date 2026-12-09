@@ -74,6 +74,31 @@ export interface ApplyScriptArgs {
 }
 
 /**
+ * Read staging back with retries.
+ *
+ * The package lands milliseconds earlier: Windows Search/Defender still hold
+ * the fresh files, so the first stat can throw a sharing violation and report
+ * a complete package as incomplete. A handful of attempts over a few seconds
+ * is the difference between a swap and a silent fall back to the installer.
+ */
+export async function waitForStagedResourceUpdate(
+  dir: string,
+  attempts = 5,
+  delayMs = 1_000,
+  read: (dir: string) => StagedResourceUpdate | null = readStagedResourceUpdate
+): Promise<StagedResourceUpdate | null> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const staged = read(dir)
+    if (staged) return staged
+    if (attempt < attempts - 1) {
+      await new Promise(resolve => setTimeout(resolve, delayMs))
+    }
+  }
+
+  return null
+}
+
+/**
  * The detached swap: wait for the app to let go, copy the staged files over the
  * installed ones, start the app again.
  *
