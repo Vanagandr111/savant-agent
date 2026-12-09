@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import {
   buildApplyScript,
+  describeStagedProblem,
   readStagedResourceUpdate,
   resourcePackageUrl,
   waitForStagedResourceUpdate
@@ -75,6 +76,30 @@ describe('readStagedResourceUpdate', () => {
     })
 
     expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+})
+
+describe('describeStagedProblem', () => {
+  it('names the failing part of an unreadable package', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savant-broken-'))
+
+    const detail = describeStagedProblem(dir)
+
+    expect(detail).toContain('asar=missing')
+    // A stamp that is not there reports the read error, not a bare "missing" —
+    // the error code is what distinguishes "never extracted" from "locked".
+    expect(detail).toContain('stamp=read failed: ENOENT')
+  })
+
+  it('reports a clean package too, so a failure after this log is not the staging', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savant-ok-'))
+    fs.writeFileSync(path.join(dir, 'app.asar'), 'x'.repeat(4096))
+    fs.writeFileSync(path.join(dir, 'install-stamp.json'), JSON.stringify({ commit: 'abc1234' }))
+
+    const detail = describeStagedProblem(dir)
+
+    expect(detail).toContain('asar=size=4096')
+    expect(detail).toContain('stamp=commit=string:abc1234')
   })
 })
 

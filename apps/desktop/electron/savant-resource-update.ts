@@ -74,6 +74,40 @@ export interface ApplyScriptArgs {
 }
 
 /**
+ * Say exactly what is wrong with a staged package. The bare "incomplete"
+ * message cannot tell a locked file from a missing stamp from an extraction
+ * that stopped halfway, and each of those needs a different fix.
+ */
+export function describeStagedProblem(dir: string): string {
+  const asar = path.join(dir, 'app.asar')
+  const stampPath = path.join(dir, 'install-stamp.json')
+
+  let listing = 'unreadable'
+  try {
+    listing = fs.readdirSync(dir).join(', ') || 'empty'
+  } catch (error) {
+    listing = `readdir failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
+  }
+
+  let asarState = 'missing'
+  try {
+    if (fs.existsSync(asar)) asarState = `size=${fs.statSync(asar).size}`
+  } catch (error) {
+    asarState = `stat failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
+  }
+
+  let stampState = 'missing'
+  try {
+    const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as { commit?: unknown }
+    stampState = `commit=${typeof stamp.commit}:${String(stamp.commit ?? '').slice(0, 12)}`
+  } catch (error) {
+    stampState = `read failed: ${(error as Error).message}`
+  }
+
+  return `listing=[${listing}] asar=${asarState} stamp=${stampState}`
+}
+
+/**
  * Read staging back with retries.
  *
  * The package lands milliseconds earlier: Windows Search/Defender still hold
@@ -83,8 +117,10 @@ export interface ApplyScriptArgs {
  */
 export async function waitForStagedResourceUpdate(
   dir: string,
-  attempts = 5,
-  delayMs = 1_000,
+  // A cold Defender/scan pass over the unpacked tree runs well past five
+  // seconds; sixty keeps the wait inside a single update window.
+  attempts = 30,
+  delayMs = 2_000,
   read: (dir: string) => StagedResourceUpdate | null = readStagedResourceUpdate
 ): Promise<StagedResourceUpdate | null> {
   for (let attempt = 0; attempt < attempts; attempt += 1) {

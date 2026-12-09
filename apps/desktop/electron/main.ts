@@ -125,7 +125,12 @@ import {
   readBundleSwapStamp,
   relaunchIntoSwappedBundle
 } from './bundle-swap'
-import { buildApplyScript, resourcePackageUrl, waitForStagedResourceUpdate } from './savant-resource-update'
+import {
+  buildApplyScript,
+  describeStagedProblem,
+  resourcePackageUrl,
+  waitForStagedResourceUpdate
+} from './savant-resource-update'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
 import { provisionCliLinks, shouldProvisionBundledCliLinks } from './cli-provision'
@@ -18035,6 +18040,9 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   // retry before calling the package incomplete (that fall back = installer).
   const verified = await waitForStagedResourceUpdate(staged)
   if (!verified) {
+    // "incomplete" alone never said which check failed; log the staged tree so
+    // the next report shows the actual cause instead of the symptom.
+    rememberLog(`[savant] staged diagnosis: ${describeStagedProblem(staged)}`)
     throw new Error('staged update package is incomplete')
   }
 
