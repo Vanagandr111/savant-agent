@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  APPLY_TASK_NAME,
   buildApplyScript,
+  buildApplyTaskCommand,
   describeStagedProblem,
   readStagedResourceUpdate,
   resourcePackageUrl,
@@ -76,6 +78,30 @@ describe('readStagedResourceUpdate', () => {
     })
 
     expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+})
+
+describe('buildApplyTaskCommand', () => {
+  it('runs the script through PowerShell with the bypass flag', () => {
+    const command = buildApplyTaskCommand({
+      powershellPath: 'powershell.exe',
+      scriptPath: 'C:\\Temp\\savant-update\\apply-1.0.51.ps1'
+    })
+
+    // schtasks stores this verbatim; a quoted -File path would break parsing.
+    expect(command).toBe(
+      'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\Temp\\savant-update\\apply-1.0.51.ps1'
+    )
+  })
+
+  it('quotes a path that carries spaces, which schtasks would otherwise split', () => {
+    const command = buildApplyTaskCommand({
+      powershellPath: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+      scriptPath: 'C:\\Some Folder\\apply.ps1'
+    })
+
+    expect(command).toContain('"C:\\Program Files\\PowerShell\\7\\pwsh.exe"')
+    expect(command).toContain('"C:\\Some Folder\\apply.ps1"')
   })
 })
 

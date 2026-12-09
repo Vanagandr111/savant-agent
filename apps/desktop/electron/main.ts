@@ -126,7 +126,9 @@ import {
   relaunchIntoSwappedBundle
 } from './bundle-swap'
 import {
+  APPLY_TASK_NAME,
   buildApplyScript,
+  buildApplyTaskCommand,
   describeStagedProblem,
   resourcePackageUrl,
   waitForStagedResourceUpdate
@@ -18093,19 +18095,38 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   // Both failure modes are logged because this spawn is the last thing the
   // app does before quitting — a silent one leaves a downloaded package and
   // an untouched install with no trace of either.
-  const apply = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', applyScript], {
-    detached: true,
-    stdio: 'ignore'
+  // A directly spawned child dies with the app: Chromium keeps it in the same
+  // job object, and the script's purpose is to outlive us. A scheduled task
+  // runs outside that job, so the swap — and the relaunch — happen after quit.
+  const taskCommand = buildApplyTaskCommand({
+    powershellPath: 'powershell.exe',
+    scriptPath: applyScript
   })
-  apply.on('error', error => {
-    rememberLog(`[savant] apply spawn failed: ${error.message}`)
+  const createTask = spawn(
+    'schtasks.exe',
+    ['/create', '/tn', APPLY_TASK_NAME, '/tr', taskCommand, '/sc', 'once', '/st', '23:59', '/f'],
+    { stdio: 'ignore' }
+  )
+  createTask.on('error', error => {
+    rememberLog(`[savant] apply task create failed: ${error.message}`)
   })
-  apply.on('exit', code => {
+  createTask.on('exit', code => {
     if (code !== 0) {
-      rememberLog(`[savant] apply script exited with ${code}`)
+      rememberLog(`[savant] apply task create exited with ${code}`)
+      return
     }
+    const runTask = spawn('schtasks.exe', ['/run', '/tn', APPLY_TASK_NAME], { stdio: 'ignore' })
+    runTask.on('error', error => {
+      rememberLog(`[savant] apply task run failed: ${error.message}`)
+    })
+    runTask.on('exit', runCode => {
+      if (runCode !== 0) {
+        rememberLog(`[savant] apply task run exited with ${runCode}`)
+      }
+    })
+    runTask.unref()
   })
-  apply.unref()
+  createTask.unref()
 
   rememberLog(`[savant] auto-update ${app.getVersion()} -> ${version}; swapping resources; apply issued`)
   // Give the detached script time to at least open its log, and this process

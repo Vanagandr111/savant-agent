@@ -197,9 +197,40 @@ export function buildApplyScript(args: ApplyScriptArgs): string {
     // stamp and relaunches into it if this start races anything.
     `Start-Process -FilePath ${psString(args.exePath)}`,
     'Log "relaunched"',
+    // The task exists only to keep this script outside the app's job object;
+    // once the swap landed there is nothing left for it to do.
+    `schtasks /delete /tn ${APPLY_TASK_NAME} /f *> $null`,
     'exit 0'
   ].join('\r\n')
 }
+
+/**
+ * The command line a scheduled task runs for the swap.
+ *
+ * The apply script cannot be spawned directly: Chromium puts child processes
+ * in a job that kills them when the app exits, and the script's whole job is
+ * to outlive the app. A task runs outside that job, so the swap survives.
+ *
+ * Paths are quoted only when they contain spaces — schtasks keeps the rest
+ * verbatim, and extra quotes would land inside the stored command.
+ */
+export function buildApplyTaskCommand(args: {
+  powershellPath: string
+  scriptPath: string
+}): string {
+  const quote = (value: string) => (/\s/.test(value) ? `"${value}"` : value)
+  return [
+    quote(args.powershellPath),
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    quote(args.scriptPath)
+  ].join(' ')
+}
+
+/** The task name the swap registers; one update at a time, so a fixed name is fine. */
+export const APPLY_TASK_NAME = 'SavantResourceApply'
 
 /** Quote a path for PowerShell single-quoted literals (the only quoting we need). */
 function psString(value: string): string {
