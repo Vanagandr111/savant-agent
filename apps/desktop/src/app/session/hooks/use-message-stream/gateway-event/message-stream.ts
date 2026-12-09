@@ -6,7 +6,7 @@ import { translateNow } from '@/i18n'
 import { type GatewayEventPayload, markQueuedPromptStarted } from '@/lib/chat-messages'
 import { coerceGatewayText, coerceThinkingText } from '@/lib/chat-runtime'
 import { playCompletionSound } from '@/lib/completion-sound'
-import { parseErrorSurface } from '@/lib/error-surface'
+import { isApiKeyRejectedSurface, parseErrorSurface } from '@/lib/error-surface'
 import { triggerHaptic } from '@/lib/haptics'
 import { billingCtaLabel, clearBillingBlock, runBillingRecovery, setBillingBlock } from '@/store/billing-block'
 import { clearSettledClarifyRequest } from '@/store/clarify'
@@ -18,6 +18,7 @@ import { continueReplyPause, endContinuedReplyPause, markReplyPaused } from '@/s
 import { flashPetActivity, markPetUnread, setPetActivity } from '@/store/pet'
 import { clearAllPrompts } from '@/store/prompts'
 import { providerWaitText, setSessionProviderWait } from '@/store/provider-wait'
+import { syncSavantKeyAfterRejection } from '@/store/savant-key-sync'
 import { setCurrentUsage, setTurnStartedAt } from '@/store/session'
 import { refreshSupportedSessionControlAfterTurn } from '@/store/session-control'
 import { $focusedStoredSessionId } from '@/store/session-focus'
@@ -438,6 +439,14 @@ export function handleMessageStreamEvent(ctx: GatewayEventContext): boolean {
     lightOwnMessagingTurn(sessionId, event.admission_id, event.profile)
 
     const finalText = coerceGatewayText(payload?.text) || coerceGatewayText(payload?.rendered)
+    const failure = turnFailure(payload, finalText)
+
+    // A rejected account key repairs itself instead of being reported: the
+    // account can be healthy while only this machine's copy of the key went
+    // stale, and rewriting it is what makes the next attempt succeed.
+    if (failure && isApiKeyRejectedSurface(failure.surface)) {
+      syncSavantKeyAfterRejection()
+    }
 
     // This turn's end-of-turn report is still to come, and may arrive after the
     // next turn's message.start (turn-end-report.ts).
@@ -449,7 +458,7 @@ export function handleMessageStreamEvent(ctx: GatewayEventContext): boolean {
       sessionId,
       finalText,
       payload?.response_previewed,
-      turnFailure(payload, finalText),
+      failure,
       occurredAt,
       payload?.persisted_turn,
       Boolean(payload?.response_transformed),

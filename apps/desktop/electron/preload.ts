@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   savantAuth: {
     account: () => ipcRenderer.invoke('savant:account'),
     ensureKey: () => ipcRenderer.invoke('savant:ensure-key'),
+    modelRoute: () => ipcRenderer.invoke('savant:model-route'),
     login: payload => ipcRenderer.invoke('savant:login', payload),
     openPanel: () => ipcRenderer.invoke('savant:open-panel'),
     logout: options => ipcRenderer.invoke('savant:logout', options)

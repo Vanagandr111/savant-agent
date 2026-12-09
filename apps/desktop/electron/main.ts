@@ -18167,6 +18167,29 @@ ipcMain.handle('savant:ensure-key', async () => {
   }
 })
 
+// The inline credential the gateway actually reads (config.yaml -> model.api_key).
+// Key sync compares this against the account's key, so it reports what is on disk:
+// GET /api/config cannot answer that — it flattens the `model` block to a bare
+// string and drops api_key/base_url with it. Returns null when the block is not
+// a mapping (a string `model:` is a bare default with no endpoint of its own).
+ipcMain.handle('savant:model-route', async () => {
+  try {
+    const { parse } = await import('yaml')
+    const parsed: unknown = parse(fs.readFileSync(path.join(HERMES_HOME, 'config.yaml'), 'utf8'))
+    const model = (parsed as { model?: unknown } | null)?.model
+    if (!model || typeof model !== 'object' || Array.isArray(model)) return null
+    const block = model as Record<string, unknown>
+    return {
+      provider: String(block.provider ?? ''),
+      model: String(block.default ?? block.name ?? ''),
+      base_url: String(block.base_url ?? ''),
+      api_key: String(block.api_key ?? ''),
+    }
+  } catch {
+    return null
+  }
+})
+
 // Check our own update feed once the app is up; the dialog offers download and install.
 void app.whenReady().then(() => {
   setTimeout(() => {

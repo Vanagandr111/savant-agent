@@ -94,6 +94,7 @@ import { CommandPalette } from '../command-palette'
 import { triggerAndRefreshCronJobs } from '../cron/cron-actions'
 import { useHeldPromptRun } from '../discovery/held-prompt-run'
 import { NewVersionNotice } from '../discovery/new-version-notice'
+import { SavantKeySyncNotice } from '../discovery/savant-key-sync-notice'
 import { NotificationBell } from '../discovery/notification-tray'
 import { useGatewayBoot } from '../gateway/hooks/use-gateway-boot'
 import { useGatewayRequest } from '../gateway/hooks/use-gateway-request'
@@ -264,6 +265,7 @@ function useStatusbarSurfaces(
             <>
               <NotificationBell />
               <NewVersionNotice />
+              <SavantKeySyncNotice />
               <PortalFreeTierSignIn />
               <PortalStatusBarSource
                 actions={actions}

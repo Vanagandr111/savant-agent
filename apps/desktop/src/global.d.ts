@@ -43,6 +43,8 @@ declare global {
       savantAuth?: {
         account: () => Promise<{ message?: string; ok: boolean; user?: { email?: string; name?: string; role?: string } | null }>
         ensureKey: () => Promise<{ hint?: string; key?: string; message?: string; ok: boolean; reused?: boolean }>
+        /** The gateway's inline provider route as written on disk (config.yaml -> model.*). */
+        modelRoute: () => Promise<{ provider: string; model: string; base_url: string; api_key: string } | null>
         login: (payload: { email: string; password: string }) => Promise<{
           message?: string
           ok: boolean
