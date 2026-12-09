@@ -18053,14 +18053,19 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   // an interrupted one leaves an empty asar behind — wait the files out, then
   // extract again, before calling the package incomplete (that fall back is
   // the installer the person would have to run by hand).
-  let verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
+  // The asar is the last thing a scan lets go of: every attempt in the field
+  // reported size=0 for a full minute after a clean extraction, with the stamp
+  // already readable beside it. Wait it out (up to three minutes) before
+  // treating the package as broken; re-extracting changes nothing for that
+  // case, so it stays as the second step for a genuinely cut-off copy.
+  let verified = await waitForStagedResourceUpdate(staged, 60, 3_000)
   for (let attempt = 1; !verified && attempt <= 2; attempt += 1) {
     rememberLog(`[savant] staged package unreadable; re-extracting (attempt ${attempt})`)
     // A fresh directory sidesteps whatever still holds the old one: the check
     // runs against the new tree, and the locked one is cleaned up next run.
     staged = path.join(dir, `staged-${version}-retry${attempt}`)
     await extract(staged)
-    verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
+    verified = await waitForStagedResourceUpdate(staged, 60, 3_000)
   }
 
   if (!verified) {
