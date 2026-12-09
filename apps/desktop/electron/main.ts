@@ -18020,9 +18020,16 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   // Expand-Archive ships with PowerShell; no unpacking dependency to carry.
   // Extract as a step of its own so an extraction that stops halfway (a scan
   // interrupting it, a lock on the asar) can simply be run again.
-  const staged = path.join(dir, `staged-${version}`)
-  const extract = async () => {
-    fs.rmSync(staged, { recursive: true, force: true })
+  let staged = path.join(dir, `staged-${version}`)
+  const extract = async (target: string) => {
+    // The previous attempt's tree may still be held open by the scan that
+    // interrupted it; a failed delete must not abort the retry, so fall back
+    // to extracting beside it instead.
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch {
+      rememberLog(`[savant] staged tree still locked; extracting alongside: ${target}`)
+    }
     await new Promise<void>((resolve, reject) => {
       const child = spawn(
         'powershell.exe',
@@ -18031,7 +18038,7 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
           '-ExecutionPolicy',
           'Bypass',
           '-Command',
-          `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${staged}' -Force`
+          `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${target}' -Force`
         ],
         { stdio: 'ignore' }
       )
@@ -18040,7 +18047,7 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
     })
   }
 
-  await extract()
+  await extract(staged)
 
   // A fresh extraction can still be locked by Defender/Search for a moment, and
   // an interrupted one leaves an empty asar behind — wait the files out, then
@@ -18049,7 +18056,10 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   let verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
   for (let attempt = 1; !verified && attempt <= 2; attempt += 1) {
     rememberLog(`[savant] staged package unreadable; re-extracting (attempt ${attempt})`)
-    await extract()
+    // A fresh directory sidesteps whatever still holds the old one: the check
+    // runs against the new tree, and the locked one is cleaned up next run.
+    staged = path.join(dir, `staged-${version}-retry${attempt}`)
+    await extract(staged)
     verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
   }
 
