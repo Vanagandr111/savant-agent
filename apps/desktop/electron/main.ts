@@ -18107,8 +18107,11 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   })
   apply.unref()
 
-  rememberLog(`[savant] auto-update ${app.getVersion()} -> ${version}; swapping resources`)
-  setTimeout(() => app.quit(), 1500)
+  rememberLog(`[savant] auto-update ${app.getVersion()} -> ${version}; swapping resources; apply issued`)
+  // Give the detached script time to at least open its log, and this process
+  // time to record a spawn failure: quitting at 1.5s meant the 'error'/'exit'
+  // handlers never ran, so a script that never started left no trace at all.
+  setTimeout(() => app.quit(), 8_000)
   return true
 }
 
