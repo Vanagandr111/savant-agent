@@ -18090,10 +18090,22 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
 
   // The script outlives us: it waits for this process (and its helpers) to let
   // go of app.asar, copies the staged files over, and starts the app again.
-  spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', applyScript], {
+  // Both failure modes are logged because this spawn is the last thing the
+  // app does before quitting — a silent one leaves a downloaded package and
+  // an untouched install with no trace of either.
+  const apply = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', applyScript], {
     detached: true,
     stdio: 'ignore'
-  }).unref()
+  })
+  apply.on('error', error => {
+    rememberLog(`[savant] apply spawn failed: ${error.message}`)
+  })
+  apply.on('exit', code => {
+    if (code !== 0) {
+      rememberLog(`[savant] apply script exited with ${code}`)
+    }
+  })
+  apply.unref()
 
   rememberLog(`[savant] auto-update ${app.getVersion()} -> ${version}; swapping resources`)
   setTimeout(() => app.quit(), 1500)
