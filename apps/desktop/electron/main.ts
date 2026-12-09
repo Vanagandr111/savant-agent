@@ -133,6 +133,7 @@ import {
   resourcePackageUrl,
   waitForStagedResourceUpdate
 } from './savant-resource-update'
+import { openUpdateProgressWindow, type UpdateProgressWindow } from './savant-update-window'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
 import { provisionCliLinks, shouldProvisionBundledCliLinks } from './cli-provision'
@@ -16681,7 +16682,7 @@ async function detectRendererSkew() {
 function showAboutPanelFresh(): void {
   const scope = windowConnectionRoutes.versionScopeFor(BrowserWindow.getFocusedWindow() ?? mainWindow)
   void Promise.all([detectRendererSkew(), resolveSavantVersion(scope)]).then(([skew, version]) => {
-    const info: AppVersionInfo = appVersionInfo(INSTALL_STAMP, version, app.getVersion())
+    const info: AppVersionInfo = appVersionInfo(INSTALL_STAMP, '', app.getVersion())
     // The product name already identifies canary and commit builds. Never pass
     // through empty/placeholder: the panel would render the bundle's 0.0.0 (#124581).
     const display: string = nativeAboutVersion(info)
@@ -16702,7 +16703,7 @@ ipcMain.handle('hermes:version', async (_event, scope?: { connectionId?: string;
   ])
 
   return {
-    ...appVersionInfo(INSTALL_STAMP, version, app.getVersion()),
+    ...appVersionInfo(INSTALL_STAMP, '', app.getVersion()),
     // Both sides, labelled: the backend the active connection runs, and this machine's install.
     backendVersion: version,
     clientVersion,
@@ -17924,7 +17925,11 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
   }
 }
 
-async function savantDownloadUpdate(url: string, version: string): Promise<string> {
+async function savantDownloadUpdate(
+  url: string,
+  version: string,
+  progress?: UpdateProgressWindow
+): Promise<string> {
   const dir = path.join(app.getPath('temp'), 'savant-update')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `Savant-${version}-setup.exe`)
@@ -17950,6 +17955,12 @@ async function savantDownloadUpdate(url: string, version: string): Promise<strin
           fail(new Error(`HTTP ${response.statusCode}`))
           return
         }
+        const total = Number(response.headers['content-length'] ?? 0)
+        let seen = 0
+        response.on('data', (chunk: Buffer) => {
+          seen += chunk.length
+          if (total > 0) progress?.show('Скачивание установщика…', (seen / total) * 100)
+        })
         response.pipe(out)
         out.on('finish', () =>
           out.close(() => {
@@ -18011,14 +18022,26 @@ async function savantPromptUpdate(): Promise<void> {
  *  interrupting the session. */
 const SAVANT_AUTO_UPDATE_DELAY_MS = 20_000
 const SAVANT_AUTO_UPDATE_RETRY_MS = 6 * 60 * 60 * 1000
+// An apply that died must be retried in minutes, not in hours: the user is
+// waiting on an update that already failed once. Only after the attempt
+// budget is spent does the long pause apply.
+const SAVANT_AUTO_UPDATE_RETRY_FAST_MS = 5 * 60 * 1000
+const SAVANT_AUTO_UPDATE_MAX_ATTEMPTS = 5
 
 function savantAutoUpdateReceiptPath(): string {
   return path.join(HERMES_HOME, 'logs', 'savant-auto-update.json')
 }
 
-function savantAutoUpdateReceipt(): { at?: number; version?: string } {
+interface SavantAutoUpdateReceipt {
+  at?: number
+  version?: string
+  /** How many times this same target was attempted and did not land. */
+  attempts?: number
+}
+
+function savantAutoUpdateReceipt(): SavantAutoUpdateReceipt {
   try {
-    return JSON.parse(fs.readFileSync(savantAutoUpdateReceiptPath(), 'utf8')) as { at?: number; version?: string }
+    return JSON.parse(fs.readFileSync(savantAutoUpdateReceiptPath(), 'utf8')) as SavantAutoUpdateReceipt
   } catch {
     return {}
   }
@@ -18028,7 +18051,10 @@ function savantAutoUpdateReceipt(): { at?: number; version?: string } {
 // Returns true once the detached apply script owns the swap; false when the
 // feed carries no package for this version, which sends the caller back to the
 // installer path.
-async function savantApplyResourceUpdate(version: string): Promise<boolean> {
+async function savantApplyResourceUpdate(
+  version: string,
+  progress?: UpdateProgressWindow
+): Promise<boolean> {
   const base = SAVANT_UPDATE_FEED.replace(/\/latest\.json$/, '')
   const url = resourcePackageUrl({ base, version })
   const dir = path.join(app.getPath('temp'), 'savant-update')
@@ -18045,6 +18071,14 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
           reject(new Error(`HTTP ${response.statusCode}`))
           return
         }
+        // The bar moves on bytes actually written; a missing content-length
+        // leaves it at the phase label rather than inventing a percentage.
+        const total = Number(response.headers['content-length'] ?? 0)
+        let seen = 0
+        response.on('data', (chunk: Buffer) => {
+          seen += chunk.length
+          if (total > 0) progress?.show('Скачивание пакета обновления…', (seen / total) * 100)
+        })
         response.pipe(out)
         out.on('finish', () => out.close(() => resolve()))
       })
@@ -18054,6 +18088,7 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
       })
   })
   fs.renameSync(part, zip)
+  progress?.show('Распаковка пакета…')
 
   // Expand-Archive ships with PowerShell; no unpacking dependency to carry.
   // Extract as a step of its own so an extraction that stops halfway (a scan
@@ -18134,6 +18169,7 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   // A directly spawned child dies with the app: Chromium keeps it in the same
   // job object, and the script's purpose is to outlive us. A scheduled task
   // runs outside that job, so the swap — and the relaunch — happen after quit.
+  progress?.show('Установка обновления…')
   const taskCommand = buildApplyTaskCommand({
     powershellPath: 'powershell.exe',
     scriptPath: applyScript
@@ -18172,51 +18208,114 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   return true
 }
 
+/**
+ * The stamp inside the artifact and the stamp on disk must name the same
+ * commit. They are written by one apply script in one order, so a mismatch
+ * means a swap stopped between the two copies — the case where the About
+ * number moves while the bundle under it does not.
+ */
+function rememberStampMismatch(): void {
+  try {
+    const onDisk = JSON.parse(
+      fs.readFileSync(path.join(process.resourcesPath, 'install-stamp.json'), 'utf8')
+    ) as { commit?: string | null }
+    if (INSTALL_STAMP?.commit && onDisk.commit && onDisk.commit !== INSTALL_STAMP.commit) {
+      rememberLog(
+        `[savant] install resources out of sync: disk ${onDisk.commit.slice(0, 10)} != artifact ${INSTALL_STAMP.commit.slice(0, 10)}`
+      )
+    }
+  } catch {
+    // A missing stamp file is reported by the version panel itself.
+  }
+}
+
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
+  rememberStampMismatch()
   const info = await savantCheckUpdate()
   if (!info.available || !info.url || !info.version) return
 
   const receipt = savantAutoUpdateReceipt()
   const now = Date.now()
-  if (receipt.version === info.version && now - (receipt.at ?? 0) < SAVANT_AUTO_UPDATE_RETRY_MS) return
+  // Same target already attempted: this install is still on the old bundle
+  // after a swap that did not land. Retry quickly while the budget lasts —
+  // a stalled update is exactly what the user is complaining about.
+  const attemptedBefore = receipt.version === info.version
+  const attempts = attemptedBefore ? receipt.attempts ?? 1 : 0
+  const retryAfter =
+    attempts >= SAVANT_AUTO_UPDATE_MAX_ATTEMPTS ? SAVANT_AUTO_UPDATE_RETRY_MS : SAVANT_AUTO_UPDATE_RETRY_FAST_MS
+  if (attemptedBefore && now - (receipt.at ?? 0) < retryAfter) return
+  if (attemptedBefore) {
+    rememberLog(
+      `[savant] update to ${info.version} did not land (running ${info.current}); attempt ${attempts + 1} of ${SAVANT_AUTO_UPDATE_MAX_ATTEMPTS}`
+    )
+  }
 
   // The receipt lands before either path runs: a swap that dies mid-copy and an
   // installer that fails to start must not be retried every few seconds.
   fs.mkdirSync(path.dirname(savantAutoUpdateReceiptPath()), { recursive: true })
-  fs.writeFileSync(savantAutoUpdateReceiptPath(), JSON.stringify({ at: now, version: info.version }))
+  fs.writeFileSync(
+    savantAutoUpdateReceiptPath(),
+    JSON.stringify({ at: now, version: info.version, attempts: attempts + 1 })
+  )
 
+  // One modal window carries every phase of the install. Nothing about an
+  // update may run invisibly: a silent swap is indistinguishable from a hang,
+  // and the user cannot tell whether to wait or force-quit.
+  const progress = openUpdateProgressWindow()
+  let handedOff = false
   try {
-    if (await savantApplyResourceUpdate(info.version)) return
-  } catch (error) {
-    rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
-  }
+    try {
+      progress.show('Скачивание пакета обновления…', 0)
+      if (await savantApplyResourceUpdate(info.version, progress)) return
+    } catch (error) {
+      rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
 
-  // No package on the feed (a release older than this updater) — fall back to
-  // the quiet installer, which is still automatic.
-  try {
-    const file = await savantDownloadUpdate(info.url, info.version)
-    rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
-    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
-    // The installer needs this process gone before it rewrites the files;
-    // quitting late let it race a live install and the relaunch never happened.
-    setTimeout(() => app.quit(), 500)
-  } catch (error) {
-    rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
+    // No package on the feed (a release older than this updater) — fall back to
+    // the quiet installer, which is still automatic.
+    try {
+      progress.show('Скачивание установщика…', 0)
+      const file = await savantDownloadUpdate(info.url, info.version, progress)
+      rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
+      progress.show('Установка…')
+      handedOff = true
+      spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+      // The installer needs this process gone before it rewrites the files;
+      // quitting late let it race a live install and the relaunch never happened.
+      setTimeout(() => {
+        progress.close()
+        app.quit()
+      }, 500)
+    } catch (error) {
+      rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  } finally {
+    if (!handedOff) progress.close()
   }
 }
 
 ipcMain.handle('savant:update-check', async () => savantCheckUpdate())
 ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; version?: string } = {}) => {
   if (!payload?.url) return { ok: false, error: 'no url' }
+  const progress = openUpdateProgressWindow()
+  let handedOff = false
   try {
-    const file = await savantDownloadUpdate(payload.url, payload.version || 'update')
+    progress.show('Скачивание установщика…', 0)
+    const file = await savantDownloadUpdate(payload.url, payload.version || 'update', progress)
     rememberLog(`[savant] manual install of ${payload.version || 'update'}; quitting for the installer`)
+    progress.show('Установка…')
+    handedOff = true
     spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
-    setTimeout(() => app.quit(), 500)
+    setTimeout(() => {
+      progress.close()
+      app.quit()
+    }, 500)
     return { ok: true, file }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    if (!handedOff) progress.close()
   }
 })
 

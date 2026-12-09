@@ -168,9 +168,43 @@ export async function waitForStagedResourceUpdate(
 export function buildApplyScript(args: ApplyScriptArgs): string {
   const timeout = args.timeoutSeconds ?? 300
   return [
+    // Every failure must end in a relaunch: a swap that dies silently leaves
+    // the user on the old build with no retry, because the retry only exists
+    // in the next start of the app this script failed to restart.
+    'function Fail([string]$m) {',
+    // Log may not exist yet when the trap fires, so the failure line writes
+    // straight to the file and swallows its own errors — a reporter that can
+    // throw would re-enter the trap forever.
+    '  try { [IO.File]::AppendAllText($log, ("{0} apply failed: {1}`n" -f (Get-Date -Format o), $m)) } catch {}',
+    `  try { Start-Process -FilePath ${psString(args.exePath)} } catch {}`,
+    '  try { schtasks /delete /tn ' + APPLY_TASK_NAME + ' /f *> $null } catch {}',
+    '  exit 1',
+    '}',
+    'trap { Fail ($_.Exception.Message); break }',
     '$ErrorActionPreference = \'Stop\'',
     `$log = ${psString(args.logPath)}`,
     'function Log([string]$m) { try { [IO.File]::AppendAllText($log, ("{0} {1}`n" -f (Get-Date -Format o), $m)) } catch {} }',
+    // A copy that fails on permissions is retried once with elevation: an
+    // install under Program Files is not writable by the user, and asking for
+    // UAC beats leaving the old bundle in place. Files held open by another
+    // process stay held, so only access-denied errors are worth asking about.
+    `function Copy-Checked([string]$src, [string]$dst, [switch]$Recurse) {`,
+    `  try {`,
+    `    if ($Recurse) { Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force }`,
+    `    else { Copy-Item -LiteralPath $src -Destination $dst -Force }`,
+    `    return`,
+    `  } catch {`,
+    `    $why = $_.Exception.Message`,
+    `    if ($why -notmatch 'Access is denied|UnauthorizedAccess') { throw $why }`,
+    `    Log ("permission copy failed, asking for elevation: " + $why)`,
+    `    $flag = ''`,
+    `    if ($Recurse) { $flag = ' -Recurse' }`,
+    `    $inner = 'Copy-Item -LiteralPath ''' + $src + ''' -Destination ''' + $dst + '''' + $flag + ' -Force'`,
+    `    Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',$inner)`,
+    `    if (-not (Test-Path $dst)) { throw ("elevated copy produced no output: " + $dst) }`,
+    `    Log "elevated copy ok"`,
+    `  }`,
+    `}`, 
     'Log "apply start pid=' + args.processId + '"',
     // Wait for the launcher itself, then for every child still holding the
     // asar: Electron helper processes outlive the main PID by a moment, and
@@ -186,12 +220,12 @@ export function buildApplyScript(args: ApplyScriptArgs): string {
     // through must not leave the installed asar truncated.
     `$staged = ${psString(args.stagedDir)}`,
     `$res = ${psString(args.resourcesDir)}`,
-    'Copy-Item -LiteralPath (Join-Path $staged \'app.asar\') -Destination $target -Force',
-    'Copy-Item -LiteralPath (Join-Path $staged \'install-stamp.json\') -Destination (Join-Path $res \'install-stamp.json\') -Force',
+    `Copy-Checked -Src (Join-Path $staged 'app.asar') -Dst $target`,
+    `Copy-Checked -Src (Join-Path $staged 'install-stamp.json') -Dst (Join-Path $res 'install-stamp.json')`,
     '$oldUnpacked = Join-Path $res \'app.asar.unpacked\'',
     'if (Test-Path $oldUnpacked) { Remove-Item -LiteralPath $oldUnpacked -Recurse -Force -ErrorAction SilentlyContinue }',
     '$newUnpacked = Join-Path $staged \'app.asar.unpacked\'',
-    'if (Test-Path $newUnpacked) { Copy-Item -LiteralPath $newUnpacked -Destination $res -Recurse -Force }',
+    `if (Test-Path $newUnpacked) { Copy-Checked -Src $newUnpacked -Dst $res -Recurse }`,
     'Log "files swapped"',
     // Hand back to the launcher; the boot bundle-swap guard notices the new
     // stamp and relaunches into it if this start races anything.

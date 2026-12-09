@@ -196,13 +196,25 @@ describe('buildApplyScript', () => {
 
   it('waits for the running app before touching installed files', () => {
     expect(script).toContain('Get-Process -Id 4242')
-    expect(script.indexOf('Get-Process -Id 4242')).toBeLessThan(script.indexOf('Copy-Item'))
+    // The copy helper is declared up front; the first call is what must land
+    // after the wait.
+    expect(script.indexOf('Get-Process -Id 4242')).toBeLessThan(script.indexOf('Copy-Checked -Src'))
   })
 
   it('copies the staged asar, the stamp, and the unpacked directory into resources', () => {
-    expect(script).toContain("Copy-Item -LiteralPath (Join-Path $staged 'app.asar')")
-    expect(script).toContain("Copy-Item -LiteralPath (Join-Path $staged 'install-stamp.json')")
+    expect(script).toContain("Copy-Checked -Src (Join-Path $staged 'app.asar') -Dst $target")
+    expect(script).toContain("Copy-Checked -Src (Join-Path $staged 'install-stamp.json')")
     expect(script).toContain("'app.asar.unpacked'")
+  })
+
+  it('asks for elevation only when a copy is denied permission', () => {
+    expect(script).toContain('-Verb RunAs')
+    expect(script).toContain("Access is denied|UnauthorizedAccess")
+  })
+
+  it('relaunches and logs even when the swap fails', () => {
+    expect(script).toContain('trap { Fail')
+    expect(script).toContain('apply failed:')
   })
 
   it('starts the app again once the swap landed', () => {
