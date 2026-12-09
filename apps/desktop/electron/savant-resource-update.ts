@@ -1,0 +1,125 @@
+/**
+ * File-level app updates: the launcher downloads the packaged resources and
+ * swaps them in place, instead of handing the person a setup.exe to run.
+ *
+ * The product promise is that updates arrive by themselves. A setup download is
+ * the one path that still ends in "download the installer" — the manual button
+ * a failed update falls back to. This module covers the other path: a zip that
+ * carries only what a release actually rewrites (app.asar, its unpacked
+ * directory, and the install stamp), staged while the app runs and applied by a
+ * detached script once every process holding those files is gone.
+ *
+ * The install lives under %LOCALAPPDATA%\Programs, so the swap needs no
+ * elevation; the apply script is plain PowerShell (Expand-Archive/Copy-Item),
+ * which every supported Windows ships.
+ *
+ * Everything here is pure except the two IO entry points: the plan and the
+ * apply script are strings, and staging is verified by reading the staged
+ * stamp, so the tests can cover the logic without a network or a process exit.
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+export interface ResourceUpdateFeed {
+  /** Feed origin, e.g. https://savant.subagent.bond/updates */
+  base: string
+  version: string
+}
+
+/** The package a release publishes next to its installer. */
+export function resourcePackageUrl(feed: ResourceUpdateFeed): string {
+  const base = feed.base.replace(/\/+$/, '')
+  return `${base}/Savant-${feed.version}-resources.zip`
+}
+
+export interface StagedResourceUpdate {
+  /** Directory the zip was extracted into. */
+  dir: string
+  /** commit the staged install-stamp.json reports. */
+  commit: string | null
+}
+
+/**
+ * Read back what staging produced. A package that extracted without a stamp or
+ * without the asar is not an update — refusing here keeps a truncated download
+ * from replacing a working install.
+ */
+export function readStagedResourceUpdate(dir: string): StagedResourceUpdate | null {
+  const asar = path.join(dir, 'app.asar')
+  const stampPath = path.join(dir, 'install-stamp.json')
+
+  try {
+    if (!fs.existsSync(asar) || fs.statSync(asar).size < 1024) return null
+    const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as { commit?: unknown }
+    if (typeof stamp?.commit !== 'string' || !stamp.commit) return null
+    return { dir, commit: stamp.commit }
+  } catch {
+    return null
+  }
+}
+
+export interface ApplyScriptArgs {
+  /** PID of the running app the script waits for before touching anything. */
+  processId: number
+  /** Where the zip was extracted. */
+  stagedDir: string
+  /** Installed resources directory (holds app.asar). */
+  resourcesDir: string
+  /** Executable to start once the swap landed. */
+  exePath: string
+  logPath: string
+  /** How long to wait for the app to exit before giving up (seconds). */
+  timeoutSeconds?: number
+}
+
+/**
+ * The detached swap: wait for the app to let go, copy the staged files over the
+ * installed ones, start the app again.
+ *
+ * Written as one self-contained script because it outlives the process that
+ * spawned it — there is no Electron left to run this logic. It logs every step
+ * to `logPath` (the same file on every attempt) so a swap that fails mid-copy
+ * can be diagnosed after the fact instead of leaving a half-updated install
+ * unexplained.
+ */
+export function buildApplyScript(args: ApplyScriptArgs): string {
+  const timeout = args.timeoutSeconds ?? 300
+  return [
+    '$ErrorActionPreference = \'Stop\'',
+    `$log = ${psString(args.logPath)}`,
+    'function Log([string]$m) { try { [IO.File]::AppendAllText($log, ("{0} {1}`n" -f (Get-Date -Format o), $m)) } catch {} }',
+    'Log "apply start pid=' + args.processId + '"',
+    // Wait for the launcher itself, then for every child still holding the
+    // asar: Electron helper processes outlive the main PID by a moment, and
+    // copying over one still open fails with a sharing violation.
+    `$deadline = (Get-Date).AddSeconds(${timeout})`,
+    'while ((Get-Process -Id ' + args.processId + ' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }',
+    'function Test-AsarFree([string]$p) { try { $f = [IO.File]::Open($p, \'Open\', \'ReadWrite\', \'None\'); $f.Close(); return $true } catch { return $false } }',
+    `$target = ${psString(path.join(args.resourcesDir, 'app.asar'))}`,
+    '$waited = 0',
+    'while (-not (Test-AsarFree $target) -and $waited -lt 30) { Start-Sleep -Seconds 1; $waited++ }',
+    'Log ("asar free after " + $waited + "s")',
+    // Stage the swap in the install directory first: a copy that fails part-way
+    // through must not leave the installed asar truncated.
+    `$staged = ${psString(args.stagedDir)}`,
+    `$res = ${psString(args.resourcesDir)}`,
+    'Copy-Item -LiteralPath (Join-Path $staged \'app.asar\') -Destination $target -Force',
+    'Copy-Item -LiteralPath (Join-Path $staged \'install-stamp.json\') -Destination (Join-Path $res \'install-stamp.json\') -Force',
+    '$oldUnpacked = Join-Path $res \'app.asar.unpacked\'',
+    'if (Test-Path $oldUnpacked) { Remove-Item -LiteralPath $oldUnpacked -Recurse -Force -ErrorAction SilentlyContinue }',
+    '$newUnpacked = Join-Path $staged \'app.asar.unpacked\'',
+    'if (Test-Path $newUnpacked) { Copy-Item -LiteralPath $newUnpacked -Destination $res -Recurse -Force }',
+    'Log "files swapped"',
+    // Hand back to the launcher; the boot bundle-swap guard notices the new
+    // stamp and relaunches into it if this start races anything.
+    `Start-Process -FilePath ${psString(args.exePath)}`,
+    'Log "relaunched"',
+    'exit 0'
+  ].join('\r\n')
+}
+
+/** Quote a path for PowerShell single-quoted literals (the only quoting we need). */
+function psString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`
+}

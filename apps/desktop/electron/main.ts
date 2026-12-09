@@ -125,6 +125,7 @@ import {
   readBundleSwapStamp,
   relaunchIntoSwappedBundle
 } from './bundle-swap'
+import { buildApplyScript, readStagedResourceUpdate, resourcePackageUrl } from './savant-resource-update'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
 import { provisionCliLinks, shouldProvisionBundledCliLinks } from './cli-provision'
@@ -17980,6 +17981,86 @@ function savantAutoUpdateReceipt(): { at?: number; version?: string } {
   }
 }
 
+// Download a release's resources and swap them in under the running install.
+// Returns true once the detached apply script owns the swap; false when the
+// feed carries no package for this version, which sends the caller back to the
+// installer path.
+async function savantApplyResourceUpdate(version: string): Promise<boolean> {
+  const base = SAVANT_UPDATE_FEED.replace(/\/latest\.json$/, '')
+  const url = resourcePackageUrl({ base, version })
+  const dir = path.join(app.getPath('temp'), 'savant-update')
+  fs.mkdirSync(dir, { recursive: true })
+
+  const zip = path.join(dir, `Savant-${version}-resources.zip`)
+  const part = `${zip}.part`
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(part)
+    https
+      .get(url, { headers: { 'user-agent': `Savant-Updater/${app.getVersion()}` } }, response => {
+        if (response.statusCode !== 200) {
+          out.close()
+          reject(new Error(`HTTP ${response.statusCode}`))
+          return
+        }
+        response.pipe(out)
+        out.on('finish', () => out.close(() => resolve()))
+      })
+      .on('error', error => {
+        out.close()
+        reject(error)
+      })
+  })
+  fs.renameSync(part, zip)
+
+  // Expand-Archive ships with PowerShell; no unpacking dependency to carry.
+  const staged = path.join(dir, `staged-${version}`)
+  fs.rmSync(staged, { recursive: true, force: true })
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${staged}' -Force`
+      ],
+      { stdio: 'ignore' }
+    )
+    child.on('error', reject)
+    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
+  })
+
+  const verified = readStagedResourceUpdate(staged)
+  if (!verified) {
+    throw new Error('staged update package is incomplete')
+  }
+
+  const applyScript = path.join(dir, `apply-${version}.ps1`)
+  fs.writeFileSync(
+    applyScript,
+    buildApplyScript({
+      processId: process.pid,
+      stagedDir: staged,
+      resourcesDir: process.resourcesPath,
+      exePath: process.execPath,
+      logPath: path.join(HERMES_HOME, 'logs', 'savant-apply.log')
+    }),
+    'utf8'
+  )
+
+  // The script outlives us: it waits for this process (and its helpers) to let
+  // go of app.asar, copies the staged files over, and starts the app again.
+  spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', applyScript], {
+    detached: true,
+    stdio: 'ignore'
+  }).unref()
+
+  rememberLog(`[savant] auto-update ${app.getVersion()} -> ${version}; swapping resources`)
+  setTimeout(() => app.quit(), 1500)
+  return true
+}
+
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
   const info = await savantCheckUpdate()
@@ -17989,10 +18070,21 @@ async function savantAutoUpdate(): Promise<void> {
   const now = Date.now()
   if (receipt.version === info.version && now - (receipt.at ?? 0) < SAVANT_AUTO_UPDATE_RETRY_MS) return
 
+  // The receipt lands before either path runs: a swap that dies mid-copy and an
+  // installer that fails to start must not be retried every few seconds.
+  fs.mkdirSync(path.dirname(savantAutoUpdateReceiptPath()), { recursive: true })
+  fs.writeFileSync(savantAutoUpdateReceiptPath(), JSON.stringify({ at: now, version: info.version }))
+
+  try {
+    if (await savantApplyResourceUpdate(info.version)) return
+  } catch (error) {
+    rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  // No package on the feed (a release older than this updater) — fall back to
+  // the quiet installer, which is still automatic.
   try {
     const file = await savantDownloadUpdate(info.url, info.version)
-    fs.mkdirSync(path.dirname(savantAutoUpdateReceiptPath()), { recursive: true })
-    fs.writeFileSync(savantAutoUpdateReceiptPath(), JSON.stringify({ at: now, version: info.version }))
     rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
     spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
     setTimeout(() => app.quit(), 3000)

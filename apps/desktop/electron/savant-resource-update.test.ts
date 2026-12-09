@@ -1,0 +1,110 @@
+import { expect, it, describe } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { buildApplyScript, readStagedResourceUpdate, resourcePackageUrl } from './savant-resource-update'
+
+describe('resourcePackageUrl', () => {
+  it('points at the versioned zip next to the installer', () => {
+    expect(resourcePackageUrl({ base: 'https://savant.subagent.bond/updates', version: '1.0.42' })).toBe(
+      'https://savant.subagent.bond/updates/Savant-1.0.42-resources.zip'
+    )
+  })
+
+  it('does not double the slash when the feed carries a trailing one', () => {
+    expect(resourcePackageUrl({ base: 'https://savant.subagent.bond/updates/', version: '1.0.42' })).toBe(
+      'https://savant.subagent.bond/updates/Savant-1.0.42-resources.zip'
+    )
+  })
+})
+
+describe('readStagedResourceUpdate', () => {
+  const write = (files: Record<string, string>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savant-staged-'))
+    for (const [name, body] of Object.entries(files)) {
+      const target = path.join(dir, name)
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.writeFileSync(target, body)
+    }
+    return dir
+  }
+
+  it('accepts a package that carries a stamp and a real asar', () => {
+    const dir = write({
+      'app.asar': 'x'.repeat(4096),
+      'install-stamp.json': JSON.stringify({ commit: 'abc1234', builtAt: '2026-12-09T00:00:00.000Z' })
+    })
+
+    expect(readStagedResourceUpdate(dir)).toEqual({ dir, commit: 'abc1234' })
+  })
+
+  it('refuses a download that never produced the asar', () => {
+    const dir = write({ 'install-stamp.json': JSON.stringify({ commit: 'abc1234' }) })
+
+    expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+
+  it('refuses a truncated asar — a few hundred bytes is a cut-off transfer', () => {
+    const dir = write({
+      'app.asar': 'x'.repeat(512),
+      'install-stamp.json': JSON.stringify({ commit: 'abc1234' })
+    })
+
+    expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+
+  it('refuses a stamp with no commit, so a swap can never be blamed on a fallback build', () => {
+    const dir = write({
+      'app.asar': 'x'.repeat(4096),
+      'install-stamp.json': JSON.stringify({ commit: '', source: 'fallback' })
+    })
+
+    expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+
+  it('refuses unreadable or non-JSON staging output instead of throwing', () => {
+    const dir = write({
+      'app.asar': 'x'.repeat(4096),
+      'install-stamp.json': 'not json at all'
+    })
+
+    expect(readStagedResourceUpdate(dir)).toBeNull()
+  })
+})
+
+describe('buildApplyScript', () => {
+  const script = buildApplyScript({
+    processId: 4242,
+    stagedDir: 'C:\\Temp\\staged',
+    resourcesDir: 'C:\\Users\\home\\AppData\\Local\\Programs\\Savant\\resources',
+    exePath: 'C:\\Users\\home\\AppData\\Local\\Programs\\Savant\\Savant.exe',
+    logPath: 'C:\\Temp\\apply.log'
+  })
+
+  it('waits for the running app before touching installed files', () => {
+    expect(script).toContain('Get-Process -Id 4242')
+    expect(script.indexOf('Get-Process -Id 4242')).toBeLessThan(script.indexOf('Copy-Item'))
+  })
+
+  it('copies the staged asar, the stamp, and the unpacked directory into resources', () => {
+    expect(script).toContain("Copy-Item -LiteralPath (Join-Path $staged 'app.asar')")
+    expect(script).toContain("Copy-Item -LiteralPath (Join-Path $staged 'install-stamp.json')")
+    expect(script).toContain("'app.asar.unpacked'")
+  })
+
+  it('starts the app again once the swap landed', () => {
+    expect(script).toContain('Start-Process -FilePath')
+    expect(script).toContain('Savant.exe')
+  })
+
+  it('quotes every path as a PowerShell literal', () => {
+    expect(script).toContain("'C:\\Users\\home\\AppData\\Local\\Programs\\Savant\\resources'")
+    expect(script).not.toContain('C:\\Users\\home\\AppData\\Local\\Programs\\Savant\\resources\r\n')
+  })
+
+  it('logs under a fixed file so a failed swap can be read afterwards', () => {
+    expect(script).toContain('C:\\Temp\\apply.log')
+    expect(script).toContain('Log "files swapped"')
+  })
+})
