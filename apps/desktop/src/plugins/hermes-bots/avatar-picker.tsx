@@ -207,7 +207,7 @@ export function AvatarPicker({ shape, color, image, onShape, onColor, onImage, g
   }
 
   return (
-    <div className="grid w-full justify-items-center gap-3.5 rounded-lg border border-(--ui-stroke-secondary) p-3.5">
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-center gap-3.5 rounded-lg border border-(--ui-stroke-secondary) p-3.5">
       <SegmentedControl
         className="[&_button]:text-sm"
         onChange={goTab}

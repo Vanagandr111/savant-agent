@@ -202,7 +202,7 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
           <DialogTitle>{b.bot.editTitle}</DialogTitle>
           <DialogDescription>{b.editor.editDescription(displayName(bot, null), bot.name)}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="grid gap-4 grid-cols-[minmax(0,1fr)]">
           <div className="flex justify-center py-1">
             <AvatarEditorPreview color={color} image={image} name={bot.name} shape={shape} size={64} />
           </div>
@@ -237,7 +237,7 @@ export function EditProfileDialog({ bot, open, onClose }: EditProfileDialogProps
             />
           )}
           <Button
-            className="flex items-center gap-1 text-xs font-medium text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)"
+            className="flex items-center gap-1 justify-start whitespace-normal text-xs font-medium text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)"
             onClick={() => setAdvanced(v => !v)}
             size="inline"
             variant="text"
