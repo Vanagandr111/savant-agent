@@ -5,7 +5,16 @@ import { atom } from 'nanostores'
  *  changed the font has something to pick to come back to. */
 export const DEFAULT_CHAT_FONT_FAMILY = 'Savant Sans'
 
-/** Families users ask for by name; our own face leads so it reads as the default. */
+/** Families users ask for by name; our own face leads so it reads as the default. Bundled
+   families render everywhere (styles.css @font-face). A system family only belongs in the
+   list where it exists: naming an absent family falls back to the system font, so two
+   different picks render the same thing — which reads as "the setting does nothing". */
+const platform = typeof navigator === 'undefined' ? '' : navigator.userAgent
+const systemFontSuggestions = [
+  ...(platform.includes('Windows') ? ['Segoe UI'] : []),
+  ...(platform.includes('Mac') ? ['SF Pro Text'] : []),
+]
+
 export const CHAT_FONT_SUGGESTIONS = [
   DEFAULT_CHAT_FONT_FAMILY,
   'OpenDyslexic',
@@ -15,8 +24,7 @@ export const CHAT_FONT_SUGGESTIONS = [
   'IBM Plex Sans',
   'Source Sans 3',
   'Noto Sans',
-  'Segoe UI',
-  'SF Pro Text'
+  ...systemFontSuggestions,
 ] as const
 
 /** The profile-backed value as written in config.yaml. Empty means the theme's face. */
