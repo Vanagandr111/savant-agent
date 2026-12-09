@@ -18198,7 +18198,9 @@ async function savantAutoUpdate(): Promise<void> {
     const file = await savantDownloadUpdate(info.url, info.version)
     rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
     spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
-    setTimeout(() => app.quit(), 3000)
+    // The installer needs this process gone before it rewrites the files;
+    // quitting late let it race a live install and the relaunch never happened.
+    setTimeout(() => app.quit(), 500)
   } catch (error) {
     rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -18209,8 +18211,9 @@ ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; 
   if (!payload?.url) return { ok: false, error: 'no url' }
   try {
     const file = await savantDownloadUpdate(payload.url, payload.version || 'update')
+    rememberLog(`[savant] manual install of ${payload.version || 'update'}; quitting for the installer`)
     spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
-    setTimeout(() => app.quit(), 3000)
+    setTimeout(() => app.quit(), 500)
     return { ok: true, file }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -18393,9 +18396,7 @@ ipcMain.handle('savant:model-route', async () => {
   }
 })
 
-// Check our own update feed once the app is up; the dialog offers download and install.
-void app.whenReady().then(() => {
-  setTimeout(() => {
-    void savantPromptUpdate()
-  }, 15000)
-})
+// No dialog on startup: `savantAutoUpdate` already applies the update in the
+// background, and a second prompt only raced it — two windows offering the
+// same install, the silent one reporting the version this process booted with
+// instead of the one on disk.
