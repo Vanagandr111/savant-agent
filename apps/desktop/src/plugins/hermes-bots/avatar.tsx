@@ -9,6 +9,8 @@
 import * as sdk from '@hermes/plugin-sdk'
 import { profileColor } from '@hermes/plugin-sdk'
 
+import { PORTAL_AGENT_MASKS } from '@/lib/portal-profile-color'
+
 import { isBackfilledFacePng } from './avatar-image'
 import type { AvatarAppearance, AvatarShape, BotMeta, FaceMood } from './types'
 

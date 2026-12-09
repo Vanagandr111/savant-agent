@@ -100,3 +100,19 @@ def test_caller_root_that_has_a_packaged_app_is_verified_as_given(bundle, tmp_pa
     monkeypatch.setattr(verify, 'checkout_root', lambda: checkout)
     with pytest.raises(RuntimeError, match='archive or main entry is invalid'):
         verify.verify_windows_desktop_update(supplied)
+
+
+def test_a_checkout_that_never_packs_a_desktop_app_passes(tmp_path, monkeypatch):
+    """No release tree at all: the installer owns the Desktop half, so there is
+    nothing for this boundary to verify.
+
+    A layout that ships the app as an installer has no packed output in the
+    checkout after a source update, and raising here put a manual-action
+    dialog in front of the user on every single update.
+    """
+    desktop = tmp_path / 'apps/desktop'
+    desktop.mkdir(parents=True)
+    monkeypatch.setattr(verify, '_desktop_packaged_executable', lambda _: None)
+    monkeypatch.setattr(verify, 'checkout_root', lambda: tmp_path)
+
+    verify.verify_windows_desktop_update(tmp_path)

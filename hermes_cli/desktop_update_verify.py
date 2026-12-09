@@ -106,6 +106,14 @@ def verify_windows_desktop_update(project_root: Path | None = None) -> None:
     desktop = project_root / "apps" / "desktop"
     executable = _desktop_packaged_executable(desktop)
     if executable is None:
+        # A layout that ships the Desktop app as an installer never packs one
+        # into the checkout: source updates move the runtime here, the
+        # installer moves the app. With no release tree at all there is
+        # nothing this boundary could verify, so that is a pass — the same
+        # absence used to raise "Desktop executable is missing" on every
+        # update and hand the user a manual-action dialog.
+        if not (desktop / "release").exists():
+            return
         raise RuntimeError("The updated Desktop executable is missing")
     error = _desktop_exe_integrity_error(executable)
     if error:
