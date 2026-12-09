@@ -16653,14 +16653,27 @@ function resolveSavantVersion(scope: { connectionId?: string; profile?: string }
 // report in-sync rather than risk a false "your install is torn" warning.
 const checkRendererSkew = createBundleSkewChecker(
   INSTALL_STAMP,
-  (args, options) => runOptionalGit(resolveGitBinary(), args, options, execGit),
+  (args, options) =>
+    runOptionalGit(resolveGitBinary(), args, options, execGit).then(result => {
+      // The warning is shown to users as "your install is torn", so its inputs
+      // must be readable from the log when it fires without a visible cause.
+      rememberLog(
+        `[savant] skew-git: ${args.join(' ')} -> code=${result.code} out=${(result.stdout || '').trim().slice(0, 120)}`
+      )
+      return result
+    }),
   // Only a LIVE marker defers the warning: Desktop never deletes a dead one,
   // so a leftover file would otherwise suppress it indefinitely.
   { isUpdating: async () => updateInFlight || isQuittingForHandoff || Boolean(await readLiveUpdateMarker(HERMES_HOME)) }
 )
 
 async function detectRendererSkew() {
-  return checkRendererSkew(resolveUpdateRoot())
+  const root = resolveUpdateRoot()
+  const skew = await checkRendererSkew(root)
+  rememberLog(
+    `[savant] renderer-skew: root=${root} behind=${String(skew.desktopCommitsBehind)} outOfSync=${String(skew.outOfSync)}`
+  )
+  return skew
 }
 
 // Re-resolve the focused window's live Savant version just before showing the native About
@@ -17915,25 +17928,48 @@ async function savantDownloadUpdate(url: string, version: string): Promise<strin
   const dir = path.join(app.getPath('temp'), 'savant-update')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `Savant-${version}-setup.exe`)
-  const part = `${file}.part`
+  // Three paths can download at once — the silent auto-update, the prompt
+  // dialog and a hand-clicked install — and they share this file name. One
+  // shared .part made the second rename fail with ENOENT after the first
+  // claimed the file, so every download gets its own staging name.
+  const part = `${file}.${process.pid}.${Date.now()}.part`
+  rememberLog(`[savant] download start: ${url}`)
   await new Promise<void>((resolve, reject) => {
     const out = fs.createWriteStream(part)
+    let settled = false
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      out.destroy()
+      fs.rmSync(part, { force: true })
+      reject(error)
+    }
     https
       .get(url, { headers: { 'user-agent': `Savant-Updater/${app.getVersion()}` } }, response => {
         if (response.statusCode !== 200) {
-          out.close()
-          reject(new Error(`HTTP ${response.statusCode}`))
+          fail(new Error(`HTTP ${response.statusCode}`))
           return
         }
         response.pipe(out)
-        out.on('finish', () => out.close(() => resolve()))
+        out.on('finish', () =>
+          out.close(() => {
+            settled = true
+            resolve()
+          })
+        )
+        out.on('error', fail)
       })
-      .on('error', error => {
-        out.close()
-        reject(error)
-      })
+      .on('error', fail)
   })
+  if (!fs.existsSync(part)) {
+    // A staged file that vanished mid-download is almost always an endpoint
+    // (Defender quarantines fresh .exe.part files in Temp) — say so instead of
+    // surfacing the raw rename error from the next call.
+    throw new Error('файл скачивания исчез, пока он шёл — проверьте антивирус')
+  }
   fs.renameSync(part, file)
+  const size = fs.statSync(file).size
+  rememberLog(`[savant] download ready: ${file} (${size} bytes)`)
   return file
 }
 
