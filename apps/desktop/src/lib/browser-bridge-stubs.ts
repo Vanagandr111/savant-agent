@@ -112,6 +112,9 @@ export const BROWSER_BRIDGE_STUBS = {
   },
   uninstall: {
     openAppsSettings: async () => undefined,
+    // No cleanup runs in a browser tab, so no verdict ever arrives — a no-op
+    // subscription keeps the bridge shape identical to the desktop one.
+    onOutcome: () => () => undefined,
     run: async () => ({ error: 'Run `hermes uninstall` on the server host', ok: false }),
     summary: async () => ({
       agent_installed: true,

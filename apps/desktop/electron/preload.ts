@@ -745,7 +745,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   uninstall: {
     summary: () => ipcRenderer.invoke('hermes:uninstall:summary'),
     run: mode => ipcRenderer.invoke('hermes:uninstall:run', { mode }),
-    openAppsSettings: () => ipcRenderer.invoke('hermes:uninstall:openAppsSettings')
+    openAppsSettings: () => ipcRenderer.invoke('hermes:uninstall:openAppsSettings'),
+    onOutcome: callback => {
+      const listener = (_event, outcome) => callback(outcome)
+      ipcRenderer.on('hermes:uninstall:outcome', listener)
+
+      return () => ipcRenderer.removeListener('hermes:uninstall:outcome', listener)
+    }
   },
   updates: {
     check: opts => ipcRenderer.invoke('hermes:updates:check', opts),

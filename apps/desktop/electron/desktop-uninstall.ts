@@ -404,13 +404,27 @@ function buildWindowsCleanupScript({
   agentRoot,
   uninstallArgs,
   appPath,
-  hermesHome
+  hermesHome,
+  logPath,
+  resultPath
 }) {
   const pid = Number(desktopPid) || 0
   // cmd.exe has no string escaping inside quotes; strip embedded quotes (paths
   // under %LOCALAPPDATA% never contain them). `&`/`^` in a path would still be
   // a problem, but Savant install paths don't use them.
   const q = s => `"${String(s).replace(/"/g, '')}"`
+
+  // The desktop waits on `resultPath` before it quits and shows whatever is
+  // recorded there; without these two files a failed uninstall looks exactly
+  // like a successful one, because the window closes either way.
+  const logFile = logPath ? q(logPath) : null
+  const resultFile = resultPath ? q(resultPath) : null
+  // cmd `echo` eats nothing here: the messages are fixed words plus numbers.
+  const note = text => (logFile ? `>>${logFile} echo ${text}` : null)
+  const report = text => (resultFile ? `> ${resultFile} echo ${text}` : null)
+  const pushIf = (lines, line) => {
+    if (line) lines.push(line)
+  }
 
   const lines = [
     '@echo off',
@@ -433,29 +447,63 @@ function buildWindowsCleanupScript({
     'tasklist /NH /FI "PID eq %PID%" 2>nul | findstr /r /c:" %PID% " >nul',
     'if %ERRORLEVEL% neq 0 goto waited_done',
     'set /a waited+=1',
-    'if %waited% geq 60 goto waited_done',
+    // The GUI now stays open until it reads the result file, so this first
+    // wait must be short: it only lets the backends finish dying (the desktop
+    // already stopped them), not a full minute of the user staring at a
+    // spinner that cannot move.
+    'if %waited% geq 15 goto waited_done',
     'timeout /t 1 /nobreak >nul',
     'goto waitloop',
     ':waited_done',
-    `cd /d ${q(agentRoot)}`,
-    `${q(pythonExe)} ${uninstallArgs.map(q).join(' ')}`
+    `cd /d ${q(agentRoot)}`
+  )
+  pushIf(lines, note('phase=agent-start'))
+  lines.push(`${q(pythonExe)} ${uninstallArgs.map(q).join(' ')}`)
+  pushIf(lines, note('python-exit=%ERRORLEVEL%'))
+  // The result lands BEFORE the quit wait: the desktop reads this file to
+  // show the outcome, then closes. Waiting for the quit first would deadlock
+  // — the app waits for the file, the script waits for the app.
+  pushIf(lines, report('agent=done'))
+  lines.push(
+    'set /a waited=0',
+    ':quitloop',
+    'tasklist /NH /FI "PID eq %PID%" 2>nul | findstr /r /c:" %PID% " >nul',
+    'if %ERRORLEVEL% neq 0 goto quitted',
+    'set /a waited+=1',
+    'if %waited% geq 60 goto forcekill',
+    'timeout /t 1 /nobreak >nul',
+    'goto quitloop',
+    ':forcekill',
+    'rem A window that never closes would hold the bundle open forever; after',
+    'rem a minute of waiting the cleanup takes the process down itself.',
+    'taskkill /PID %PID% /T /F >nul 2>&1',
+    ':quitted'
   )
 
   if (appPath) {
     lines.push(
       'set /a tries=0',
       ':rmloop',
-      `if not exist ${q(appPath)} goto rmdone`,
+      `if not exist ${q(appPath)} goto rmok`,
       `rmdir /s /q ${q(appPath)} >nul 2>&1`,
-      `if not exist ${q(appPath)} goto rmdone`,
+      `if not exist ${q(appPath)} goto rmok`,
       'set /a tries+=1',
-      'if %tries% geq 10 goto rmdone',
+      // Windows releases directory handles lazily and a scanner can keep the
+      // bundle open: ten seconds of retries left the app installed for users
+      // whose antivirus was still reading it. Forty gives that a real chance,
+      // and `app=left` records it when it still fails.
+      'if %tries% geq 40 goto rmleft',
       'timeout /t 1 /nobreak >nul',
       'goto rmloop',
-      ':rmdone'
+      ':rmok'
     )
+    pushIf(lines, note('app=removed'))
+    lines.push('goto rmdone', ':rmleft')
+    pushIf(lines, note('app=left'))
+    lines.push(':rmdone')
   }
 
+  pushIf(lines, note('phase=done'))
   lines.push('del "%~f0"')
   lines.push('')
 

@@ -16994,6 +16994,17 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
     rememberLog(`[uninstall] backend teardown errored (continuing): ${error.message}`)
   }
 
+  // The cleanup script reports every step into these two files: `logPath` for
+  // diagnosis after the fact, `resultPath` for the window the user is still
+  // looking at while the removal runs.
+  const logPath = path.join(app.getPath('temp'), 'savant-uninstall.log')
+  const resultPath = path.join(app.getPath('temp'), 'savant-uninstall-result.txt')
+  try {
+    fs.rmSync(resultPath, { force: true })
+  } catch {
+    // A stale result from an earlier attempt would read as a fresh verdict.
+  }
+
   const scriptArgs = {
     desktopPid: process.pid,
     pythonExe: py,
@@ -17001,7 +17012,9 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
     agentRoot: ACTIVE_HERMES_ROOT,
     uninstallArgs,
     appPath: removeBundle,
-    hermesHome: HERMES_HOME
+    hermesHome: HERMES_HOME,
+    logPath,
+    resultPath
   }
 
   let scriptPath
@@ -17041,12 +17054,45 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
       `(removesAgent=${modeRemovesAgent(mode)} removesUserData=${modeRemovesUserData(mode)} bundle=${removeBundle || 'none'})`
   )
 
-  // Give the renderer a beat to show its "uninstalling…" state, then quit so
-  // the venv python shim + app bundle unlock and the cleanup script can run.
-  isQuittingForHandoff = true
-  setTimeout(() => app.quit(), 800)
+  // The window stays until the script files its verdict: quitting at 800 ms
+  // closed it before anything visible happened, so a failed removal and a
+  // successful one looked identical — both were just "the app closed".
+  watchUninstallOutcome(resultPath)
 
   return { ok: true, mode, willRemoveAppBundle: Boolean(removeBundle), scriptPath }
+}
+
+/**
+ * Wait for the cleanup script's result file, hand the verdict to the renderer,
+ * then leave.
+ *
+ * A timeout still quits: a script that never reports must not keep the app
+ * (and its locked bundle) alive forever. The renderer gets the same string on
+ * timeout, so "nothing happened" is at least visible as a state.
+ */
+function watchUninstallOutcome(resultPath: string): void {
+  const startedAt = Date.now()
+  const timer = setInterval((): void => {
+    let verdict = ''
+    try {
+      verdict = fs.readFileSync(resultPath, 'utf8').trim()
+    } catch {
+      // Not written yet — the script is still working.
+    }
+    const timedOut = !verdict && Date.now() - startedAt > 45_000
+    if (!verdict && !timedOut) return
+
+    clearInterval(timer)
+    const payload = verdict || 'status=timeout'
+    rememberLog(`[uninstall] verdict: ${payload.replace(/\s+/g, ' ')}`)
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('hermes:uninstall:outcome', payload)
+    }
+    // A beat to read the outcome, then the app leaves so the script can finish
+    // removing the bundle.
+    isQuittingForHandoff = true
+    setTimeout(() => app.quit(), verdict ? 3_000 : 1_000)
+  }, 1_000)
 }
 
 registerDesktopUninstallIpc({
@@ -17285,6 +17331,15 @@ app.whenReady().then(async () => {
   // installs silently and restarts the app — no dialog, no installer to find. Deferred so it never
   // races the boot sequence, and self-limiting (see savantAutoUpdate).
   setTimeout(() => void savantAutoUpdate(), SAVANT_AUTO_UPDATE_DELAY_MS)
+
+  // A key on disk with no portal token in auth.json makes every billing view
+  // load empty: the agent resolves `providers.nous` for those requests, and
+  // any writer of that shared file can drop the entry. Re-seed on each start —
+  // the write is cheap, idempotent, and restores the plans page silently.
+  const seededBillingKey = readSavedKey()
+  if (seededBillingKey) {
+    syncSavantBillingAuth(seededBillingKey)
+  }
 
   if (NVIDIA_DRIVER_MAJOR !== null) {
     rememberLog(nvidiaEglRecovery.startupMessage)
@@ -18440,7 +18495,24 @@ ipcMain.handle('savant:ensure-key', async () => {
     }
     const key: string = issued.body?.key ?? ''
     if (issued.status === 200 && key) {
-      saveKey(key)
+      // The key alone is not enough for the About page: name and e-mail live
+      // in the same file, and writing only the key here is what left them
+      // blank after every restart. The sign-in session is still open, so ask
+      // for the account now and store both together.
+      let account: { email?: string; name?: string; role?: string } | undefined
+      try {
+        const me = await savantJson('/auth/me')
+        if (me.status === 200 && me.body?.user) {
+          account = {
+            email: me.body.user.email ?? undefined,
+            name: me.body.user.name ?? undefined,
+            role: me.body.user.role ?? undefined,
+          }
+        }
+      } catch {
+        // Offline here only costs the displayed name; the key still works.
+      }
+      saveKey(key, account)
       syncSavantBillingAuth(key)
       return {
         key,

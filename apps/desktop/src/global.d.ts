@@ -836,6 +836,8 @@ declare global {
         summary: () => Promise<DesktopUninstallSummary>
         run: (mode: DesktopUninstallMode) => Promise<DesktopUninstallResult>
         openAppsSettings: () => Promise<void>
+        /** Fires once with the cleanup script's own verdict (agent=done, app=left, …). */
+        onOutcome: (callback: (outcome: string) => void) => () => void
       }
       themes: {
         // Download a VS Code Marketplace extension and return the raw color

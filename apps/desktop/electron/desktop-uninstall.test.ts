@@ -269,7 +269,9 @@ test('buildWindowsCleanupScript waits (bounded) for PID, runs uninstall, rmdir b
     agentRoot: 'C:\\hermes',
     uninstallArgs: ['-m', 'hermes_cli.uninstall', '--mode', 'full'],
     appPath: 'C:\\Users\\x\\AppData\\Local\\Programs\\Savant',
-    hermesHome: 'C:\\Users\\x\\AppData\\Local\\hermes'
+    hermesHome: 'C:\\Users\\x\\AppData\\Local\\hermes',
+    logPath: 'C:\\Users\\x\\AppData\\Local\\Temp\\savant-uninstall.log',
+    resultPath: 'C:\\Users\\x\\AppData\\Local\\Temp\\savant-uninstall-result.txt'
   })
 
   assert.match(script, /@echo off/)
@@ -277,13 +279,24 @@ test('buildWindowsCleanupScript waits (bounded) for PID, runs uninstall, rmdir b
   // PYTHONPATH set so a system python can import hermes_cli from source.
   assert.match(script, /set "PYTHONPATH=C:\\hermes;%PYTHONPATH%"/)
   assert.match(script, /"C:\\Python313\\python.exe" "-m" "hermes_cli\.uninstall" "--mode" "full"/)
-  // Bounded wait-loop (no infinite loop), whole-token PID match (no substring).
-  assert.match(script, /if %waited% geq 60 goto waited_done/)
+  // Two bounded waits: a short one for the backends to finish dying (the GUI
+  // stays open waiting for the verdict, so a full minute here would just be
+  // the user staring at a spinner), then the long one for the quit itself.
+  assert.match(script, /if %waited% geq 15 goto waited_done/)
+  assert.match(script, /if %waited% geq 60 goto forcekill/)
+  assert.match(script, /taskkill \/PID %PID% \/T \/F/)
   assert.match(script, /findstr \/r \/c:" %PID% "/)
-  // Removal is a retry loop (Windows releases dir handles lazily).
+  // The verdict is filed before the quit wait: the desktop reads it to show
+  // the outcome. Waiting for the quit first would deadlock.
+  assert.match(script, /python-exit=%ERRORLEVEL%/)
+  assert.match(script, /> .* echo agent=done/)
+  // Removal is a retry loop (Windows releases dir handles lazily), and its
+  // outcome is recorded either way.
   assert.match(script, /:rmloop/)
   assert.match(script, /rmdir \/s \/q "C:\\Users\\x\\AppData\\Local\\Programs\\Savant" >nul 2>&1/)
-  assert.match(script, /if %tries% geq 10 goto rmdone/)
+  assert.match(script, /if %tries% geq 40 goto rmleft/)
+  assert.match(script, /echo app=removed/)
+  assert.match(script, /echo app=left/)
   assert.match(script, /del "%~f0"/)
 })
 

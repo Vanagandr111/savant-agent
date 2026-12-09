@@ -18,6 +18,39 @@ interface ModeOption {
   needsAgent: boolean
 }
 
+/**
+ * Turn the cleanup script's verdict into something a person can read.
+ *
+ * The script speaks in key=value pairs because it must stay parseable; the
+ * window is the only place anyone finds out what actually happened, so the
+ * pairs land here as sentences — including the failures, which were
+ * previously invisible behind "the app closed".
+ */
+function describeOutcome(payload: string): { text: string; failed: boolean } {
+  if (payload.includes('status=timeout')) {
+    return {
+      text: 'Скрипт удаления не ответил за 45 секунд. Окно закроется — проверьте, что осталось, вручную.',
+      failed: true
+    }
+  }
+  if (/python-exit=[^0]/.test(payload)) {
+    return { text: 'Агент удалить не удалось — ошибка скрипта удаления.', failed: true }
+  }
+  if (payload.includes('app=left')) {
+    return {
+      text: 'Агент удалён, но папку приложения стереть не удалось: файлы заняты. Удалите папку вручную.',
+      failed: true
+    }
+  }
+  if (payload.includes('agent=done') && payload.includes('app=removed')) {
+    return { text: 'Удалено полностью. Окно закроется.', failed: false }
+  }
+  if (payload.includes('agent=done')) {
+    return { text: 'Агент удалён. Окно закроется.', failed: false }
+  }
+  return { text: payload, failed: false }
+}
+
 export function UninstallSection(): ReactElement | null {
   const hasBreadcrumb = useContext(SettingsBreadcrumbContext)
   const { t } = useI18n()
@@ -55,6 +88,10 @@ export function UninstallSection(): ReactElement | null {
   const [pending, setPending] = useState<DesktopUninstallMode | null>(null)
   const [running, setRunning] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  // The cleanup script's own verdict, relayed by main. Without it the only
+  // visible effect of "Uninstall" was the window disappearing, and a removal
+  // that half-failed looked the same as one that worked.
+  const [outcome, setOutcome] = useState<string | null>(null)
 
   useEffect((): (() => void) | undefined => {
     let alive: boolean = true
@@ -84,6 +121,14 @@ export function UninstallSection(): ReactElement | null {
   }, [])
 
   const bridge: Window['hermesDesktop']['uninstall'] | undefined = window.hermesDesktop?.uninstall
+
+  useEffect((): (() => void) | undefined => {
+    if (!bridge?.onOutcome) {
+      return
+    }
+    return bridge.onOutcome((payload: string): void => setOutcome(payload))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribe once
+  }, [Boolean(bridge?.onOutcome)])
 
   if (!bridge || !summary) {
     return null
@@ -125,6 +170,7 @@ export function UninstallSection(): ReactElement | null {
 
     setRunning(true)
     setError(null)
+    setOutcome(null)
 
     try {
       const result: DesktopUninstallResult = await bridge.run(pending)
@@ -159,6 +205,18 @@ export function UninstallSection(): ReactElement | null {
               </p>
             )}
             {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+            {running && outcome && (
+              <p
+                className={cn(
+                  'mt-2 rounded-md border px-2 py-1.5 text-xs',
+                  describeOutcome(outcome).failed
+                    ? 'border-destructive/40 bg-destructive/5 text-destructive'
+                    : 'border-border/60 bg-background/40 text-muted-foreground'
+                )}
+              >
+                {describeOutcome(outcome).text}
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Button disabled={running} onClick={(): void => void handleConfirm()} size="sm" variant="destructive">
                 {running && <Loader2 className="size-3 animate-spin" />}
