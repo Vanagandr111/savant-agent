@@ -17339,6 +17339,9 @@ app.whenReady().then(async () => {
   const seededBillingKey = readSavedKey()
   if (seededBillingKey) {
     syncSavantBillingAuth(seededBillingKey)
+    rememberLog('[savant] billing token re-seeded at start')
+  } else {
+    rememberLog('[savant] billing reseed skipped: no saved key on disk')
   }
 
   if (NVIDIA_DRIVER_MAJOR !== null) {
