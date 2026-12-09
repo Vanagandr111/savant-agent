@@ -18018,27 +18018,41 @@ async function savantApplyResourceUpdate(version: string): Promise<boolean> {
   fs.renameSync(part, zip)
 
   // Expand-Archive ships with PowerShell; no unpacking dependency to carry.
+  // Extract as a step of its own so an extraction that stops halfway (a scan
+  // interrupting it, a lock on the asar) can simply be run again.
   const staged = path.join(dir, `staged-${version}`)
-  fs.rmSync(staged, { recursive: true, force: true })
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${staged}' -Force`
-      ],
-      { stdio: 'ignore' }
-    )
-    child.on('error', reject)
-    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
-  })
+  const extract = async () => {
+    fs.rmSync(staged, { recursive: true, force: true })
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${staged}' -Force`
+        ],
+        { stdio: 'ignore' }
+      )
+      child.on('error', reject)
+      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
+    })
+  }
 
-  // The fresh extraction can still be locked by Defender/Search for a moment;
-  // retry before calling the package incomplete (that fall back = installer).
-  const verified = await waitForStagedResourceUpdate(staged)
+  await extract()
+
+  // A fresh extraction can still be locked by Defender/Search for a moment, and
+  // an interrupted one leaves an empty asar behind — wait the files out, then
+  // extract again, before calling the package incomplete (that fall back is
+  // the installer the person would have to run by hand).
+  let verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
+  for (let attempt = 1; !verified && attempt <= 2; attempt += 1) {
+    rememberLog(`[savant] staged package unreadable; re-extracting (attempt ${attempt})`)
+    await extract()
+    verified = await waitForStagedResourceUpdate(staged, 15, 2_000)
+  }
+
   if (!verified) {
     // "incomplete" alone never said which check failed; log the staged tree so
     // the next report shows the actual cause instead of the symptom.
