@@ -49,6 +49,15 @@ export function readStagedResourceUpdate(dir: string): StagedResourceUpdate | nu
   const asar = path.join(dir, 'app.asar')
   const stampPath = path.join(dir, 'install-stamp.json')
 
+  // Electron's fs treats ANY path ending in .asar as its own container: stat
+  // reports size 0 and isFile=false for a perfectly good file, so this check
+  // could never pass inside the app (node reads the same file as 15 MB).
+  // Turn that interpretation off for the duration of the read — the staged
+  // file is an update payload, not this app's bundle.
+  const processLike = process as { noAsar?: boolean }
+  const previousNoAsar = processLike.noAsar
+  processLike.noAsar = true
+
   try {
     if (!fs.existsSync(asar) || fs.statSync(asar).size < 1024) return null
     const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as { commit?: unknown }
@@ -56,6 +65,8 @@ export function readStagedResourceUpdate(dir: string): StagedResourceUpdate | nu
     return { dir, commit: stamp.commit }
   } catch {
     return null
+  } finally {
+    processLike.noAsar = previousNoAsar
   }
 }
 
@@ -82,29 +93,39 @@ export function describeStagedProblem(dir: string): string {
   const asar = path.join(dir, 'app.asar')
   const stampPath = path.join(dir, 'install-stamp.json')
 
-  let listing = 'unreadable'
-  try {
-    listing = fs.readdirSync(dir).join(', ') || 'empty'
-  } catch (error) {
-    listing = `readdir failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
-  }
+  // Same asar-hat as readStagedResourceUpdate: without this the diagnosis
+  // itself would report size=0 for a good file and point at the wrong cause.
+  const processLike = process as { noAsar?: boolean }
+  const previousNoAsar = processLike.noAsar
+  processLike.noAsar = true
 
-  let asarState = 'missing'
   try {
-    if (fs.existsSync(asar)) asarState = `size=${fs.statSync(asar).size}`
-  } catch (error) {
-    asarState = `stat failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
-  }
+    let listing = 'unreadable'
+    try {
+      listing = fs.readdirSync(dir).join(', ') || 'empty'
+    } catch (error) {
+      listing = `readdir failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
+    }
 
-  let stampState = 'missing'
-  try {
-    const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as { commit?: unknown }
-    stampState = `commit=${typeof stamp.commit}:${String(stamp.commit ?? '').slice(0, 12)}`
-  } catch (error) {
-    stampState = `read failed: ${(error as Error).message}`
-  }
+    let asarState = 'missing'
+    try {
+      if (fs.existsSync(asar)) asarState = `size=${fs.statSync(asar).size}`
+    } catch (error) {
+      asarState = `stat failed: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`
+    }
 
-  return `listing=[${listing}] asar=${asarState} stamp=${stampState}`
+    let stampState = 'missing'
+    try {
+      const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')) as { commit?: unknown }
+      stampState = `commit=${typeof stamp.commit}:${String(stamp.commit ?? '').slice(0, 12)}`
+    } catch (error) {
+      stampState = `read failed: ${(error as Error).message}`
+    }
+
+    return `listing=[${listing}] asar=${asarState} stamp=${stampState}`
+  } finally {
+    processLike.noAsar = previousNoAsar
+  }
 }
 
 /**

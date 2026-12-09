@@ -103,6 +103,33 @@ describe('describeStagedProblem', () => {
   })
 })
 
+describe('readStagedResourceUpdate under Electron', () => {
+  it('restores the asar flag even when the check throws', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savant-flag-'))
+    const processLike = process as { noAsar?: boolean }
+    const before = processLike.noAsar
+
+    readStagedResourceUpdate(dir)
+
+    // Leaving noAsar=true behind would make every later asar read in the app
+    // bypass the container and break the running bundle's own file access.
+    expect(processLike.noAsar).toBe(before)
+  })
+
+  it('reads a staged package with the flag set the way Electron sets it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savant-flag-on-'))
+    fs.writeFileSync(path.join(dir, 'app.asar'), 'x'.repeat(4096))
+    fs.writeFileSync(path.join(dir, 'install-stamp.json'), JSON.stringify({ commit: 'abc1234' }))
+    const processLike = process as { noAsar?: boolean }
+    processLike.noAsar = true
+
+    const staged = readStagedResourceUpdate(dir)
+    processLike.noAsar = undefined
+
+    expect(staged).toEqual({ dir, commit: 'abc1234' })
+  })
+})
+
 describe('waitForStagedResourceUpdate', () => {
   it('returns as soon as the package reads clean', async () => {
     const read = vi.fn().mockReturnValue({ dir: 'staged', commit: 'abc' })
