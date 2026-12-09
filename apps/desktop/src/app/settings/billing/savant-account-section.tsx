@@ -7,7 +7,7 @@ import { Users } from '@/lib/icons'
 import { SettingsSection } from '../primitives'
 import { SettingsCard, SettingsGroup } from '../settings-card'
 
-type SavantAccount = { email?: string; name?: string }
+type SavantAccount = { email?: null | string; name?: null | string }
 
 /** The signed-in Savant account: name and e-mail come from the account bridge, not from billing,
  *  because the panel may hide them behind the org name. */
@@ -22,12 +22,10 @@ function useSavantAccount(): SavantAccount | null {
         if (!alive || !result?.ok) {
           return
         }
-        const email = result.user?.email
-        const name = result.user?.name
 
-        if (email || name) {
-          setAccount({ email, name })
-        }
+        // `ok` also covers the offline case: a saved key answers without a
+        // name or e-mail. The key controls below must still be reachable.
+        setAccount({ email: result.user?.email, name: result.user?.name })
       })
       .catch(() => undefined)
 

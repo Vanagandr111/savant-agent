@@ -1142,9 +1142,10 @@ export function BotFace({ shape, color, image, size = 36, name = 'agent', mood =
   )
 }
 
-/** The friendly violet the primary profile has always worn, and the last
- *  resort for a draft that has no name to derive a hue from yet. */
-const PRIMARY_AVATAR_COLOR = '#8b5cf6'
+/** The brand gold the primary profile wears by default — the first mask in the
+ *  picker's list, so a fresh install and a cleared pick both land on gold
+ *  instead of a hashed hue. A user's EXPLICIT pick still wins. */
+const PRIMARY_AVATAR_COLOR = PORTAL_AGENT_MASKS.find(swatch => swatch.id === 'gold')?.hue ?? '#70540f'
 
 /** A picked color wins; with none, fall back to the name's deterministic hue —
  *  the same one `botAppearance` seeds — so "no choice" means the app's color
