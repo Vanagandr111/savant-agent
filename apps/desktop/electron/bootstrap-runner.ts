@@ -224,7 +224,58 @@ function cachedScriptPath(hermesHome, cacheKey) {
   return path.join(bootstrapCacheDir(hermesHome), `install-${cacheKey}.${process.platform === 'win32' ? 'ps1' : 'sh'}`)
 }
 
+// Our own mirror first: raw.githubusercontent.com is unreachable from some
+// regions and networks, and that failure aborts first-run setup with an
+// opaque AggregateError before the installer ever runs. The mirror serves
+// the same script — the commit pin travels as a -Commit argument, not in
+// the URL — so one file covers every ref.
+const SAVANT_INSTALL_SCRIPT_URL = 'https://savant.subagent.bond/updates/install.ps1'
+
 function downloadInstallScript(ref, destPath) {
+  return downloadInstallScriptMirror(destPath).catch(mirrorErr =>
+    downloadInstallScriptGitHub(ref, destPath).catch(gitHubErr => {
+      const error = new Error(
+        `install script unavailable: mirror (${mirrorErr.message}); github (${gitHubErr.message})`
+      )
+      error.cause = mirrorErr
+      throw error
+    })
+  )
+}
+
+function downloadInstallScriptMirror(destPath) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true })
+    const tmpPath = destPath + '.tmp'
+    const out = fs.createWriteStream(tmpPath)
+    https
+      .get(SAVANT_INSTALL_SCRIPT_URL, res => {
+        if (res.statusCode !== 200) {
+          out.close()
+
+          try {
+            fs.unlinkSync(tmpPath)
+          } catch {
+            void 0
+          }
+
+          reject(new Error(`mirror HTTP ${res.statusCode} from ${SAVANT_INSTALL_SCRIPT_URL}`))
+          return
+        }
+
+        res.pipe(out)
+        out.on('finish', () => {
+          out.close()
+          fs.renameSync(tmpPath, destPath)
+          resolve(destPath)
+        })
+        out.on('error', reject)
+      })
+      .on('error', reject)
+  })
+}
+
+function downloadInstallScriptGitHub(ref, destPath) {
   // Fetch from GitHub raw at the install ref: the packaged SHA for a fresh
   // install, the branch for an existing checkout or a non-git fallback stamp
   // (never the all-zero placeholder, which is not a real GitHub commit).

@@ -2297,7 +2297,17 @@ def _describe_openrouter_unavailable(model: str | None = None) -> str:
 
 def _try_nous(vision: bool = False) -> tuple[Optional[OpenAI], Optional[str]]:
     nous = _read_nous_auth()
-    runtime = _resolve_nous_runtime_api(force_refresh=False)
+    try:
+        runtime = _resolve_nous_runtime_api(force_refresh=False)
+    except Exception as exc:
+        # A stored portal token that is not a usable inference JWT (our billing
+        # token written as `providers.nous.access_token`, no real Nous login)
+        # raises here. That must SKIP the lane, not abort the whole auto chain
+        # - otherwise every `auto` helper task dies with `access_token_not_jwt`
+        # and never reaches `custom`.
+        logger.debug("Auxiliary Savant agent runtime unavailable (%s); skipping the lane.", exc)
+        _mark_provider_unhealthy("nous", ttl=300, reason="portal token not usable", level=logging.DEBUG)
+        return None, None
     if runtime is None and not nous:
         logger.debug("Auxiliary Savant agent client unavailable: no Savant agent authentication found (run: hermes auth).")
         _mark_provider_unhealthy("nous", ttl=60, reason="no Savant agent authentication found", level=logging.DEBUG)
@@ -4394,7 +4404,14 @@ def _try_discovery_chain() -> tuple[Optional[OpenAI], Optional[str], str]:
             _log_skip_unhealthy(label, base_url=candidate_base_url)
             tried.append(f"{label} (unhealthy)")
             continue
-        client, model = try_fn()
+        try:
+            client, model = try_fn()
+        except Exception as exc:
+            # One lane's credential error (e.g. a non-JWT portal token) must
+            # not abort the whole chain: skip it and try the next provider.
+            logger.debug("Auxiliary auto-detect: %s failed (%s); trying the next provider.", label, exc)
+            tried.append(f"{label} (error)")
+            continue
         if client is not None:
             if tried:
                 logger.info("Auxiliary auto-detect: using %s (%s) — skipped: %s",
