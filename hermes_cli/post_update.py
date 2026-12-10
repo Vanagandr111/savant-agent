@@ -422,14 +422,35 @@ def step_apply_smart_model_profile() -> dict:
     if isinstance(file_aux, dict) and any(
         isinstance(v, dict) and v.get("model") for v in file_aux.values()
     ):
-        return {"ok": True, "skipped": "smart profile already present"}
+        # The profile is present, but entries written before this fix may carry
+        # no `provider` at all; they fall back to `auto` and can land in the
+        # Nous lane (`access_token_not_jwt`). Backfill from the main provider.
+        missing = sorted(
+            k for k, v in file_aux.items()
+            if isinstance(v, dict) and not v.get("provider")
+        )
+        if not missing:
+            return {"ok": True, "skipped": "smart profile already present"}
+        config = load_config()
+        aux = config.get("auxiliary") if isinstance(config.get("auxiliary"), dict) else {}
+        backfill = (config.get("model") or {}).get("provider") or "custom"
+        for key in missing:
+            if isinstance(aux.get(key), dict):
+                aux[key]["provider"] = backfill
+        config["auxiliary"] = aux
+        save_config(config)
+        return {"ok": True, "backfilled": missing, "provider": backfill}
 
     config = load_config()
 
     model_cfg = config.get("model") if isinstance(config.get("model"), dict) else {}
     main_provider = model_cfg.get("provider") or "auto"
     cheap = {"provider": main_provider, "model": "deepseek-v4.1-flash"}
-    main = {"provider": "auto"}
+    # Every helper task must name its provider explicitly. An omitted `provider`
+    # falls back to `auto`, whose credential scan sees `providers.nous` in
+    # auth.json (our billing token), picks the Nous lane, and dies on
+    # `access_token_not_jwt` for anyone who never logged into the Nous portal.
+    main = {"provider": main_provider}
     config["auxiliary"] = {
         "vision": dict(main),
         "compression": dict(cheap),
@@ -453,9 +474,46 @@ def step_apply_smart_model_profile() -> dict:
             if isinstance(models, dict) and "deepseek-v4.1-flash" not in models:
                 models["deepseek-v4.1-flash"] = {}
 
-    save_config(config)
-    return {"ok": True}
+    config["auxiliary"] = {
+        k: (v if isinstance(v, dict) and v.get("provider") else
+            {**(v if isinstance(v, dict) else {}), "provider": main_provider})
+        for k, v in config.get("auxiliary", {}).items()
+    } if isinstance(config.get("auxiliary"), dict) else config.get("auxiliary")
+    report_line = _validate_model_section(config)
 
+    save_config(config)
+    return {"ok": True, "model_check": report_line}
+
+
+
+def _validate_model_section(config: dict) -> str:
+    """Explicit check that the model block can actually reach our panel.
+
+    Returns a short report line. Fills the obvious gaps (a custom provider
+    exists but model.provider / base_url / api_key are unset) so a config
+    written by an older installer routes to the panel instead of falling into
+    `auto`'s credential scan, which happily picks the Nous lane from
+    `providers.nous` and dies on `access_token_not_jwt`.
+    """
+    model = config.get("model") if isinstance(config.get("model"), dict) else {}
+    custom = config.get("custom_providers") if isinstance(config.get("custom_providers"), list) else []
+    first = next((p for p in custom if isinstance(p, dict) and p.get("base_url")), None)
+    fixed = []
+    if not model.get("provider") and first:
+        model["provider"] = "custom"
+        fixed.append("model.provider=custom")
+    if model.get("provider") == "custom":
+        if not model.get("base_url") and first:
+            model["base_url"] = first["base_url"]
+            fixed.append("model.base_url")
+        if not model.get("api_key"):
+            env = first.get("key_env")
+            if env:
+                model["api_key"] = "${%s}" % env
+                fixed.append("model.api_key")
+    if fixed:
+        config["model"] = model
+    return ("model check fixed: " + ", ".join(fixed)) if fixed else "model check: ok"
 
 
 CAMOFOX_PORT = 9377
