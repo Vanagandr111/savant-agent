@@ -4265,6 +4265,7 @@ export const frOverrides = {
     versionDetailsVersion: 'Version',
     versionDetailsClient: 'Cet appareil',
     versionDetailsBackend: 'Backend connecté',
+    versionDetailsEngine: 'Moteur Hermes',
     versionDetailsCommit: 'Commit',
     versionDetailsBuildOrigin: 'Origine de la compilation',
     versionDetailsDistribution: 'Distribution',

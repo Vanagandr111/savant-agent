@@ -3940,6 +3940,7 @@ export const en: Translations = {
     versionDetailsVersion: 'Version',
     versionDetailsClient: 'This device',
     versionDetailsBackend: 'Connected backend',
+    versionDetailsEngine: 'Hermes engine',
     versionDetailsCommit: 'Commit',
     versionDetailsBuildOrigin: 'Build Origin',
     versionDetailsDistribution: 'Distribution',

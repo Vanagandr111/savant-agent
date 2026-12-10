@@ -3472,6 +3472,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     versionDetailsVersion: string
     versionDetailsClient: string
     versionDetailsBackend: string
+    versionDetailsEngine: string
     versionDetailsCommit: string
     versionDetailsBuildOrigin: string
     versionDetailsDistribution: string

@@ -3061,6 +3061,7 @@ export const ruOverrides = {
     versionDetailsDistributionStore: 'Microsoft Store',
     versionDetailsClient: 'Это устройство',
     versionDetailsBackend: 'Подключённый бэкенд',
+    versionDetailsEngine: 'Движок Hermes',
     latestBodyBackend: 'Бэкенд работает на последней версии.',
     allSetTitle: 'Всё готово',
     availableTitle: 'Доступно новое обновление',

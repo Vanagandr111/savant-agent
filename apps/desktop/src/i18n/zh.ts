@@ -3825,6 +3825,7 @@ export const zhOverrides = {
     versionDetailsVersion: '版本',
     versionDetailsClient: '本设备',
     versionDetailsBackend: '已连接的后端',
+    versionDetailsEngine: 'Hermes 引擎',
     versionDetailsCommit: '提交',
     versionDetailsBuildOrigin: '构建来源',
     versionDetailsDistribution: '发行版',

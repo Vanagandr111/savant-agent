@@ -4246,6 +4246,7 @@ export const esOverrides = {
     versionDetailsVersion: 'Versión',
     versionDetailsClient: 'Este dispositivo',
     versionDetailsBackend: 'Backend conectado',
+    versionDetailsEngine: 'Motor de Hermes',
     versionDetailsCommit: 'Commit',
     versionDetailsBuildOrigin: 'Origen de la compilación',
     versionDetailsDistribution: 'Distribución',

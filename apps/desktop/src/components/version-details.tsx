@@ -96,6 +96,7 @@ function VersionRows({ show, version }: { show: boolean; version: DesktopVersion
       </div>
       <SideVersionRow label={u.versionDetailsClient} value={version.clientVersion} />
       <SideVersionRow label={u.versionDetailsBackend} value={version.backendVersion} />
+      <SideVersionRow label={u.versionDetailsEngine} value={version.hermesEngine} />
     </>
   )
 }

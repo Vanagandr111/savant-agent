@@ -4255,6 +4255,7 @@ export const deOverrides = {
     versionDetailsVersion: 'Version',
     versionDetailsClient: 'Dieses Gerät',
     versionDetailsBackend: 'Verbundenes Backend',
+    versionDetailsEngine: 'Hermes-Engine',
     versionDetailsCommit: 'Commit',
     versionDetailsBuildOrigin: 'Build-Ursprung',
     versionDetailsDistribution: 'Distribution',

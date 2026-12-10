@@ -131,6 +131,7 @@ export const zhHantBoot = {
     versionDetailsDistributionStore: 'Microsoft Store',
     versionDetailsClient: '本裝置',
     versionDetailsBackend: '已連線的後端',
+    versionDetailsEngine: 'Hermes 引擎',
     latestBodyBackend: '後端正在執行最新版本。',
     latestBodyBackendTrack: (track: string) => `後端正在執行最新版本（${track}）。`,
     latestBodyBackendAhead: (track: string) => `後端領先於最新發布版本（${track}）。`,

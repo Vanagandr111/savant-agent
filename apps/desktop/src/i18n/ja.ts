@@ -2805,6 +2805,7 @@ export const jaOverrides = {
     versionDetailsDistributionStore: 'Microsoft Store',
     versionDetailsClient: 'このデバイス',
     versionDetailsBackend: '接続中のバックエンド',
+    versionDetailsEngine: 'Hermesエンジン',
     latestBodyBackend: 'バックエンドは最新バージョンを実行しています。',
     allSetTitle: '準備完了',
     availableTitle: '新しい更新が利用可能',

@@ -1,10 +1,17 @@
 import { isCanaryTag } from './feature-flags'
 import type { InstallStamp } from './install-stamp'
 import { COMMIT_BUILD_UPDATE_MESSAGE } from './updater/external'
+import packageJson from '../package.json'
+
+/** The engine release this build ships, from package.json's `hermesEngine`. */
+const HERMES_ENGINE_VERSION = (packageJson as { hermesEngine?: string }).hermesEngine
 
 export interface AppVersionInfo {
   appVersion: string
   baseVersion?: string
+  /** The Hermes engine release this build carries (package.json `hermesEngine`),
+   *  kept apart from the app's own version so the two never read as one number. */
+  hermesEngine?: string
   channel?: string | null
   sequence?: number
   buildId?: string
@@ -83,7 +90,11 @@ export function appVersionInfo(
   packageVersion: string
 ): AppVersionInfo {
   if (!stamp) {
-    return { appVersion: firstRealVersion([runtimeVersion, packageVersion]), baseVersion: packageVersion }
+    return {
+      appVersion: firstRealVersion([runtimeVersion, packageVersion]),
+      baseVersion: packageVersion,
+      hermesEngine: HERMES_ENGINE_VERSION
+    }
   }
 
   const build = stamp.channelBuild
@@ -105,6 +116,7 @@ export function appVersionInfo(
     distribution: stamp.distribution ?? undefined,
     updateMechanism: stamp.updateMechanism,
     payload: stamp.payload,
+    hermesEngine: HERMES_ENGINE_VERSION,
     dirty: stamp.dirty
   }
 }

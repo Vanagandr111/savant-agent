@@ -152,6 +152,7 @@ export const arBoot = {
     versionDetailsVersion: 'الإصدار',
     versionDetailsClient: 'هذا الجهاز',
     versionDetailsBackend: 'الخادم المتصل',
+    versionDetailsEngine: 'محرك Hermes',
     versionDetailsCommit: 'الالتزام',
     versionDetailsBuildOrigin: 'مصدر البناء',
     versionDetailsDistribution: 'التوزيع',
