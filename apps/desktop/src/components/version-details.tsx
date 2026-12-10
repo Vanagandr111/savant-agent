@@ -96,7 +96,6 @@ function VersionRows({ show, version }: { show: boolean; version: DesktopVersion
       </div>
       <SideVersionRow label={u.versionDetailsClient} value={version.clientVersion} />
       <SideVersionRow label={u.versionDetailsBackend} value={version.backendVersion} />
-      <SideVersionRow label={u.versionDetailsEngine} value={version.hermesEngine} />
     </>
   )
 }
@@ -163,6 +162,15 @@ function VersionDetailsList({
   return (
     <dl className="grid gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-3 text-sm">
       <VersionRows show={showVersions} version={version} />
+      {/* The engine release rides outside VersionRows: the redesign hides those
+          rows, and the engine version must stay visible in About and in the
+          updates overlay next to the app's own version. */}
+      {version.hermesEngine && (
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted-foreground">{u.versionDetailsEngine}</dt>
+          <dd>{version.hermesEngine}</dd>
+        </div>
+      )}
       {version.commit && (
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">{u.versionDetailsCommit}</dt>
