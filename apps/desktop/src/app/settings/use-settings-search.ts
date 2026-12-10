@@ -4,7 +4,7 @@ import { useCallback } from 'react'
 
 import { useGatewayRequest } from '@/app/gateway/hooks/use-gateway-request'
 import { $pluginRecords } from '@/contrib/plugins-store'
-import { getEnvVars, getSavantConfigSchema } from '@/hermes'
+import { getEnvVars, getHermesConfigSchema } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { type IconComponent, Monitor, Package, Settings2, SlidersHorizontal, Wrench } from '@/lib/icons'
 import { type AgentPluginRow, isDesktopRelevantPlugin } from '@/store/agent-plugins'
@@ -46,7 +46,7 @@ export function useSettingsSearchCatalog(enabled: boolean) {
   const configQuery = useSavantConfigRecord()
   const schemaQuery = useQuery({
     queryKey: ['hermes-config-schema'],
-    queryFn: () => getSavantConfigSchema(),
+    queryFn: () => getHermesConfigSchema(),
     enabled,
     staleTime: 5 * 60 * 1000
   })

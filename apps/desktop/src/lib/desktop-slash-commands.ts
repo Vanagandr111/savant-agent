@@ -105,7 +105,7 @@ export type DesktopActionId =
 /** A command fulfilled by opening a desktop overlay picker. */
 export type DesktopPickerId = 'model' | 'session'
 
-/** Why a known Savant command has no desktop UI surface. */
+/** Why a known Hermes command has no desktop UI surface. */
 export type DesktopUnavailableReason = 'advanced' | 'composer-voice' | 'messaging' | 'settings' | 'terminal'
 
 /**
@@ -244,7 +244,7 @@ const DESKTOP_COMMAND_SPECS: readonly DesktopCommandSpec[] = [
     surface: action('handoff'),
     argumentMode: 'options'
   },
-  { name: '/profile', description: 'Switch the active Savant profile', surface: action('profile') },
+  { name: '/profile', description: 'Switch the active Hermes profile', surface: action('profile') },
   {
     name: '/skin',
     description: 'Switch desktop theme or cycle to the next one',
@@ -302,7 +302,7 @@ const DESKTOP_COMMAND_SPECS: readonly DesktopCommandSpec[] = [
     argumentMode: 'text'
   },
   // /bg (alias /background) must be an action (prompt.background RPC — the
-  // TUI's path), not exec: the slash worker's SavantCLI prints the completion
+  // TUI's path), not exec: the slash worker's HermesCLI prints the completion
   // from a fire-and-forget thread after process_command already returned,
   // past the worker's stdout capture window, so the result never reached the
   // desktop conversation that started the task (#97635, #57444).
@@ -773,7 +773,30 @@ export function isSideTaskSlashCommand(text: string): boolean {
   return surface?.kind === 'action' && SIDE_TASK_ACTIONS.has(surface.action)
 }
 
-function isKnownSavantSlashCommand(command: string): boolean {
+const typedAction = (text: string): DesktopActionId | null => {
+  const trimmed = text.trim()
+  const surface = trimmed.startsWith('/') ? resolveDesktopCommand(trimmed)?.surface : undefined
+
+  return surface?.kind === 'action' ? surface.action : null
+}
+
+/**
+ * The prompt of a typed `/queue <prompt>` (or `/q`), null for anything else. With attachments it is
+ * the queue action on that prompt: the attachments ride the composer queue with it.
+ */
+export function queueSlashPrompt(text: string): null | string {
+  return typedAction(text) === 'queue' ? text.trim().replace(/^\S+\s*/, '') || null : null
+}
+
+/** Why a slash command with attachments was not sent: a steer enters the running turn, which takes no files. */
+export function slashWithAttachmentsRefusal(
+  text: string,
+  copy: { slashCommandIgnoredBody: string; steerAttachmentsIgnoredBody: string }
+): string {
+  return typedAction(text) === 'steer' ? copy.steerAttachmentsIgnoredBody : copy.slashCommandIgnoredBody
+}
+
+function isKnownHermesSlashCommand(command: string): boolean {
   const normalized = normalizeCommand(command)
 
   if (SPEC_BY_NAME.has(normalized) || ALIAS_TO_CANONICAL.has(normalized)) {
@@ -790,7 +813,7 @@ function isKnownSavantSlashCommand(command: string): boolean {
 
 /**
  * An "extension" command is anything the backend surfaces that is NOT one of
- * Savant' built-in slash commands — i.e. skill commands (`/gif-search`,
+ * Hermes' built-in slash commands — i.e. skill commands (`/gif-search`,
  * `/codex`, …) and user-defined quick commands. These are user-activated, so
  * they appear in the desktop slash palette and execute when typed.
  */
@@ -801,7 +824,7 @@ export function isDesktopSlashExtensionCommand(command: string): boolean {
     return false
   }
 
-  return !isKnownSavantSlashCommand(normalized)
+  return !isKnownHermesSlashCommand(normalized)
 }
 
 /**
@@ -978,7 +1001,7 @@ export function desktopSkinSlashCompletions(
  * skills someone reaches for daily under a hundred they have never opened.
  *
  * `pruneUnusedBuiltins` additionally drops bundled skills with no recorded
- * activity — the ones that ship with Savant and were never asked for. It is
+ * activity — the ones that ship with Hermes and were never asked for. It is
  * for BROWSING (a bare `/`) only: typing a query is a search, and a search
  * must never hide a match.
  *

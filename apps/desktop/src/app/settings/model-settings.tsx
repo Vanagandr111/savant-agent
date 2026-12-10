@@ -16,7 +16,7 @@ import {
   getGlobalModelOptions,
   getMoaModels,
   getRecommendedDefaultModel,
-  saveSavantConfig,
+  saveHermesConfig,
   saveMoaModels,
   setEnvVar,
   setModelAssignment
@@ -827,7 +827,7 @@ export function ModelSettings({
       setConfig(next)
 
       try {
-        await saveSavantConfig(setNested({}, key, value), writeScope ?? scopeProfile)
+        await saveHermesConfig(setNested({}, key, value), writeScope ?? scopeProfile)
       } catch (err) {
         setConfig(prev)
         notifyError(err, m.defaultsFailed)

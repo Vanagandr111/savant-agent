@@ -5,8 +5,8 @@ import type {
   CustomEndpointUpdate,
   CustomEndpointValidationResponse,
   EnvVarInfo,
-  SavantConfig,
-  SavantConfigRecord,
+  HermesConfig,
+  HermesConfigRecord,
   LogsResponse,
   OAuthPollResponse,
   OAuthProvidersResponse,
@@ -132,8 +132,8 @@ export function getLogs(
   })
 }
 
-export function getSavantConfig(profile?: ProfileScope): Promise<SavantConfig> {
-  return hermesApi<SavantConfig>({
+export function getHermesConfig(profile?: ProfileScope): Promise<HermesConfig> {
+  return hermesApi<HermesConfig>({
     ...capabilityScoped(profile),
     path: '/api/config',
     timeoutMs: STARTUP_REQUEST_TIMEOUT_MS
@@ -145,10 +145,10 @@ export function getSavantConfig(profile?: ProfileScope): Promise<SavantConfig> {
 async function fetchBoundConfigRecord(
   profile: ProfileScope,
   request: { path: string; timeoutMs?: number }
-): Promise<SavantConfigRecord> {
+): Promise<HermesConfigRecord> {
   const origin = capabilityScoped(profile ?? undefined)
 
-  const record = await window.hermesDesktop.api<SavantConfigRecord>({ ...origin, ...request })
+  const record = await window.hermesDesktop.api<HermesConfigRecord>({ ...origin, ...request })
 
   if (record && typeof record === 'object') {
     bindConfigReadOrigin(record, origin)
@@ -157,46 +157,62 @@ async function fetchBoundConfigRecord(
   return record
 }
 
-export function getSavantConfigRecord(
+export function getHermesConfigRecord(
   profile?: ProfileScope,
   { includeDefaults = true }: { includeDefaults?: boolean } = {}
-): Promise<SavantConfigRecord> {
+): Promise<HermesConfigRecord> {
   return fetchBoundConfigRecord(profile, {
     path: includeDefaults ? '/api/config' : '/api/config?include_defaults=false'
   })
 }
 
-export function getSavantConfigDefaults(): Promise<SavantConfigRecord> {
-  return fetchBoundConfigRecord(undefined, {
+/** `profile` binds the read to the backend a following saveHermesConfig (reset) writes to. */
+export function getHermesConfigDefaults(profile?: ProfileScope): Promise<HermesConfigRecord> {
+  return fetchBoundConfigRecord(profile, {
     path: '/api/config/defaults',
     timeoutMs: STARTUP_REQUEST_TIMEOUT_MS
   })
 }
 
-export function getSavantConfigSchema(profile?: ProfileScope): Promise<ConfigSchemaResponse> {
+export function getHermesConfigSchema(profile?: ProfileScope): Promise<ConfigSchemaResponse> {
   return hermesApi<ConfigSchemaResponse>({
     ...capabilityScoped(profile),
     path: '/api/config/schema'
   })
 }
 
-export function saveSavantConfig(
-  config: SavantConfigRecord,
+export interface ConfigIssue {
+  severity: 'error' | 'warning'
+  message: string
+  hint: string
+}
+
+/** The config.yaml structure warnings the gateway prints to stderr at launch. */
+export function getConfigIssues(profile?: ProfileScope): Promise<{ issues: ConfigIssue[] }> {
+  return hermesApi<{ issues: ConfigIssue[] }>({
+    ...capabilityScoped(profile),
+    path: '/api/config/issues'
+  })
+}
+
+export function saveHermesConfig(
+  config: HermesConfigRecord,
   profile?: ProfileScope,
-  { preserveLanguage = false }: { preserveLanguage?: boolean } = {}
+  { preserveLanguage = false, unset = [] }: { preserveLanguage?: boolean; unset?: readonly string[][] } = {}
 ): Promise<{ ok: boolean }> {
   return window.hermesDesktop.api<{ ok: boolean }>({
     ...resolveConfigWriteScope(config, profile),
     path: preserveLanguage ? '/api/config?preserve_language=true' : '/api/config',
     method: 'PUT',
-    body: { config }
+    // `unset` names keys to remove: the backend deep-merges `config`, which never drops one.
+    body: unset.length > 0 ? { config, unset } : { config }
   })
 }
 
-/** Capability-scoped counterpart of saveSavantConfig — writes the config of
+/** Capability-scoped counterpart of saveHermesConfig — writes the config of
  *  the profile/connection the Capabilities scope selector points at (possibly
- *  on another registered gateway), mirroring getSavantConfigRecord. */
-export function saveSavantConfigRecord(config: SavantConfigRecord, profile?: ProfileScope): Promise<{ ok: boolean }> {
+ *  on another registered gateway), mirroring getHermesConfigRecord. */
+export function saveHermesConfigRecord(config: HermesConfigRecord, profile?: ProfileScope): Promise<{ ok: boolean }> {
   return window.hermesDesktop.api<{ ok: boolean }>({
     ...resolveConfigWriteScope(config, profile),
     path: '/api/config',
@@ -401,7 +417,7 @@ export function pollOAuthSession(
   })
 }
 
-/** The free tier's handoff after a Savant agent sign-in. A long-poll: given `since`
+/** The free tier's handoff after a Nous sign-in. A long-poll: given `since`
  *  (the `updated_at` on screen) the backend answers once the record changes. */
 export function getNousHandoffStatus(since: null | string, profile?: ProfileScope): Promise<AppHandoffStatus> {
   const query = new URLSearchParams({ wait: String(OAUTH_LONG_POLL_SECONDS), ...(since ? { since } : {}) })

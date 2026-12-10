@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { getSavantConfigRecord, peekConfigReadOrigin, retainConfigReadOrigin, saveSavantConfig } from '@/hermes'
+import { getHermesConfigRecord, peekConfigReadOrigin, retainConfigReadOrigin, saveHermesConfig } from '@/hermes'
 import { notifyError } from '@/store/notifications'
 import type { SavantConfigRecord } from '@/types/hermes'
 
@@ -37,7 +37,7 @@ export function useAutoArchiveConfig(failedMessage: string): AutoArchiveConfig |
 
     let alive = true
 
-    void getSavantConfigRecord()
+    void getHermesConfigRecord()
       .then(record => {
         if (!alive) {
           return
@@ -82,7 +82,7 @@ export function useAutoArchiveConfig(failedMessage: string): AutoArchiveConfig |
 
       // Sparse patch: PUT /api/config deep-merges, and echoing the cached
       // snapshot would overwrite keys other surfaces changed since it loaded.
-      saveSavantConfig({ sessions: { auto_archive: autoArchive, auto_archive_days: archiveDays } }, writeScope).catch(
+      saveHermesConfig({ sessions: { auto_archive: autoArchive, auto_archive_days: archiveDays } }, writeScope).catch(
         err => notifyError(err, failedMessage)
       )
     },

@@ -1,7 +1,7 @@
 import { type MutableRefObject, useCallback, useRef, useState } from 'react'
 
 import { setTerminalFontFamilyFromConfig } from '@/app/right-sidebar/terminal/terminal-font'
-import { getSavantConfig, getSavantConfigDefaults } from '@/hermes'
+import { getHermesConfig, getHermesConfigDefaults } from '@/hermes'
 import { BUILTIN_PERSONALITIES, normalizePersonalityValue, personalityNamesFromConfig } from '@/lib/chat-runtime'
 import { composerServiceTier } from '@/lib/model-status-label'
 import { normalize } from '@/lib/text'
@@ -77,7 +77,7 @@ export function useSavantConfig({ activeSessionIdRef }: SavantConfigOptions) {
       const profile = $activeGatewayProfile.get()
 
       try {
-        const [config, defaults] = await Promise.all([getSavantConfig(), getSavantConfigDefaults().catch(() => ({}))])
+        const [config, defaults] = await Promise.all([getHermesConfig(), getHermesConfigDefaults().catch(() => ({}))])
 
         const canPublish = () => profileRefreshEpochRef.current === profileRefreshEpoch && shouldPublish()
 

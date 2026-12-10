@@ -1,5 +1,5 @@
 import { $apiRequestScope, resolveOwnerNow } from '@/api/client'
-import { getSavantConfigRecord, getProfileSoul, getSkills, getToolsets } from '@/hermes'
+import { getHermesConfigRecord, getProfileSoul, getSkills, getToolsets } from '@/hermes'
 import { queryClient } from '@/lib/query-client'
 import { $activeConnectionId } from '@/store/connections'
 import { $defaultProfileRoute } from '@/store/default-profile'
@@ -90,7 +90,7 @@ export async function prefetchLandingAgentOverview(): Promise<void> {
       queryClient.prefetchQuery<unknown>({ ...query(owner), staleTime: PREFETCH_STALE_MS })
     ),
     queryClient.prefetchQuery({
-      queryFn: () => getSavantConfigRecord(owner),
+      queryFn: () => getHermesConfigRecord(owner),
       queryKey: hermesConfigKey(owner),
       staleTime: PREFETCH_STALE_MS
     }),

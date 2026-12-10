@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 
 import type { PreviewSigninsResult } from '@/global'
-import { type ProfileScope, saveSavantConfigRecord } from '@/hermes'
+import { type ProfileScope, saveHermesConfigRecord } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { claimPreviewSigninsSync, syncPreviewSignins } from '@/lib/preview-signins'
 import { notify, notifyError } from '@/store/notifications'
@@ -101,7 +101,7 @@ export function BrowserRealProfilePanel({ profile }: BrowserRealProfilePanelProp
       try {
         // Sparse patch: PUT /api/config deep-merges, and echoing the cached
         // snapshot would overwrite keys other surfaces changed since it loaded.
-        await saveSavantConfigRecord({ browser: { use_real_profile: on } }, writeScope ?? profile)
+        await saveHermesConfigRecord({ browser: { use_real_profile: on } }, writeScope ?? profile)
 
         notify({
           kind: 'info',

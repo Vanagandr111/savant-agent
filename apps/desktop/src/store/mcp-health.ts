@@ -22,7 +22,7 @@
 import type { McpServersStatusResult } from '@hermes/shared'
 
 import { $apiRequestScope } from '@/api/client'
-import { getSavantConfigRecord, setMcpServerEnabled } from '@/hermes'
+import { getHermesConfigRecord, setMcpServerEnabled } from '@/hermes'
 import { translateNow } from '@/i18n'
 import { isLoopbackPreviewUrl } from '@/lib/local-preview'
 import { getServers, type McpServerEntry, serverEnabled } from '@/lib/mcp-servers'
@@ -193,7 +193,7 @@ async function sweep(): Promise<void> {
 
   try {
     ;[config, status] = await Promise.all([
-      getSavantConfigRecord(connectionId ? { connectionId, profile: profileKey } : undefined),
+      getHermesConfigRecord(connectionId ? { connectionId, profile: profileKey } : undefined),
       requestGatewayForAgent<McpServersStatusResult>(
         connectionId,
         profileKey,

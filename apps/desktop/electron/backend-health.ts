@@ -1,5 +1,5 @@
 // Relative, not `@hermes/shared`: esbuild bundles electron/ without tsconfig paths.
-import { isSavantCloudUrl } from '../../shared/src/hermes-cloud'
+import { isHermesCloudUrl } from '../../shared/src/hermes-cloud'
 
 import { shellMessages } from './shell-wording'
 
@@ -172,7 +172,7 @@ export function makeNousCloudBackendDownError(baseUrl: string, error: unknown): 
  * the server is down and the recovery path is Portal/Discord/wait.
  */
 export function isNousCloudAgentUrl(baseUrl: string): boolean {
-  return isSavantCloudUrl(baseUrl)
+  return isHermesCloudUrl(baseUrl)
 }
 
 export function isMissingHealthEndpointError(error: unknown): boolean {

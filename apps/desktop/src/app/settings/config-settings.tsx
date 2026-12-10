@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { getElevenLabsVoices, getSavantConfigSchema, saveSavantConfig } from '@/hermes'
+import { getElevenLabsVoices, getHermesConfigSchema, saveHermesConfig } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { isSubmitEnter } from '@/lib/ime'
@@ -254,7 +254,7 @@ function ConfigSettingsInner({
       : scopeProfile == null
         ? ['hermes-config-schema']
         : ['hermes-config-schema', normalizeProfileKey(scopeProfile)],
-    queryFn: () => getSavantConfigSchema(requestScope),
+    queryFn: () => getHermesConfigSchema(requestScope),
     staleTime: 5 * 60 * 1000
   })
 
@@ -357,7 +357,7 @@ function ConfigSettingsInner({
 
         try {
           const patch = diffConfig(pending.baseline, snapshot)
-          const result = await saveSavantConfig(patch, pending.writeScope)
+          const result = await saveHermesConfig(patch, pending.writeScope)
 
           if (!result.ok) {
             throw new Error(c.autosaveFailed)

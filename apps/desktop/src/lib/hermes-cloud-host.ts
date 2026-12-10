@@ -5,10 +5,10 @@
  * settings manifest) can ask it without an import cycle.
  */
 
-import { isSavantCloudUrl } from '@hermes/shared'
+import { isHermesCloudUrl } from '@hermes/shared'
 
 import { isBrowserHostedDesktop } from '@/lib/platform'
 
 export function servedBySavantCloud(): boolean {
-  return typeof window !== 'undefined' && isBrowserHostedDesktop() && isSavantCloudUrl(window.location.origin)
+  return typeof window !== 'undefined' && isBrowserHostedDesktop() && isHermesCloudUrl(window.location.origin)
 }

@@ -78,7 +78,7 @@ export {
   type LivenessForceCloseReason,
   probeGatewayLiveness
 } from './gateway-liveness-policy'
-export { HERMES_CLOUD_MANAGED, isSavantCloudUrl } from './hermes-cloud'
+export { HERMES_CLOUD_MANAGED, isHermesCloudUrl } from './hermes-cloud'
 export {
   applyDocumentLocale,
   type EndonymLocale,
@@ -159,7 +159,7 @@ export {
 export { isDefinitiveSessionMutationRejection, randomUuid } from './session-http-mutations'
 export { skillInvocationText } from './skill-scaffold'
 export {
-  type SavantSkin,
+  type HermesSkin,
   SKIN_BRANDING_TOKENS,
   SKIN_COLOR_TOKENS,
   type SkinBranding,
@@ -235,12 +235,12 @@ export {
 export * from './user-device'
 export {
   BROWSER_NATIVE_DIAL,
-  buildSavantWebSocketUrl,
+  buildHermesWebSocketUrl,
   type GatewayAuthMode,
   GatewayReauthRequiredError,
   type GatewayWsConnection,
   type GatewayWsUrlResult,
-  type SavantWebSocketUrlOptions,
+  type HermesWebSocketUrlOptions,
   isGatewayReauthRequired,
   normalizeBasePath,
   resolveGatewayWsUrl,

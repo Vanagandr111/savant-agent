@@ -8,7 +8,7 @@
  *   the Desktop app on this machine still updates itself.
  */
 
-import { isSavantCloudUrl } from '@hermes/shared'
+import { isHermesCloudUrl } from '@hermes/shared'
 import { computed } from 'nanostores'
 
 import type { SavantConnection } from '@/global'
@@ -17,7 +17,7 @@ import type { UpdateTarget } from '@/lib/update-copy'
 import { $connection } from '@/store/session'
 
 function connectedToSavantCloud(connection: SavantConnection | null): boolean {
-  return connection?.mode === 'remote' && (connection.remoteKind === 'cloud' || isSavantCloudUrl(connection.baseUrl))
+  return connection?.mode === 'remote' && (connection.remoteKind === 'cloud' || isHermesCloudUrl(connection.baseUrl))
 }
 
 /** Whether Savant Cloud owns updates for `target` under `connection`. */

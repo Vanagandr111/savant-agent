@@ -2,7 +2,7 @@ import { useStore } from '@nanostores/react'
 import { replaceEqualDeep, useQuery } from '@tanstack/react-query'
 
 import {
-  getSavantConfigRecord,
+  getHermesConfigRecord,
   peekConfigReadOrigin,
   type ProfileScope,
   profileScopeKey,
@@ -88,14 +88,14 @@ export const useSavantConfigRecord = (profile?: ProfileScope, enabled = true) =>
         }
       }
 
-      return getSavantConfigRecord(profile ?? undefined)
+      return getHermesConfigRecord(profile ?? undefined)
     },
     staleTime: 0,
     // Keep structural sharing so an unchanged refetch (every consumer mount at
     // staleTime 0, every invalidate) yields the SAME object and consumers'
     // memos/autosave effects don't re-arm. The read origin lives in a WeakMap
     // keyed by the record, so re-stamp whatever object survives the merge with
-    // the origin of the NEW fetch (`next`, bound by getSavantConfigRecord) —
+    // the origin of the NEW fetch (`next`, bound by getHermesConfigRecord) —
     // otherwise a retained object would keep routing writes to the gateway
     // that served the previous GET.
     structuralSharing: (previous: unknown, next: unknown) =>

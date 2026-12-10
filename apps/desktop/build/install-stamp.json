@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "commit": "fe4525d56165e03e5604821d7ff154aa4563794c",
-  "branch": null,
-  "builtAt": "2026-12-10T13:19:49.316Z",
-  "dirty": false,
+  "commit": "74fbfbe168dadb717de8df8b677d14003b3d0c46",
+  "branch": "savant-release",
+  "builtAt": "2026-12-10T17:40:54.449Z",
+  "dirty": true,
   "source": "local",
   "commitDate": null,
   "baseVersion": null,

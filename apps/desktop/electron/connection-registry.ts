@@ -28,7 +28,7 @@
  */
 
 // Relative, not `@hermes/shared`: esbuild bundles electron/ without tsconfig paths.
-import { HERMES_CLOUD_MANAGED, isSavantCloudUrl } from '../../shared/src/hermes-cloud'
+import { HERMES_CLOUD_MANAGED, isHermesCloudUrl } from '../../shared/src/hermes-cloud'
 
 import {
   hostLabelFromBaseUrl,
@@ -964,7 +964,7 @@ export interface UpdateEligibility {
  * are all eligible (reachability and busy checks happen at dispatch time).
  */
 export function updateEligibility(connection: RegistryConnection): UpdateEligibility {
-  if (connection.kind === 'cloud' || isSavantCloudUrl(connection.url)) {
+  if (connection.kind === 'cloud' || isHermesCloudUrl(connection.url)) {
     return { eligible: false, reason: HERMES_CLOUD_MANAGED }
   }
 

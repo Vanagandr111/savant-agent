@@ -2,7 +2,7 @@ import { applyDocumentLocale, isRecord } from '@hermes/shared/i18n'
 import { useStore } from '@nanostores/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
-import { getSavantConfigRecord, type SavantConfigRecord, retainConfigReadOrigin, saveSavantConfig } from '@/hermes'
+import { getHermesConfigRecord, type SavantConfigRecord, retainConfigReadOrigin, saveHermesConfig } from '@/hermes'
 import { usePortalPresentation } from '@/store/shell-presentation'
 
 import { TRANSLATIONS } from './catalog'
@@ -31,17 +31,17 @@ const defaultConfigClient: I18nConfigClient = {
 
     // Merged defaults make an unset language indistinguishable from saved English.
     // Older backends ignore the option and keep returning English as before.
-    return getSavantConfigRecord(undefined, { includeDefaults: false })
+    return getHermesConfigRecord(undefined, { includeDefaults: false })
   },
   saveConfig: config => {
     if (typeof window === 'undefined' || !window.hermesDesktop?.api) {
       return Promise.resolve({ ok: true })
     }
 
-    // No explicit scope: saveSavantConfig resolves the record's captured read
+    // No explicit scope: saveHermesConfig resolves the record's captured read
     // origin itself (resolveConfigWriteScope), and withConfigDisplayLanguage
     // retains that origin onto the derived record.
-    return saveSavantConfig(config, undefined, { preserveLanguage: true })
+    return saveHermesConfig(config, undefined, { preserveLanguage: true })
   }
 }
 

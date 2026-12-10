@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   getElevenLabsVoices,
-  getSavantConfigSchema,
+  getHermesConfigSchema,
   type ProfileScope,
   profileScopeKey,
-  saveSavantConfigRecord
+  saveHermesConfigRecord
 } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { notifyError } from '@/store/notifications'
@@ -64,7 +64,7 @@ export function VoiceProviderFields({
 
   const { data: schemaResponse } = useQuery({
     queryKey: ['hermes-config-schema'],
-    queryFn: () => getSavantConfigSchema(),
+    queryFn: () => getHermesConfigSchema(),
     staleTime: 5 * 60 * 1000
   })
 
@@ -97,7 +97,7 @@ export function VoiceProviderFields({
     }
 
     const timeout = window.setTimeout(() => {
-      void saveSavantConfigRecord(diffConfig(baseline ?? {}, config), writeScope ?? profile)
+      void saveHermesConfigRecord(diffConfig(baseline ?? {}, config), writeScope ?? profile)
         .then(() => {
           setBaseline(config)
           writeConfigCache(config)

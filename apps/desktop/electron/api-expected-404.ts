@@ -21,3 +21,34 @@ export class ExpectedApiNotFound extends Error {
 export function isExpectedApiNotFound(error: unknown): error is ExpectedApiNotFound {
   return error instanceof ExpectedApiNotFound
 }
+
+const HERMES_API_EXPECTED_404 = '__hermesExpected404__'
+
+// True when `value` is a handler-resolved expected-404 sentinel, not real
+// response data. Kept narrow: a plain object whose ONLY key is the sentinel and
+// whose value is a string, so a backend payload can't be mistaken for one.
+function isExpectedNotFoundSentinel(value: unknown): value is Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false
+  }
+
+  const keys = Object.keys(value as Record<string, unknown>)
+
+  return (
+    keys.length === 1 &&
+    keys[0] === HERMES_API_EXPECTED_404 &&
+    typeof (value as any)[HERMES_API_EXPECTED_404] === 'string'
+  )
+}
+
+// Restore the caller-visible contract: a sentinel becomes the rejection the
+// renderer expects; anything else passes through untouched.
+function unwrapExpectedNotFound(value: unknown): unknown {
+  if (isExpectedNotFoundSentinel(value)) {
+    throw new Error(value[HERMES_API_EXPECTED_404])
+  }
+
+  return value
+}
+
+export { HERMES_API_EXPECTED_404, isExpectedNotFoundSentinel, unwrapExpectedNotFound }

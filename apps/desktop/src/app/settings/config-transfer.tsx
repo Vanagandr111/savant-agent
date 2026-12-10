@@ -1,7 +1,7 @@
 import type { RefObject } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { getSavantConfigDefaults, getSavantConfigRecord, saveSavantConfig } from '@/hermes'
+import { getHermesConfigDefaults, getHermesConfigRecord, saveHermesConfig } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { confirm } from '@/store/confirm'
@@ -19,7 +19,7 @@ export function useConfigTransfer(importInputRef: RefObject<HTMLInputElement | n
 
   const exportConfig = async () => {
     try {
-      const cfg = await getSavantConfigRecord()
+      const cfg = await getHermesConfigRecord()
       const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -52,7 +52,7 @@ export function useConfigTransfer(importInputRef: RefObject<HTMLInputElement | n
     }
 
     try {
-      await saveSavantConfig(await getSavantConfigDefaults())
+      await saveHermesConfig(await getHermesConfigDefaults())
       triggerHaptic('success')
       onConfigSaved?.()
     } catch (err) {
