@@ -4,7 +4,7 @@
   "private": true,
   "version": "1.0.57",
   "description": "Native desktop shell for Hermes Agent.",
-  "author": "Nous Research",
+  "author": "sub agent",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Vanagandr111/savant-agent.git"
