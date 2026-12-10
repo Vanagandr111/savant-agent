@@ -23,7 +23,12 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, UTC
 from email.utils import parsedate_to_datetime
 
-USER_AGENT = "hermes-agent/1.0 (rss-feeds skill; +https://github.com/Vanagandr111/savant-agent)"
+try:  # hardened parser wherever defusedxml is installed (every Hermes environment)
+    from defusedxml.ElementTree import fromstring as _xml_fromstring
+except ImportError:  # a bare Python: stdlib, which never fetches external entities
+    from xml.etree.ElementTree import fromstring as _xml_fromstring
+
+USER_AGENT = "hermes-agent/1.0 (rss-feeds skill; +https://github.com/NousResearch/hermes-agent)"
 TIMEOUT = 20
 NS = {
     "atom": "http://www.w3.org/2005/Atom",
@@ -88,7 +93,7 @@ def _atom_link(entry) -> str | None:
 
 
 def parse_xml(data: bytes) -> dict:
-    root = ET.fromstring(data)
+    root = _xml_fromstring(data)  # noqa: S314 -- defusedxml when installed; the stdlib fallback runs only on a Python without it
     tag = root.tag.rsplit("}", 1)[-1].lower()
     if tag == "feed":  # Atom
         title = strip_html(_text(root, "atom:title"))

@@ -6,7 +6,7 @@ import type { SavantApiRequest } from '@/global'
 export function installRestBridge(answer: (request: SavantApiRequest) => object) {
   const api = vi.fn(async (request: SavantApiRequest) => answer(request))
 
-  Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
+  Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api }, writable: true })
 
   return api
 }

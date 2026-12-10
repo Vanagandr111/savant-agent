@@ -66,6 +66,8 @@ export interface ModelSettingsTranslations {
   moaAggregator: string
   moaAggregatorBilled: string
   moaReferenceHint: string
+  moaNotConnected: string
+  moaOpenProviders: string
   tasks: AuxTaskCopyMap
   subagents: {
     inherit: string
