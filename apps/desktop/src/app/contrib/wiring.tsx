@@ -165,7 +165,7 @@ import {
 } from '../shell/titlebar'
 import { TitlebarControls, TitlebarSessionTab } from '../shell/titlebar-controls'
 import { useTouchTitlebar } from '../shell/use-touch-titlebar'
-import { WslgWindowControls } from '../shell/wslg-window-controls'
+import { WindowControls } from '../shell/window-controls'
 import { StableNavigateContext, useStableNavigateSource } from '../stable-navigate'
 import { UpdatesOverlay } from '../updates-overlay'
 import { UpdateProgressRibbon } from '../update-progress-ribbon'
@@ -1286,7 +1286,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
             />
           )}
           {!isHudWindow() && customWindowControls && (
-            <WslgWindowControls
+            <WindowControls
               isFullscreen={Boolean(connection?.isFullscreen)}
               isMaximized={Boolean(connection?.isMaximized)}
             />
