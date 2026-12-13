@@ -1012,6 +1012,32 @@ button.portal-section-title:hover {
   padding-inline: var(--portal-sidebar-agent-inset);
 }
 
+/* The card's animated drop outline: sized to the card, not to the SVG default (300×150), which
+   otherwise stretches the whole agent card to ~174px. */
+.portal-agent-outline {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.portal-agent-outline rect {
+  x: 0.5px;
+  y: 0.5px;
+  width: calc(100% - 1px);
+  height: calc(100% - 1px);
+  fill: none;
+  stroke: var(--portal-text-brand);
+  stroke-width: 1;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  vector-effect: non-scaling-stroke;
+}
+
 /* ── Agent cards (item 16292:15592): the colour tile, name over a mono second line, the caret ──── */
 
 .portal-sidebar [data-slot='agent-heading'] {
