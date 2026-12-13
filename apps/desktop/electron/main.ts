@@ -18070,20 +18070,14 @@ async function savantPromptUpdate(): Promise<void> {
   }
 }
 
-/** Unattended self-update: check the feed shortly after boot, install quietly, restart.
+/** Startup update offer: check the feed shortly after boot and ASK — «Установить» or «Отложить».
  *
- *  `savantPromptUpdate` offers the same install behind a dialog, but nothing ever called the check
- *  on its own — a client moved only when the user found a button, so a release nobody clicked stayed
- *  unreleased and the About page kept reporting a build skew no one could clear by hand. This path
- *  asks nobody: the same `/S` installer and quit, one attempt per feed version (a receipt in the log
- *  keeps a feed that keeps offering the same build from looping), and a failure that logs instead of
- *  interrupting the session. */
+ *  Nothing installs itself: the install runs only after an explicit «Установить», and an
+ *  «Отложить» is offered again on the next launch (the choice belongs to the restart, not to a
+ *  receipt). One dialog per session — a second prompt from a later check would race the same
+ *  install, and a silent one would take the choice away from the user. The install itself keeps
+ *  the shared progress window and the same swap-first / installer fallback as before. */
 const SAVANT_AUTO_UPDATE_DELAY_MS = 20_000
-const SAVANT_AUTO_UPDATE_RETRY_MS = 6 * 60 * 60 * 1000
-// An apply that died must be retried in minutes, not in hours: the user is
-// waiting on an update that already failed once. Only after the attempt
-// budget is spent does the long pause apply.
-const SAVANT_AUTO_UPDATE_RETRY_FAST_MS = 5 * 60 * 1000
 const SAVANT_AUTO_UPDATE_MAX_ATTEMPTS = 5
 
 function savantAutoUpdateReceiptPath(): string {
@@ -18287,25 +18281,41 @@ function rememberStampMismatch(): void {
   }
 }
 
+// One choice per launch: «Установить» or «Отложить». Nothing installs itself, and a postponed
+// update is offered again on the next start — the receipt below records attempts for the log
+// only, it never suppresses the question.
+let savantUpdatePrompted = false
+
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
   rememberStampMismatch()
   const info = await savantCheckUpdate()
   if (!info.available || !info.url || !info.version) return
+  if (savantUpdatePrompted) return
+  savantUpdatePrompted = true
+  // An update this app already handed off must not be offered a second time.
+  if (await readLiveUpdateMarker(HERMES_HOME)) return
+
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    buttons: ['Установить', 'Отложить'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Доступно обновление Savant',
+    message: `Доступна версия ${info.version}`,
+    detail: `У вас ${info.current}. «Установить» скачает и применит обновление с окном прогресса. «Отложить» — этот же выбор появится при следующем запуске.`
+  })
+  if (response !== 0) {
+    rememberLog(`[savant] update to ${info.version} postponed by the user`)
+    return
+  }
 
   const receipt = savantAutoUpdateReceipt()
   const now = Date.now()
-  // Same target already attempted: this install is still on the old bundle
-  // after a swap that did not land. Retry quickly while the budget lasts —
-  // a stalled update is exactly what the user is complaining about.
-  const attemptedBefore = receipt.version === info.version
-  const attempts = attemptedBefore ? receipt.attempts ?? 1 : 0
-  const retryAfter =
-    attempts >= SAVANT_AUTO_UPDATE_MAX_ATTEMPTS ? SAVANT_AUTO_UPDATE_RETRY_MS : SAVANT_AUTO_UPDATE_RETRY_FAST_MS
-  if (attemptedBefore && now - (receipt.at ?? 0) < retryAfter) return
-  if (attemptedBefore) {
+  const attempts = receipt.version === info.version ? receipt.attempts ?? 1 : 0
+  if (receipt.version === info.version) {
     rememberLog(
-      `[savant] update to ${info.version} did not land (running ${info.current}); attempt ${attempts + 1} of ${SAVANT_AUTO_UPDATE_MAX_ATTEMPTS}`
+      `[savant] install of ${info.version} chosen by the user; attempt ${attempts + 1} of ${SAVANT_AUTO_UPDATE_MAX_ATTEMPTS}`
     )
   }
 
