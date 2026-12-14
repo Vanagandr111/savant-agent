@@ -895,6 +895,12 @@ if (IS_WINDOWS) {
   }
 }
 
+// Chromium offers to translate English pages while the OS locale is Russian.
+// The updater/progress windows are English, so the bubble pops up on every
+// update. Electron has no per-window translate API — the Translate feature is
+// session-wide, so switch it off for the whole app.
+app.commandLine.appendSwitch('disable-features', 'Translate,TranslateUI')
+
 // Renderer debugging port. On for dev-server runs (`hgui` / `pnpm run dev`) so
 // the CDP tooling in scripts/ can attach; never for a packaged build — see
 // electron/dev-cdp.ts. Must run before app `ready` like the switches above;
