@@ -153,6 +153,7 @@ function RedesignAbout({ clientOwned, includeUninstall, remote, showBackend, ver
         <SettingsGroup id={settingElementId(SETTING_IDS.about.updates)} title={pages.version}>
           <SettingsCard>
             <AppVersionRow clientOwned={clientOwned} separateGateway={showBackend} version={version} />
+            <EngineVersionRow version={version} />
             {showBackend && <GatewayVersionRow version={version} />}
             {!remote && <LocalAgentVersionRow version={version} />}
             {!clientOwned && <UpdateChannelRow />}
@@ -274,6 +275,20 @@ function LocalAgentVersionRow({ version }: { version: DesktopVersionInfo | null 
       description={t.updates.version(shortVersion(agentVersion))}
       title={pages.about.agentThisComputer}
     />
+  )
+}
+
+/** The Hermes engine release this build carries: its own row, because Advanced hides VersionDetails. */
+function EngineVersionRow({ version }: { version: DesktopVersionInfo | null }): ReactElement | null {
+  const { t } = useI18n()
+  const engine = version?.hermesEngine
+
+  if (!engine) {
+    return null
+  }
+
+  return (
+    <ListRow description={t.updates.version(shortVersion(engine))} title={t.updates.versionDetailsEngine} />
   )
 }
 
