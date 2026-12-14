@@ -13,6 +13,7 @@ import { enConnectorAccounts } from './en_connector_accounts'
 import { enConnectorCard } from './en_connector_card'
 import { enCronControl } from './en_cron_control'
 import { enGatewayGroupOpen, enSkillDeepLink } from './en_deep_links'
+import { enErrorCard } from './en_error_card'
 import { enErrorCodes } from './en_error_codes'
 import { enErrorLayers } from './en_error_layers'
 import { enExternalOpenFailed } from './en_external_open'
@@ -30,12 +31,14 @@ import { enPluginPreviewAccess } from './en_plugin_preview_access'
 import { enPluginUpdate } from './en_plugin_update'
 import { enPluginUpdateAll } from './en_plugin_update_all'
 import { enPreviewWeb } from './en_preview_web'
+import { enPersonalities } from './en_personalities'
 import { enProjects } from './en_projects'
 import { enSandbox } from './en_sandbox'
 import { enSharedMetrics } from './en_shared_metrics'
 import { enThemePicker } from './en_theme_picker'
 import { enUninstallSection } from './en_uninstall_section'
 import { enUpdateChannel } from './en_update_channel'
+import { enUpdateWait } from './en_update_wait'
 import { simplifiedAgentsCopy } from './simplified-agents'
 import type { Translations } from './types'
 
@@ -439,7 +442,11 @@ export const en: Translations = {
       codeSkewRestartRequired:
         'Savant was updated but is still running the old version. Restart it to finish the update.',
       rpcOutOfSync: 'The app and the backend are on different versions. Update both.',
-      restartSavantFailed: "Couldn't restart Savant"
+      restartSavantFailed: "Couldn't restart Savant",
+      errorPage: (status: null | number) =>
+        status === null
+          ? 'The server returned an error. Try again.'
+          : `The server returned an error (${status}). Try again.`,
     },
     actions: {
       restartSavant: 'Restart Savant',
@@ -497,7 +504,11 @@ export const en: Translations = {
       backgroundDoneTitle: 'Background task finished',
       backgroundFailedTitle: 'Background task failed',
       creditsTitle: 'Credits'
-    }
+    },
+    configIssues: {
+      title: 'Problems in config.yaml',
+      message: count => `Hermes found ${count} problem${count === 1 ? '' : 's'} in config.yaml. Those settings may be ignored until they are fixed.`
+    },
   },
 
   ...enNotices,
@@ -781,7 +792,8 @@ export const en: Translations = {
       billing: 'Billing',
       notifications: 'Notifications',
       vault: 'Passwords & Logins',
-      plugins: 'Plugins'
+      plugins: 'Plugins',
+      keysCustom: 'Custom',
     },
     plugins: {
       title: 'Desktop plugins',
@@ -859,7 +871,8 @@ export const en: Translations = {
           'Savant stopped waiting for the install result, but the plugin may still be installing. Close this dialog and use Rescan in Plugins before trying Install again.',
         desktopFailed: 'Desktop plugin install failed',
         missingEnv: (name, vars) =>
-          `${name} is installed but needs a key before it can work: ${vars}. Add it now, or the plugin's tools will fail.`
+          `${name} is installed but needs a key before it can work: ${vars}. Add it now, or the plugin's tools will fail.`,
+        runInBackground: 'Run in background',
       }
     },
     vault: {
@@ -936,7 +949,13 @@ export const en: Translations = {
         unlockDescription:
           'Enter your master password. It is handed to the password manager on this machine and discarded — it is never stored, logged, or shown to the agent.',
         masterPasswordPlaceholder: 'Master password'
-      }
+      },
+      keepSecretPlaceholder: 'Leave blank to keep',
+      editUnsupported:
+        'This Hermes version can’t edit saved items yet. Update Hermes, or delete this item and add it again.',
+      editDescription: 'Saved secrets are never shown again. Leave a secret field blank to keep its saved value.',
+      editConfirm: 'Save changes',
+      editAction: 'Edit saved item',
     },
     notifications: enNotifications,
     sections: {
@@ -1364,7 +1383,8 @@ export const en: Translations = {
       save: 'Save connection',
       saving: 'Saving…',
       cancel: 'Cancel',
-      empty: 'No connections registered yet.'
+      empty: 'No connections registered yet.',
+      updateSkippedTargetChanged: 'Not updated: it now points at a different address than the one you confirmed',
     },
     managedUpdates: {
       title: 'Managed updates',
@@ -1536,11 +1556,21 @@ export const en: Translations = {
     keys: {
       loading: 'Loading API keys and credentials...',
       failedLoad: 'API keys failed to load',
-      empty: 'Nothing configured in this category yet.'
+      empty: 'Nothing configured in this category yet.',
+      invalidKeyName: 'Use letters, numbers and underscores only (must start with a letter or underscore).',
+      customTitle: 'Custom Keys',
+      customKeyNamePlaceholder: 'e.g. MY_SERVICE_API_KEY',
+      customKeyName: 'Variable name',
+      customKeyExists: 'A variable with this name already exists.',
+      addCustomKey: 'Add a custom key',
     },
     search: {
       placeholder: 'Search all settings…',
-      pill: 'Search'
+      pill: 'Search',
+      searchAll: 'Search all settings',
+      menuPlaceholder: 'Search settings…',
+      menuLabel: 'Search settings',
+      agentPrefix: 'Agent',
     },
     profileScope: {
       appliesTo: 'Applies to',
@@ -1667,7 +1697,8 @@ export const en: Translations = {
         processing: 'Processing… checking settlement',
         added: amount => `${amount} added. Balance is refreshing.`,
         retry: 'Retry',
-        openPortal: 'Open portal'
+        openPortal: 'Open portal',
+        portalAction: 'Buy credits',
       },
       plan: {
         title: 'Plans',
@@ -1740,7 +1771,9 @@ export const en: Translations = {
             customerDefault: 'customer default',
             subPin: 'subscription card',
             suffix: label => ` - ${label}`
-          }
+          },
+          managePaymentMethodAction: 'Manage payment method',
+          manageAction: 'Manage',
         },
         buyCredits: {
           description: 'A single charge on your card, added to your balance today.'
@@ -2079,9 +2112,12 @@ export const en: Translations = {
           dontShowAgain: "Don't show again",
           notNow: 'Not now',
           enable: 'Use my profile'
-        }
+        },
+        unavailableNoProfile:
+          'Not available yet: the default browser on the machine running Hermes has never been opened, so it has no profile to copy. Open it once to create one, then come back.',
       }
-    }
+    },
+    personalities: enPersonalities,
   },
 
   skillDeepLink: enSkillDeepLink,
@@ -2238,7 +2274,8 @@ export const en: Translations = {
         secretSet: '•••••••• (set)',
         secretStoredAs: (env: string) =>
           `Stored in the profile's .env as ${env}, never in config.yaml; leave blank to keep the current value.`
-      }
+      },
+      restartRequiredToast: (name: string) => `${name} is on. Restart Hermes for it to take effect.`,
     },
     officialCatalog: 'Available to install',
     officialPill: 'Official',
@@ -2556,7 +2593,12 @@ export const en: Translations = {
       actionFailed: name => `${name} failed to start`,
       running: 'Running...',
       viewLog: 'Action log'
-    }
+    },
+    troubleshooting: 'Troubleshooting',
+    thisDevice: 'This device',
+    portalBilling: 'Billing and credits are managed in Portal',
+    allAgents: 'All agents',
+    activeChats: 'Active chats',
   },
 
   messaging: {
@@ -2684,7 +2726,10 @@ export const en: Translations = {
       managedIntro: "This agent's accounts are linked from Savant agent Portal.",
       openPortal: 'Link accounts in Savant agent Portal',
       noNewAccount: (platform: string) =>
-        `The code is no longer active and no new account appeared. If your ${platform} account isn't listed, get a new code and try again.`
+        `The code is no longer active and no new account appeared. If your ${platform} account isn't listed, get a new code and try again.`,
+      unlinkConfirmTitle: 'Unlink this account?',
+      unlinkConfirmDesc: (account, platform) =>
+        `${account} can no longer message Hermes on ${platform} until it links again.`,
     },
     telegramQr: {
       title: 'Choose how to connect your Telegram bot',
@@ -2798,7 +2843,10 @@ export const en: Translations = {
         help: 'Recommended. Phone numbers or WhatsApp IDs, one per box.'
       }
     },
-    platformIntro: {}
+    platformIntro: {},
+    waitingChip: count => `${count} waiting`,
+    filterShow: 'Show',
+    emptyQuery: query => `No platforms match “${query}”.`,
   },
 
   webhooks: {
@@ -3394,7 +3442,11 @@ export const en: Translations = {
       ageNow: 'now',
       ageDay: 'd',
       ageHour: 'h',
-      ageMin: 'm'
+      ageMin: 'm',
+      openInNewTabAlreadyOpen: 'Open in new tab, unavailable, already open',
+      branchTag: branch => `branch ${branch}`,
+      alreadyOpen: 'Already open',
+      // Spoken name for the disabled row item: visible text plus why it cannot be used.,
     },
     dateDivider: {
       today: 'Earlier today',
@@ -3407,7 +3459,8 @@ export const en: Translations = {
       working: 'Working',
       done: 'Done'
     },
-    markAllRead: 'Mark all as read'
+    markAllRead: 'Mark all as read',
+    loadOlder: 'Load older',
   },
 
   composer: {
@@ -3637,7 +3690,13 @@ export const en: Translations = {
         description: 'Walk through how the selected code works and link to the key files.',
         text: 'Please explain how this works and point me to the key files.'
       }
-    }
+    },
+    sessionControls: 'Session controls',
+    portalPlaceholders: [
+      agent => `Ask ${agent} anything`,
+      agent => `Give ${agent} a task`,
+      agent => `Automate something with ${agent}`
+    ],
   },
 
   statusStack: {
@@ -3791,8 +3850,15 @@ export const en: Translations = {
       branchOffFrom: base => `New branch from ${base}`,
       switchTo: branch => `Switch to ${branch}`,
       switchFailed: branch => `Could not switch to ${branch}`,
-      worktrees: 'Worktrees'
-    }
+      worktrees: 'Worktrees',
+      sessionBranchesTitle: 'Branches this chat is working on',
+      sessionBranches: count => (count === 1 ? '1 branch' : `${count} branches`),
+      mainLane: 'This chat',
+      branchInFolder: (branch, folder) => `${branch}, checked out in ${folder}`,
+    },
+    tasksRunning: count => `${count} task${count === 1 ? '' : 's'} running`,
+    subagent: 'Subagent',
+    backgroundTask: 'Background task',
   },
 
   updates: {
@@ -3956,7 +4022,10 @@ export const en: Translations = {
     versionDetailsRuntimeEmbedded: 'Embedded runtime',
     versionDetailsRuntimeExternal: 'External (uses the machine runtime)',
     versionDetailsInstallId: 'Install ID',
-    versionDetailsUncommittedChanges: 'uncommitted changes'
+    versionDetailsUncommittedChanges: 'uncommitted changes',
+    wait: enUpdateWait,
+    latestBodyBackendTrack: track => `The backend is running the latest version (${track}).`,
+    latestBodyBackendAhead: track => `The backend is ahead of the latest release (${track}).`,
   },
 
   install: {
@@ -4196,7 +4265,8 @@ export const en: Translations = {
       updateFailed: 'Model option update failed',
       fastFailed: 'Fast mode update failed',
       daybreak: 'Daybreak',
-      daybreakFailed: 'Daybreak update failed'
+      daybreakFailed: 'Daybreak update failed',
+      extendedContext: (size: string) => `${size} context`,
     },
     gatewayMenu: {
       connectionLabel: 'Connection',
@@ -4503,6 +4573,30 @@ export const en: Translations = {
     advanced: {
       label: 'Advanced',
       description: 'For developers. Terminal, files, diffs, statusbar and layouts, as you set them.'
+    },
+    actions: {
+      switchToAdvanced: 'Switch to Advanced mode',
+      switchToSimple: 'Switch to Simple mode',
+      currentlySimple: 'Currently Simple',
+      currentlyAdvanced: 'Currently Advanced'
+    },
+    actions: {
+      switchToAdvanced: 'Switch to Advanced mode',
+      switchToSimple: 'Switch to Simple mode',
+      currentlySimple: 'Currently Simple',
+      currentlyAdvanced: 'Currently Advanced'
+    },
+    actions: {
+      switchToAdvanced: 'Switch to Advanced mode',
+      switchToSimple: 'Switch to Simple mode',
+      currentlySimple: 'Currently Simple',
+      currentlyAdvanced: 'Currently Advanced'
+    },
+    actions: {
+      switchToAdvanced: 'Switch to Advanced mode',
+      switchToSimple: 'Switch to Simple mode',
+      currentlySimple: 'Currently Simple',
+      currentlyAdvanced: 'Currently Advanced'
     }
   },
 
@@ -4682,7 +4776,18 @@ export const en: Translations = {
       restoreNext: 'Restore next checkpoint',
       goForward: 'Go forward',
       sendEdited: 'Send edited message',
-      attachingFile: 'Attaching…'
+      attachingFile: 'Attaching…',
+      workedFor: duration => `Worked for ${duration}`,
+      worked: 'Worked',
+      unpinPrompts: 'Unpin prompts',
+      pinPrompts: 'Pin prompts',
+      failedTurnRetry: {
+        before: 'Your request was not processed. ',
+        action: 'Send it again',
+        after: ' if you still want me to carry it out.'
+      },
+      ...enErrorCard,
+      errorConnectProvider: 'Use a different provider',
     },
     approval: enApproval,
     clarify: enClarify,
@@ -4808,7 +4913,14 @@ export const en: Translations = {
         web_extract: { done: 'Read webpage', pending: 'Reading webpage', pendingAction: 'Reading' },
         web_search: { done: 'Searched web', pending: 'Searching web', pendingAction: 'Searching' },
         write_file: { done: 'Edited file', pending: 'Editing file', pendingAction: 'Editing' }
-      }
+      },
+      showAllOutput: 'Show all',
+      retryLoadFullOutput: 'Try again',
+      previewSummaryUnknown: 'Showing preview',
+      previewSummary: size => `Showing preview (${size} total)`,
+      notRecordedCalls: (count: number) => `${count} more tool call${count === 1 ? '' : 's'} not recorded`,
+      loadingFullOutput: 'Loading…',
+      loadFullOutputFailed: 'Could not load full output',
     }
   },
 
@@ -4959,7 +5071,11 @@ export const en: Translations = {
       timedOut:
         "Savant couldn't reach your messaging connection. Start it from Settings → Messaging, then try the handoff again.",
       startMessaging: 'Start messaging'
-    }
+    },
+    stopRetry: 'Retry',
+    steerAttachmentsIgnoredBody: "Steer can't carry attachments; use /queue or send it after the turn.",
+    previousImage: 'Previous image',
+    nextImage: 'Next image',
   },
 
   tips: {
@@ -5040,5 +5156,19 @@ export const en: Translations = {
       description: 'Displays the mobile sidebar.',
       toggle: open => `${open ? 'Show' : 'Hide'} sidebar`
     }
-  }
+  },
+  pageDescriptions: {
+    library: 'Images, files and links your agents made or saved, all in one place.',
+    agent: 'What this agent can do, what it knows, and when it works on its own.',
+    providers: 'The AI services your agents run on. Sign in with an account or add a key.',
+    toolsKeys: 'Keys that let your agents use outside tools, like web search or voice.',
+    mainModel: 'The model new chats start with, backup models if it fails, and how hard it thinks.',
+    behavior: 'How your agents talk to you and what they show in a chat.',
+    projectsDiscovery:
+      'Where your agents work on this computer, and which folders Hermes checks for projects.'
+  },
+  chatAgentChip: {
+    hideAgentName: 'Hide agent name',
+    showAgentName: 'Show agent name'
+  },
 }
