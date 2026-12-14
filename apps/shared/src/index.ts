@@ -159,7 +159,7 @@ export {
 export { isDefinitiveSessionMutationRejection, randomUuid } from './session-http-mutations'
 export { skillInvocationText } from './skill-scaffold'
 export {
-  type HermesSkin,
+  type SavantSkin,
   SKIN_BRANDING_TOKENS,
   SKIN_COLOR_TOKENS,
   type SkinBranding,

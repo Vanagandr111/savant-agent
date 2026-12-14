@@ -2,6 +2,19 @@ import type { GatewayHostTranslations } from './types_gateway_host'
 
 // Settings → Gateways copy where the connection cannot change, spread into en.ts.
 export const enGatewayHost: GatewayHostTranslations = {
+  userDevice: {
+    section: 'Your computer',
+    title: 'Execution on this computer',
+    description:
+      'Let this agent, which runs on another computer, run commands, read and edit files, and use apps on this computer. Each agent has its own setting. Hermes’s command approvals still apply.',
+    modes: { off: 'Off', ask: 'Ask every time', always: 'Always allow' },
+    status: (os, shell) => `${os} · ${shell}`,
+    noGitBash:
+      'Git for Windows is needed to run commands here. Install it from git-scm.com, then restart Hermes.',
+    computerUseOn: 'Computer use is available.',
+    computerUseOff: 'Computer use is not installed on this computer.',
+    failed: 'Could not change this setting'
+  },
   unavailableTitle: 'Gateway settings unavailable',
   unavailableDesc: 'Connection settings can only be changed from the Savant Desktop app on the computer running it.',
   webappHostTitle: 'Savant host',

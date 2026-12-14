@@ -1,6 +1,15 @@
 import type { ApprovalCopy } from './types_approval'
 
 export const enApproval: ApprovalCopy = {
+  device: {
+    title: 'Run on your computer?',
+    allowOnce: 'Allow once',
+    allowSession: 'Allow for this chat',
+    deny: 'Deny',
+    badge: 'Your computer',
+    badgeHint: 'This ran on your computer, not where the agent runs.',
+    sendFailed: 'Could not send your answer'
+  },
   gatewayDisconnected:
     'Savant is offline right now. The command is still waiting for your answer (until the approval timeout). Reconnect, then send it again.',
   sendFailed: 'Could not send your answer',

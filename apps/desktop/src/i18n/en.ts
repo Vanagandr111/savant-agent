@@ -9,6 +9,7 @@ import { enBoot } from './en_boot'
 import { enCatalog } from './en_catalog'
 import { enCatalogInstall } from './en_catalog_install'
 import { enClarify } from './en_clarify'
+import { enCloudSignIn } from './en_cloud_sign_in'
 import { enConnectorAccounts } from './en_connector_accounts'
 import { enConnectorCard } from './en_connector_card'
 import { enCronControl } from './en_cron_control'
@@ -773,6 +774,8 @@ export const en: Translations = {
       missing: 'That plugin has no settings page. It may be disabled or uninstalled.'
     },
     nav: {
+      usage: 'Usage',
+      system: 'System',
       providers: 'Providers',
       providerAccounts: 'Accounts',
       providerApiKeys: 'API keys',
@@ -876,6 +879,9 @@ export const en: Translations = {
       }
     },
     vault: {
+      editTitle: 'Edit saved item',
+      saving: 'Saving…',
+      updated: 'Saved item updated',
       title: 'Passwords & Logins',
       blurb:
         'Say "log into GitHub" and the agent signs in for you. The first time it meets a sign-in page it asks you for the login right there; after that it just works. Passwords are encrypted on this machine and filled straight into the page — the model never sees them.',
@@ -1323,6 +1329,9 @@ export const en: Translations = {
     },
     // v2 multi-connection registry: Settings → Gateways.
     connections: {
+      updateAllConfirmTitle: 'Update Hermes everywhere?',
+      updateAllConfirmDesc:
+        'Hermes updates and restarts on each of these. Turns running on them stop until it is back.',
       title: 'Registered gateways',
       intro:
         'Manage this device and every Savant gateway it can reach through remote, SSH, or Cloud connections.',
@@ -1422,6 +1431,7 @@ export const en: Translations = {
       remoteAuthHint: 'Hosted gateways use OAuth or a username and password; self-hosted ones may use a session token.',
       cloudTitle: 'Savant Cloud',
       cloudDesc: 'Sign in once to Savant Cloud and pick from the agents on your account — no URL to paste.',
+      ...enCloudSignIn,
       cloudSignInTitle: 'Savant Cloud',
       cloudSignIn: 'Sign in to Savant Cloud',
       cloudSignedIn: 'Signed in to Savant Cloud',
@@ -1554,6 +1564,9 @@ export const en: Translations = {
       sshErrUnknown: 'SSH connection failed.'
     },
     keys: {
+      customHint:
+        'Environment variables in .env that Hermes doesn\'t define itself. Use them for skills, scripts, MCP servers or your own tools.',
+      add: 'Add',
       loading: 'Loading API keys and credentials...',
       failedLoad: 'API keys failed to load',
       empty: 'Nothing configured in this category yet.',
@@ -1565,6 +1578,9 @@ export const en: Translations = {
       addCustomKey: 'Add a custom key',
     },
     search: {
+      appearancePlaceholder: 'Search appearance…',
+      advancedPlaceholder: 'Search advanced…',
+      noResults: (query: string) => `No settings match “${query}”`,
       placeholder: 'Search all settings…',
       pill: 'Search',
       searchAll: 'Search all settings',
@@ -2087,6 +2103,8 @@ export const en: Translations = {
         switchedToLocal: 'Terminal commands now run locally. Applies to new sessions.'
       },
       browserRealProfile: {
+        unavailable:
+          'Not available: the machine running Hermes has no Chrome, Edge, Brave or Chromium set as its default browser, so there is no profile to copy. Cloud agents never have one.',
         label: 'Use My Real Browser Profile',
         description:
           "Copies your default browser's logins and cookies into a managed snapshot the agent browses with, and signs the in-app Browser tab in with them too. Your live profile is never opened directly. Applies to new sessions.",
@@ -2194,6 +2212,12 @@ export const en: Translations = {
     skillArchivedMessage: 'Restorable via hermes curator restore.',
     tabPlugins: 'Plugins',
     plugins: {
+      restartRequired: 'Restart required',
+      restartRequiredTip: 'Restart Hermes for this plugin to take effect.',
+      restartRequiredBanner: (count: number, names: string) =>
+        count === 1
+          ? `${names} needs a Hermes restart to take effect.`
+          : `${count} plugins need a Hermes restart to take effect: ${names}.`,
       agentTitle: 'Agent plugins',
       agentBlurb:
         'Extend the agent for the selected profile — tools, hooks, providers. Take effect after a gateway restart.',
@@ -2408,6 +2432,10 @@ export const en: Translations = {
   },
 
   commandCenter: {
+    agentLabel: 'Agent',
+    status: 'Status',
+    logs: 'Logs',
+    versionLabel: 'Version',
     close: 'Close command center',
     paletteTitle: 'Command palette',
     back: 'Back',
@@ -2602,6 +2630,17 @@ export const en: Translations = {
   },
 
   messaging: {
+    sections: { setUp: 'Set up', notSetUp: 'Not set up' },
+    manage: 'Manage',
+    setUp: 'Set up',
+    filter: 'Filter',
+    clearSearch: 'Clear search',
+    turnOn: name => `Turn on ${name}`,
+    noChanges: 'No changes to save',
+    emptyTitle: 'No messaging platforms found',
+    emptyBody: 'Try another search or filter.',
+    clearConfirmTitle: key => `Clear ${key}?`,
+    clearConfirmDesc: platform => `${platform} loses this saved value. Paste it again to restore it.`,
     catalog: {
       sectionTitle: 'Available to install',
       badges: { official: 'Official', verified: 'Verified' },
@@ -3464,6 +3503,35 @@ export const en: Translations = {
   },
 
   composer: {
+    wakeWordLabel: 'Wake word',
+    wakeWordHint: phrase => `Say "${phrase}" to start`,
+    messageHermes: 'Message Hermes',
+    talkToHermes: 'Talk to Hermes',
+    dictate: 'Dictate',
+    cancelDictation: 'Cancel dictation',
+    stopAndSend: 'Stop and send',
+    dictationStarted: 'Dictation started',
+    dictationAdded: 'Dictation added to your message',
+    dictationCanceled: 'Dictation canceled',
+    hermesWorking: 'Hermes is working',
+    stopAnnouncement: 'Stopped',
+    hermesListening: agent => `${agent} is listening…`,
+    hermesTalking: agent => `${agent} is talking…`,
+    announceListening: agent => `${agent} is listening`,
+    announceTalking: agent => `${agent} is talking`,
+    hermesMuted: agent => `${agent} is muted`,
+    voiceConversationEnded: 'Voice conversation ended',
+    fileAdded: name => `${name} added`,
+    voiceOptions: 'Voice options',
+    voiceSettings: 'Voice settings',
+    addFilesOrLinks: 'Add files or links',
+    filesAndPhotos: 'Files and photos',
+    link: 'Link',
+    attachTipSimple: paste => `Drag files or paste (${paste})`,
+    attachTipAdvanced: '@ for files, / for commands',
+    moreOptions: 'More options',
+    changeModel: 'Change model',
+    queuedForRun: 'Queued · sends when this run finishes',
     message: 'Message',
     switchingProfile: profile => `Switching to ${profile}…`,
     switchingProfileSlow: 'Still connecting. Messages you send now will wait and go to this agent.',
@@ -4580,24 +4648,6 @@ export const en: Translations = {
       currentlySimple: 'Currently Simple',
       currentlyAdvanced: 'Currently Advanced'
     },
-    actions: {
-      switchToAdvanced: 'Switch to Advanced mode',
-      switchToSimple: 'Switch to Simple mode',
-      currentlySimple: 'Currently Simple',
-      currentlyAdvanced: 'Currently Advanced'
-    },
-    actions: {
-      switchToAdvanced: 'Switch to Advanced mode',
-      switchToSimple: 'Switch to Simple mode',
-      currentlySimple: 'Currently Simple',
-      currentlyAdvanced: 'Currently Advanced'
-    },
-    actions: {
-      switchToAdvanced: 'Switch to Advanced mode',
-      switchToSimple: 'Switch to Simple mode',
-      currentlySimple: 'Currently Simple',
-      currentlyAdvanced: 'Currently Advanced'
-    }
   },
 
   zones: {
