@@ -60,6 +60,8 @@ export interface UpdaterStatusWire {
   prestageSupported?: boolean
   branch?: string
   currentBranch?: string
+  /** The release the status was measured against; the feed supplies it for packaged builds. */
+  sourceVersion?: string
   reason?: string
   message?: string
   advice?: string
@@ -72,7 +74,8 @@ export interface UpdaterStatusWire {
   channelSelectable?: boolean
   retirement?: ChannelRetirementStatus
   latestTag?: string | null
-  targetSha?: string
+  /** Cleared for packaged builds: the checkout's commit must not claim "on latest". */
+  targetSha?: string | null
   commits?: { sha: string; summary: string; author: string; at: number }[]
   dirty?: boolean
   hermesRoot?: string

@@ -1,8 +1,11 @@
+import { useEffect } from 'react'
+
 import { useStore } from '@nanostores/react'
 
 import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import { $inboxUnreadCount } from '@/store/inbox'
+import { $updateNotice, refreshUpdateNotice } from '@/store/update-notice'
 
 import { INBOX_ROUTE } from '../../routes'
 import type { SidebarNavItem } from '../../types'
@@ -27,7 +30,16 @@ export const inboxNavShown =
 /** Unread count on the Inbox nav row; nothing at zero. */
 export function InboxNavBadge() {
   const { t } = useI18n()
-  const count = useStore($inboxUnreadCount)
+  const unread = useStore($inboxUnreadCount)
+  const notice = useStore($updateNotice)
+
+  // The rail is mounted in every main window, so it is where a new release is
+  // noticed. The badge counts the notice too: closing it must clear the dot.
+  useEffect(() => {
+    void refreshUpdateNotice()
+  }, [])
+
+  const count = unread + (notice ? 1 : 0)
 
   if (count <= 0) {
     return null
@@ -35,7 +47,7 @@ export function InboxNavBadge() {
 
   return (
     <span
-      aria-label={t.inbox.unreadCount(count)}
+      aria-label={notice ? `${t.updates.availableTitle} ${notice.version}` : t.inbox.unreadCount(count)}
       className="ml-auto min-w-4 shrink-0 rounded-full bg-(--ui-control-active-background) px-1.5 text-center text-[0.625rem] font-semibold leading-4 text-foreground tabular-nums"
       data-slot="inbox-nav-badge"
       role="status"

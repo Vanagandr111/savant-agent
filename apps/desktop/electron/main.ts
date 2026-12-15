@@ -16618,16 +16618,52 @@ const terminalIpc = registerTerminalIpc({
 
 const disposeTerminalSession = terminalIpc.disposeTerminalSession
 
+/**
+ * A packaged install has two independent ways to answer "is there an update":
+ * `savantCheckUpdate` reads the release feed, while `checkUpdates` falls
+ * through to a git probe of the runtime checkout whenever the packaged
+ * strategy declines (`updateMechanism: self` → windows-handoff → null). The
+ * two disagreed — the checkout sat on an old commit while the feed offered a
+ * newer release — so About reported "you are on the latest" next to a dialog
+ * offering an update.
+ *
+ * One source of truth for a packaged build: the feed. Channel fields survive
+ * untouched, because the About switcher writes them through
+ * `hermes:updates:channel:set` and must keep reading them back. `targetSha` is
+ * cleared on purpose: `update-status.tsx` pins "on latest" by comparing it
+ * against `currentSha`, and a foreign commit would win over the feed.
+ */
+async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<UpdaterStatusWire> {
+  if (!IS_PACKAGED || INSTALL_STAMP?.updateMechanism !== 'self') {
+    return base
+  }
+
+  const info = await savantCheckUpdate()
+
+  return {
+    ...base,
+    updateAvailable: info.available,
+    sourceVersion: info.version ?? base.sourceVersion,
+    behind: info.available ? (base.behind ?? null) : 0,
+    targetSha: null
+  }
+}
+
 ipcMain.handle(
   'hermes:updates:check',
-  async (_event: Electron.IpcMainInvokeEvent, opts?: { force?: boolean }): Promise<UpdaterStatusWire> =>
-    checkUpdates({ force: Boolean(opts?.force) }).catch((error: Error): UpdaterStatusWire => ({
-      supported: true,
-      branch: readDesktopUpdateConfig().branch,
-      error: 'check-failed',
-      message: error?.message || String(error),
-      fetchedAt: Date.now()
-    }))
+  async (_event: Electron.IpcMainInvokeEvent, opts?: { force?: boolean }): Promise<UpdaterStatusWire> => {
+    try {
+      return await reconcileFeedAvailability(await checkUpdates({ force: Boolean(opts?.force) }))
+    } catch (error) {
+      return {
+        supported: true,
+        branch: readDesktopUpdateConfig().branch,
+        error: 'check-failed',
+        message: error instanceof Error ? error.message : String(error),
+        fetchedAt: Date.now()
+      }
+    }
+  }
 )
 
 ipcMain.handle('hermes:updates:apply', async (_event, payload) =>
