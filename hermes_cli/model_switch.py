@@ -1789,6 +1789,56 @@ def _build_switch_result(st: _Switch) -> ModelSwitchResult:
         model_info=model_info, is_global=st.is_global, alias_endpoint_applied=st.alias_endpoint_applied)
 
 
+def _prioritize_configured_custom_catalog(st: "_Switch") -> None:
+    """Normalise the provider a model pick carries, before PATH A resolves it.
+
+    The picker's catalog can attach a slug that only APPEARS to serve the model: a provider
+    whose portal URL points at our own panel lists the panel's models, while its credential is
+    not a usable inference token, so the switch later dies with ``model_resolution_failed``
+    even though a configured custom provider declares the exact model. When one does, that
+    provider owns the route; a registry slug keeps the pick only when its own catalog really
+    carries the model. ``auto`` means "no explicit choice" (PATH B), and a bare ``custom``
+    resolves to the declaring provider instead of the first custom entry.
+    """
+    explicit = st.explicit_provider.strip().lower()
+    if not explicit:
+        return  # PATH B already matches the configured catalog (step d.5)
+    if explicit == "auto":
+        st.explicit_provider = ""
+        return
+    if explicit == "moa":
+        return  # a MoA preset name may coincide with nothing here; never hijack it
+    model = (st.new_model or "").strip()
+    if not model:
+        return
+    matches = _configured_provider_matches(model, st.user_providers, st.custom_providers)
+    if not matches:
+        return  # nobody configured declares it: the explicit choice stays untouched
+    by_lower = {str(slug).lower(): str(slug) for slug in matches}
+    owner = next((slug for slug in matches if str(slug).startswith("custom:")), None)
+    if explicit == "custom":
+        if owner:
+            st.explicit_provider = owner
+        return
+    if explicit in by_lower:
+        st.explicit_provider = by_lower[explicit]  # canonical spelling from config
+        return
+    if owner is None:
+        return
+    # The explicit provider does not declare this model in config: keep it only when its
+    # own registry catalog carries the model, otherwise the pick came from a mislabelled
+    # catalog row and the declaring custom provider must win.
+    try:
+        own_catalog = [str(m).lower() for m in list_provider_models(explicit)]
+    except Exception:
+        own_catalog = []
+    if model.lower() not in own_catalog:
+        logger.debug(
+            "Model switch: provider %r does not list '%s' in its own catalog; routing to %s",
+            st.explicit_provider, model, owner)
+        st.explicit_provider = owner
+
+
 def switch_model(
     raw_input: str, current_provider: str, current_model: str, current_base_url: str = "",
     current_api_key: str = "", is_global: bool = False, explicit_provider: str = "",
@@ -1804,7 +1854,8 @@ def switch_model(
         current_base_url=current_base_url, current_api_key=current_api_key, is_global=is_global,
         explicit_provider=explicit_provider, user_providers=user_providers, custom_providers=custom_providers,
         new_model=raw_input.strip(), target_provider=current_provider)
-    route = _route_explicit_provider if explicit_provider else _route_from_model_input
+    _prioritize_configured_custom_catalog(st)
+    route = _route_explicit_provider if st.explicit_provider else _route_from_model_input
     for step in (route, _resolve_switch_credentials, _validate_switch):
         fail = step(st)
         if fail is not None:
