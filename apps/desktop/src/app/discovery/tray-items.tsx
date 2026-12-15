@@ -131,12 +131,20 @@ const $pendingUpdate = computed(
 
     // What the update installs: a newer target is news again. Checks run at most daily in the
     // background (store/updates.ts), so a busy branch lights the bell no more often than that.
-    return { news: status.targetSha ?? status.latestTag ?? 'available', target }
+    // A packaged build reports no targetSha (reconcileFeedAvailability clears it, the checkout
+    // commit is not what the feed installs), so the released version has to be what makes a
+    // newer release news again — otherwise one dismissal would silence the bell forever.
+    return {
+      news: status.sourceVersion ?? status.targetSha ?? status.latestTag ?? 'available',
+      target,
+      version: status.sourceVersion
+    }
   }
 )
 
 function AppUpdateCard({ close, unseen }: TrayCardProps) {
   const copy = useDiscoveryCopy().updateItem
+  const version = useStore($pendingUpdate)?.version
 
   return (
     <TrayCard
@@ -147,7 +155,7 @@ function AppUpdateCard({ close, unseen }: TrayCardProps) {
           startActiveUpdate($pendingUpdate.get()?.target)
         }
       }}
-      description={copy.description}
+      description={version ? `Savant ${version} · ${copy.description}` : copy.description}
       glyph="zap"
       title={copy.title}
       unseen={unseen}
