@@ -1285,13 +1285,17 @@ export function ContribWiring({ children }: { children: ReactNode }) {
               tools={rightTitlebarTools}
             />
           )}
+          {children}
+          {/* Painted AFTER the pane tree on purpose: Chromium hit-tests -webkit-app-region in
+              paint order, so a panel header's drag band that paints later swallows every press
+              on the caption buttons (the "Chats dead-caption bug"). Its own no-drag box then
+              carves the buttons out of that band, while the rest of the header still drags. */}
           {!isHudWindow() && customWindowControls && (
             <WindowControls
               isFullscreen={Boolean(connection?.isFullscreen)}
               isMaximized={Boolean(connection?.isMaximized)}
             />
           )}
-          {children}
           {!isHudWindow() && !isBrowserWindow() && <TitlebarSessionTab />}
         </div>
 
