@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
 
-import { readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './feed-config'
+import { readSavedUpdateChannel, readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './feed-config'
 
 it('reads only the updates feed across equivalent YAML representations', (): void => {
   const home: string = mkdtempSync(join(tmpdir(), 'hermes-feed-config-'))
@@ -69,5 +69,45 @@ it('holds a configured feed base to the update-origin rule and refuses the rest'
     'https://mirror.example/../feed'
   ]) {
     expect((): string => resolveFeedBaseUrl(bad)).toThrow()
+  }
+})
+
+it('reads the About selector channel from update.installs, not from the sibling updates block', (): void => {
+  const home: string = mkdtempSync(join(tmpdir(), 'hermes-feed-config-'))
+  const config: string = join(home, 'config.yaml')
+
+  const documents: [string, 'stable' | 'main'][] = [
+    // The real nesting: update.installs.<sha16>.channel, indent 6 under a top-level update:.
+    ['update:\n  installs:\n    ca2e6a6c2fbd12ee:\n      path: C:\\home\\hermes-agent\n      channel: stable\n', 'stable'],
+    ['update:\n  installs:\n    ca2e6a6c2fbd12ee:\n      path: C:\\home\\hermes-agent\n      channel: main\n', 'main'],
+    // The `updates:` feed block is a DIFFERENT key: reading it must not opt anyone into dev.
+    ['updates:\n  desktop_feed_base_url: https://mirror.example/updates\n', 'stable'],
+    ['updates:\n  desktop_feed_base_url: https://mirror.example/updates\nupdate:\n  installs:\n    abc:\n      channel: stable\n', 'stable'],
+    // One 'main' entry opts in even when another checkout stays stable.
+    ['update:\n  installs:\n    aaa:\n      channel: stable\n    bbb:\n      channel: main\n', 'main'],
+    // Only 'main' opts in: any other channel value is the stable default.
+    ['update:\n  installs:\n    aaa:\n      channel: canary\n', 'stable'],
+    ['update:\n  installs:\n    aaa:\n      channel: 123\n', 'stable'],
+    // Malformed shapes must never resolve to dev.
+    ['', 'stable'],
+    ['update: null\n', 'stable'],
+    ['update:\n  installs: []\n', 'stable'],
+    ['update:\n  installs: {a: main}\n', 'stable'],
+    ['update:\n  installs:\n    aaa: main\n', 'stable'],
+    ['update:\n  installs:\n    - channel: main\n', 'stable'],
+    ['update: [\n', 'stable']
+  ]
+
+  try {
+    for (const [document, expected] of documents) {
+      writeFileSync(config, document)
+      expect(readSavedUpdateChannel(config)).toBe(expected)
+    }
+
+    // An absent config file is the fresh-install case: stable, never dev.
+    rmSync(config, { force: true })
+    expect(readSavedUpdateChannel(config)).toBe('stable')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
   }
 })

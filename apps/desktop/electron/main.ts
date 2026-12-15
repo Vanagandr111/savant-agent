@@ -676,7 +676,7 @@ import { type CheckoutStrategy, createCheckoutStrategy } from './updater/checkou
 import { readSourceUpdate, sourceChannelName, type SourceUpdate } from './updater/checkout-source'
 import { createElectronUpdaterStrategy, type ElectronUpdaterClientDeps } from './updater/electron-updater-client'
 import { ExternalStrategy } from './updater/external'
-import { readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './updater/feed-config'
+import { readSavedUpdateChannel, readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './updater/feed-config'
 import { UpdateOperation } from './updater/operation'
 import { createDesktopPrestageController, registerPrestageIpc } from './updater/prestage-controller'
 import {
@@ -17962,7 +17962,22 @@ const savantJson = async (
 // ─── Savant update feed ─────────────────────────────────────────────────
 // Windows sideload builds carry no App Installer certificate, so the app reads its own feed
 // (latest.json on the update host) and runs the NSIS installer itself.
-const SAVANT_UPDATE_FEED = process.env.SAVANT_UPDATE_FEED || 'https://savant.subagent.bond/updates/latest.json'
+const SAVANT_UPDATE_FEED_STABLE = 'https://savant.subagent.bond/updates/latest.json'
+const SAVANT_UPDATE_FEED_DEV = 'https://savant.subagent.bond/updates/dev/latest.json'
+
+/**
+ * The descriptor this install checks. An explicit env override wins so a local feed test keeps
+ * working; otherwise the channel the About selector saved picks the path. The dev feed lives on its
+ * own URL so a stable client can never reach it by accident, and so its 404 is nameable in the log
+ * instead of reading as "no update available".
+ */
+function savantUpdateFeedUrl(): string {
+  if (process.env.SAVANT_UPDATE_FEED) return process.env.SAVANT_UPDATE_FEED
+
+  return readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml')) === 'main'
+    ? SAVANT_UPDATE_FEED_DEV
+    : SAVANT_UPDATE_FEED_STABLE
+}
 
 function compareVersions(a: string, b: string): number {
   const pa = a.split('.').map(part => Number.parseInt(part, 10) || 0)
@@ -17986,8 +18001,16 @@ type SavantUpdateInfo = {
 async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
   const current = app.getVersion()
   try {
-    const response = await fetch(SAVANT_UPDATE_FEED, { headers: { 'cache-control': 'no-cache' } })
-    if (!response.ok) return { available: false, current, error: `HTTP ${response.status}` }
+    const feedUrl = savantUpdateFeedUrl()
+    const response = await fetch(feedUrl, { headers: { 'cache-control': 'no-cache' } })
+    if (!response.ok) {
+      // A dev-feed failure must be nameable: the user opted into dev builds, and a silent
+      // available:false would stop every update with nothing in the log to explain it.
+      if (feedUrl === SAVANT_UPDATE_FEED_DEV) {
+        rememberLog(`[savant] dev feed unavailable: HTTP ${response.status} (${feedUrl})`)
+      }
+      return { available: false, current, error: `HTTP ${response.status}` }
+    }
     const feed = (await response.json()) as { version?: string; url?: string; notes?: string }
     if (!feed.version || !feed.url) return { available: false, current, error: 'bad feed' }
     // A newer version number is not the only thing worth installing. When the
@@ -18133,7 +18156,7 @@ async function savantApplyResourceUpdate(
   version: string,
   progress?: UpdateProgressWindow
 ): Promise<boolean> {
-  const base = SAVANT_UPDATE_FEED.replace(/\/latest\.json$/, '')
+  const base = savantUpdateFeedUrl().replace(/\/latest\.json$/, '')
   const url = resourcePackageUrl({ base, version })
   const dir = path.join(app.getPath('temp'), 'savant-update')
   fs.mkdirSync(dir, { recursive: true })
