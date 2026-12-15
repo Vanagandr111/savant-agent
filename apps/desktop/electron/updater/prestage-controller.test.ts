@@ -28,6 +28,14 @@ afterEach(() => {
   }
 })
 
+/** Config with background pre-staging opted in: the pipeline tests exercise the enabled path. */
+function makeEnabledConfigPath(): string {
+  const configPath = makeConfigPath()
+  fs.writeFileSync(configPath, JSON.stringify({ backgroundPrestage: true }), 'utf8')
+
+  return configPath
+}
+
 function makeStrategy(overrides: Partial<UpdaterStrategy> = {}): UpdaterStrategy {
   let prepared: string | undefined
 
@@ -47,11 +55,11 @@ function makeStrategy(overrides: Partial<UpdaterStrategy> = {}): UpdaterStrategy
 }
 
 describe('PrestageController', () => {
-  it('defaults to enabled, pre-stages an available update silently, and emits staging -> ready patches', async () => {
+  it('pre-stages an available update silently once opted in, and emits staging -> ready patches', async () => {
     const patches: PrestageStatusPatch[] = []
 
     const controller = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: patch => patches.push(patch),
       log: () => undefined
     })
@@ -97,7 +105,7 @@ describe('PrestageController', () => {
 
     const strategy = makeStrategy()
 
-    expect(controller.getPreference(strategy)).toEqual({ enabled: true, supported: true })
+    expect(controller.getPreference(strategy)).toEqual({ enabled: false, supported: true })
     expect(controller.setPreference(false, strategy)).toEqual({ enabled: false, supported: true })
 
     expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toEqual({
@@ -126,7 +134,7 @@ describe('PrestageController', () => {
     const patches: PrestageStatusPatch[] = []
 
     const controller = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: patch => patches.push(patch),
       log: () => undefined
     })
@@ -168,7 +176,7 @@ describe('PrestageController', () => {
 
   it('skips pre-staging for retired builds, errored checks, active applies, or unsupported strategies', async () => {
     const controller = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: () => undefined,
       log: () => undefined
     })
@@ -211,7 +219,7 @@ describe('PrestageController', () => {
     const strategy = makeStrategy()
     registerPrestageIpc(ipc, controller, async () => strategy)
 
-    expect(await handlers.get('hermes:updates:prestage:get')!(null)).toEqual({ enabled: true, supported: true })
+    expect(await handlers.get('hermes:updates:prestage:get')!(null)).toEqual({ enabled: false, supported: true })
     expect(await handlers.get('hermes:updates:prestage:set')!(null, false)).toEqual({
       enabled: false,
       supported: true
@@ -222,7 +230,7 @@ describe('PrestageController', () => {
     const patches: PrestageStatusPatch[] = []
 
     const controller = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: patch => patches.push(patch),
       log: () => undefined
     })
@@ -278,7 +286,7 @@ describe('PrestageController', () => {
     const patches: PrestageStatusPatch[] = []
 
     const controller = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: patch => patches.push(patch),
       log: () => undefined
     })
@@ -317,7 +325,7 @@ describe('PrestageController', () => {
     const patches2: PrestageStatusPatch[] = []
 
     const controller2 = new PrestageController({
-      configPath: makeConfigPath(),
+      configPath: makeEnabledConfigPath(),
       emitStatusPatch: patch => patches2.push(patch),
       log: () => undefined
     })

@@ -2,9 +2,10 @@ import type { UpdateChannelCopy } from './types_update_channel'
 
 export const enUpdateChannel: UpdateChannelCopy = {
   title: 'Update channel',
-  description: 'Stable installs published releases only. Every commit follows the main branch as changes land.',
+  description:
+    'Stable installs published releases only. Dev builds are cut from the main branch and install only on demand.',
   stable: 'Stable releases',
-  main: 'Every commit',
+  main: 'Dev builds',
   stableConfirmTitle: 'Switch to stable releases?',
   stableConfirmBody:
     'Savant will move to the latest published release, which can be older than the code you run now. Data written by newer code may not read correctly, so back it up first.',

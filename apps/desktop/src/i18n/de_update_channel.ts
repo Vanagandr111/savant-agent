@@ -1,9 +1,9 @@
 export const deUpdateChannel = {
   title: 'Update-Kanal',
   description:
-    'Stabil installiert nur veröffentlichte Releases. Jeder Commit folgt dem main-Branch, sobald Änderungen eintreffen.',
+    'Stabil installiert nur veröffentlichte Releases. Dev-Builds werden aus dem main-Branch gebaut und nur auf Wunsch installiert.',
   stable: 'Stabile Releases',
-  main: 'Jeder Commit',
+  main: 'Dev-Builds',
   stableConfirmTitle: 'Zu stabilen Releases wechseln?',
   stableConfirmBody:
     'Savant wechselt zum neuesten veröffentlichten Release, das älter sein kann als der Code, den du gerade nutzt. Von neuerem Code geschriebene Daten werden eventuell nicht korrekt gelesen – sichere sie vorher.',

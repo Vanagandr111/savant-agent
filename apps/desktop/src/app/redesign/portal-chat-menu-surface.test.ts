@@ -184,7 +184,7 @@ describe('HADESK-592 chat menus take the model picker’s dark floating surface'
 
   it('resolves the dark tokens to the raised floating fill, the 14% rim and the dark drop shadow', () => {
     expect(darkTokens.get('--portal-surface-floating')).toBe('var(--portal-raw-floating-dark)')
-    expect(rawTokens.get('--portal-raw-floating-dark')).toBe('#202033')
+    expect(rawTokens.get('--portal-raw-floating-dark')).toBe('#121212')
     expect(darkTokens.get('--portal-stroke-floating-menu')).toBe('var(--portal-raw-ink-14)')
     expect(rawTokens.get('--portal-raw-ink-14')).toBe(
       'color-mix(in srgb, var(--ui-base) 14%, transparent)'

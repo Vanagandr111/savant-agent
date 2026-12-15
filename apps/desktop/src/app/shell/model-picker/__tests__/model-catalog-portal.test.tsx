@@ -394,7 +394,7 @@ describe('the portal picker filters the displayed catalog', () => {
     const floatingCss = readFileSync(resolve(__dirname, '../../../redesign/portal-floating.css'), 'utf8')
     const filtersCss = readFileSync(resolve(__dirname, '../model-picker-filters.css'), 'utf8')
 
-    expect(rawCss).toContain('--portal-raw-floating-dark: #202033;')
+    expect(rawCss).toContain('--portal-raw-floating-dark: #121212;')
     expect(colorCss).toContain('--portal-surface-elevated: var(--portal-raw-elevated-dark);')
     expect(colorCss).toContain('--portal-surface-floating: var(--portal-raw-floating-dark);')
     expect(colorCss).toContain('--portal-surface-floating: var(--portal-surface-elevated);')

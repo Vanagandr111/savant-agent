@@ -170,7 +170,7 @@ describe('VersionDetails', () => {
 
     $updateStatus.set({ supported: true, mechanism: 'windows-handoff', branch: 'main' })
     render_(true)
-    expect(screen.getByText(/Every commit \(main\)/)).toBeTruthy()
+    expect(screen.getByText(/Dev builds \(main\)/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
     cleanup()
 

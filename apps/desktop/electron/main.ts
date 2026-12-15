@@ -17333,9 +17333,10 @@ app.whenReady().then(async () => {
     return
   }
 
-  // Unattended self-update: the feed is checked once this delay has passed, and a newer build
-  // installs silently and restarts the app — no dialog, no installer to find. Deferred so it never
-  // races the boot sequence, and self-limiting (see savantAutoUpdate).
+  // Startup update OFFER: the feed is checked once this delay has passed and the user is ASKED —
+  // «Установить» or «Отложить». Nothing installs itself: the install runs only after an explicit
+  // «Установить», and «Отложить» comes back on the next launch. Deferred so it never races the
+  // boot sequence; one dialog per session (see savantAutoUpdate).
   setTimeout(() => void savantAutoUpdate(), SAVANT_AUTO_UPDATE_DELAY_MS)
 
   // A key on disk with no portal token in auth.json makes every billing view
@@ -17348,6 +17349,25 @@ app.whenReady().then(async () => {
     rememberLog('[savant] billing token re-seeded at start')
   } else {
     rememberLog('[savant] billing reseed skipped: no saved key on disk')
+  }
+
+  // A prepared installer left behind by an older build must not read as an update
+  // the user already accepted while background pre-staging is off (its default).
+  if (!prestageController.isEnabled()) {
+    try {
+      const stalePrepared = path.join(
+        process.env.LOCALAPPDATA || app.getPath('localAppData'),
+        'savant-updater',
+        'installer.exe'
+      )
+
+      if (fs.existsSync(stalePrepared)) {
+        fs.unlinkSync(stalePrepared)
+        rememberLog(`[updates] removed stale prepared installer (pre-stage is off): ${stalePrepared}`)
+      }
+    } catch (error) {
+      rememberLog(`[updates] stale prepared installer cleanup failed: ${String(error)}`)
+    }
   }
 
   if (NVIDIA_DRIVER_MAJOR !== null) {

@@ -1,8 +1,8 @@
 export const zhHantUpdateChannel = {
   title: '更新頻道',
-  description: '穩定版只安裝已發布的版本。每個提交會隨 main 分支的變更持續更新。',
+  description: '穩定版只安裝已發布的版本。開發版從 main 分支建置，僅在請求時安裝。',
   stable: '穩定版發布',
-  main: '每個提交',
+  main: '開發版',
   stableConfirmTitle: '切換到穩定版發布？',
   stableConfirmBody:
     'Savant 將切換到最新的已發布版本，它可能比你目前執行的程式碼更舊。較新程式碼寫入的資料可能無法正確讀取，請先備份。',

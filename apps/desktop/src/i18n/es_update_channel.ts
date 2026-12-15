@@ -1,8 +1,8 @@
 export const esUpdateChannel = {
   title: 'Canal de actualizaciones',
-  description: 'Estable instala solo versiones publicadas. Cada commit sigue la rama main a medida que llegan cambios.',
+  description: 'Estable instala solo versiones publicadas. Las compilaciones dev se crean desde la rama main y solo se instalan a petición.',
   stable: 'Versiones estables',
-  main: 'Cada commit',
+  main: 'Compilaciones dev',
   stableConfirmTitle: '¿Cambiar a versiones estables?',
   stableConfirmBody:
     'Savant pasará a la última versión publicada, que puede ser más antigua que el código que usas ahora. Los datos escritos por código más nuevo podrían no leerse bien, así que haz una copia antes.',

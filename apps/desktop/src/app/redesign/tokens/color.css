@@ -154,7 +154,7 @@
   /* Menus, popovers, dialogs, drawers, toasts: the solid floating fill (#0D0D1E on dark, #FFFFFF on
      light). Solid, never see-through (LB-08). */
   --portal-surface-elevated: var(--portal-raw-elevated-dark);
-  /* Model picker, filter, provider, effort, and help floating menus: opaque #202033 on dark, elevated white on light. */
+  /* Model picker, filter, provider, effort, and help floating menus: opaque #121212 on dark, elevated white on light. */
   --portal-surface-floating: var(--portal-raw-floating-dark);
   /* Cards of grouped rows (1036:7576, 18563:9589): white .02 / black .60 / blue .10 over artwork. */
   --portal-surface-card: color-mix(

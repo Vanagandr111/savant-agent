@@ -102,7 +102,9 @@ export class PrestageController {
   isEnabled(): boolean {
     const config = readUpdateConfigObject(this.deps.configPath)
 
-    return config.backgroundPrestage !== false
+    // Off by default: a fresh install has no config file, so nothing downloads
+    // until the user opts in from About & Updates (or flips the row back on).
+    return config.backgroundPrestage === true
   }
 
   getPreference(strategy: UpdaterStrategy | null): PrestagePreference {

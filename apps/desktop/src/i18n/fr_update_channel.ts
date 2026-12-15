@@ -1,9 +1,9 @@
 export const frUpdateChannel = {
   title: 'Canal de mise à jour',
   description:
-    'Stable installe uniquement les versions publiées. Chaque commit suit la branche main au fil des changements.',
+    'Stable installe uniquement les versions publiées. Les builds de dev sont construits à partir de la branche main et installés uniquement sur demande.',
   stable: 'Versions stables',
-  main: 'Chaque commit',
+  main: 'Builds de dev',
   stableConfirmTitle: 'Passer aux versions stables ?',
   stableConfirmBody:
     'Savant passera à la dernière version publiée, qui peut être plus ancienne que le code que vous utilisez. Les données écrites par un code plus récent risquent de mal se lire : sauvegardez-les d’abord.',
