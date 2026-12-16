@@ -10,11 +10,12 @@ import { type Translations, useI18n } from '@/i18n'
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, RefreshCw } from '@/lib/icons'
 import { rollbackRelease } from '@/lib/update-copy'
 import { cn } from '@/lib/utils'
-import { shortVersionLabel } from '@/lib/version-label'
+import { sameVersionLine, shortVersionLabel } from '@/lib/version-label'
 import {
   $backendUpdateApply,
   $backendUpdateChecking,
   $backendUpdateStatus,
+  $desktopVersion,
   $updateApply,
   $updateChecking,
   $updateStatus,
@@ -73,6 +74,9 @@ interface UpdateStatusInput {
   status: DesktopUpdateStatus | null
   target: UpdateTarget
   u: Translations['updates']
+  /** The packaged app's own version (app.asar). The pinned release names the runtime checkout,
+   *  so a stale app beside a fresh checkout must never claim to BE that release. */
+  appVersion?: string
   /** Names the pinned release when a source install is current on stable. */
   latestRelease?: (version: string) => string
   /** Names a move back to an older stable release the checkout already contains. */
@@ -113,6 +117,7 @@ function availableLine(
 }
 
 function ordinaryUpdateStatus({
+  appVersion,
   apply,
   checking,
   held,
@@ -184,7 +189,7 @@ function ordinaryUpdateStatus({
   if (status) {
     return {
       applying,
-      line: currentLine(status, target, u, latestRelease, held),
+      line: currentLine(status, target, u, latestRelease, held, appVersion),
       prestaging: false,
       readyToRestart: false,
       supported,
@@ -255,7 +260,8 @@ function currentLine(
   target: UpdateTarget,
   u: Translations['updates'],
   latestRelease?: (version: string) => string,
-  held?: (version: string) => string
+  held?: (version: string) => string,
+  appVersion?: string
 ): string {
   if (held && status.held && status.sourceVersion) {
     return held(`v${status.sourceVersion}`)
@@ -267,6 +273,9 @@ function currentLine(
 
   // Stable pins to a release; name it. A checkout ahead of it (forward-only) is newer
   // than the release, so it keeps the generic line instead of claiming to be on it.
+  // The release name comes from the runtime checkout, while "Версия X" reads the
+  // packaged app: a stale asar beside a fresh checkout (1.0.57 vs v1.0.60) must not
+  // print "вы на последнем релизе (v1.0.60)" — it reports the app being behind.
   const pinned =
     latestRelease &&
     status.channel === 'stable' &&
@@ -276,7 +285,15 @@ function currentLine(
     status.targetSha &&
     status.currentSha === status.targetSha
 
-  return pinned ? latestRelease(`v${status.sourceVersion}`) : u.latestBody
+  if (!pinned) {
+    return u.latestBody
+  }
+
+  if (appVersion && !sameVersionLine(appVersion, status.sourceVersion)) {
+    return u.bundleOutOfSync
+  }
+
+  return latestRelease(`v${status.sourceVersion}`)
 }
 
 function relativeTime(ms: number | undefined, u: Translations['updates']): string {
@@ -447,9 +464,11 @@ export function useUpdateStatusView(target: UpdateTarget) {
   const status = useStore(isBackend ? $backendUpdateStatus : $updateStatus)
   const checking = useStore(isBackend ? $backendUpdateChecking : $updateChecking)
   const apply = useStore(isBackend ? $backendUpdateApply : $updateApply)
+  const desktopVersion = useStore($desktopVersion)
   const [justChecked, setJustChecked] = useState<boolean>(false)
 
   const view = deriveUpdateStatus({
+    appVersion: desktopVersion?.appVersion,
     apply,
     checking,
     held: t.settings.about.channel.heldBody,

@@ -19,6 +19,7 @@ vi.mock('@/store/updates', async () => {
     $backendUpdateApply: atom<UpdateApplyState | null>(null),
     $backendUpdateChecking: atom<boolean>(false),
     $backendUpdateStatus: atom<DesktopUpdateStatus | null>(null),
+    $desktopVersion: atom<DesktopVersionInfo | null>(null),
     $updateApply: atom<UpdateApplyState | null>(null),
     $updateChecking: atom<boolean>(false),
     $updateStatus: atom<DesktopUpdateStatus | null>(null),
@@ -92,6 +93,45 @@ describe('deriveUpdateStatus', () => {
 
     expect(older.line).toBe(en.updates.latestBody)
     expect(derive({ supported: true, behind: 0, branch: 'main' }).line).toBe(en.updates.latestBody)
+  })
+
+  it('reports the app as out of date when the pinned release is newer than the installed app', () => {
+    const latestRelease = en.settings.about.channel.latestRelease
+    const stable = {
+      supported: true,
+      behind: 0,
+      channel: 'stable' as const,
+      sourceVersion: '1.0.60',
+      targetSha: 'a'.repeat(40),
+      currentSha: 'a'.repeat(40),
+      aheadOfRelease: false
+    }
+
+    // The screen that shipped in 1.0.57: packaged app 1.0.57 beside a checkout on v1.0.60.
+    const staleApp = deriveUpdateStatus({
+      appVersion: '1.0.57',
+      apply: IDLE_APPLY,
+      checking: false,
+      latestRelease,
+      status: stable,
+      target: 'client',
+      u: en.updates
+    })
+
+    expect(staleApp.line).toBe(en.updates.bundleOutOfSync)
+
+    // The same release named when the packaged app really is that build.
+    const current = deriveUpdateStatus({
+      appVersion: '1.0.60',
+      apply: IDLE_APPLY,
+      checking: false,
+      latestRelease,
+      status: stable,
+      target: 'client',
+      u: en.updates
+    })
+
+    expect(current.line).toBe('You’re on the latest stable release (v1.0.60).')
   })
 
   it('names a stable release the updater refuses as held, never an update', () => {
