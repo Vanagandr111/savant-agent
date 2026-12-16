@@ -475,7 +475,7 @@ export function useStatusbarItems({
       target: 'client',
       updateAvailable: updateStatus?.updateAvailable,
       version: desktopVersion?.appVersion
-        ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch)
+        ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch, desktopVersion.channel)
         : undefined
     })
 

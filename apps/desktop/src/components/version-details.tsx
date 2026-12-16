@@ -90,7 +90,7 @@ function VersionRows({ show, version }: { show: boolean; version: DesktopVersion
       <div className="flex justify-between gap-4">
         <dt className="text-muted-foreground">{u.versionDetailsVersion}</dt>
         <dd>
-          {version.appVersion ? `v${shortVersionLabel(version.appVersion, version.branch)}` : u.versionUnavailable}
+          {version.appVersion ? `v${shortVersionLabel(version.appVersion, version.branch, version.channel)}` : u.versionUnavailable}
           {version.dirty && <span className="text-warning"> (!)</span>}
         </dd>
       </div>

@@ -51,8 +51,8 @@ export function useUpdateRowLabel(): null | string {
       version: backend
         ? status?.currentVersion
         : desktopVersion?.appVersion
-          ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch)
+          ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch, desktopVersion.channel)
           : undefined
     }).label
-  }, [backend, backendApply, backendStatus, clientApply, clientStatus, desktopVersion?.appVersion, desktopVersion?.branch, hidden, t])
+  }, [backend, backendApply, backendStatus, clientApply, clientStatus, desktopVersion?.appVersion, desktopVersion?.branch, desktopVersion?.channel, hidden, t])
 }

@@ -239,7 +239,7 @@ function AppVersionRow({ clientOwned, separateGateway, version }: AppVersionRowP
   const u = t.updates
   const pages = useSettingsPagesCopy()
   const { lastChecked, view } = useUpdateStatusView('client')
-  const lead = version?.appVersion ? u.version(shortVersionLabel(version.appVersion, version.branch)) : u.versionUnavailable
+  const lead = version?.appVersion ? u.version(shortVersionLabel(version.appVersion, version.branch, version.channel)) : u.versionUnavailable
 
   return (
     <ListRow

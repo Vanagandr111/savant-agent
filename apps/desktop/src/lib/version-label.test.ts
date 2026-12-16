@@ -34,6 +34,16 @@ describe('devBuildSuffix', () => {
     expect(devBuildSuffix(undefined)).toBe('')
   })
 
+  it('counts a dev channel-build stamp that carries no branch', (): void => {
+    expect(devBuildSuffix(null, 'dev')).toBe(' Dev')
+    expect(devBuildSuffix(undefined, 'dev')).toBe(' Dev')
+    expect(devBuildSuffix('', 'dev')).toBe(' Dev')
+    expect(devBuildSuffix(null, 'stable')).toBe('')
+    expect(devBuildSuffix(null, null)).toBe('')
+  })
+})
+
+describe('shortVersionLabel', () => {
   it('appends to the short version without changing what it strips', (): void => {
     expect(shortVersionLabel('v1.0.62+3.gabcdef12', 'dev')).toBe('1.0.62+3 Dev')
     expect(shortVersionLabel('1.0.62+3.gabcdef12.dirty', 'dev')).toBe('1.0.62+3 Dev')

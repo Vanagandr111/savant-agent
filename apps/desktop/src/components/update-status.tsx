@@ -327,7 +327,7 @@ export function VersionHero({
           <h2 className="text-lg font-semibold tracking-tight">{u.appName}</h2>
         )}
         <p className="mt-1 text-xs text-muted-foreground">
-          {version?.appVersion ? u.version(shortVersionLabel(version.appVersion, version.branch)) : u.versionUnavailable}
+          {version?.appVersion ? u.version(shortVersionLabel(version.appVersion, version.branch, version.channel)) : u.versionUnavailable}
           {version?.channel && version.channel !== 'dev' ? ` · ${channelDisplayLabel(version.channel, u)}` : ''}
         </p>
       </div>
