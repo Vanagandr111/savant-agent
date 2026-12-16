@@ -485,6 +485,7 @@ export function useStatusbarItems({
     cloudOwnsUpdates.client,
     desktopVersion?.appVersion,
     desktopVersion?.branch,
+    desktopVersion?.channel,
     connection?.mode,
     copy,
     updateApply.applying,
