@@ -16680,6 +16680,45 @@ ipcMain.handle('hermes:updates:channel:set', async (_event, name: unknown): Prom
 
   return resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
 })
+
+/**
+ * Plain-text report for a support conversation: the version stamp this
+ * process runs, the last update-swap log and both update receipts. Every
+ * update complaint ("stuck on 57", "app build out of date") is answered by
+ * these facts, and there was no way to copy them out of the app.
+ */
+ipcMain.handle('hermes:updates:report', async (): Promise<string> => {
+  const tail = (file: string, count: number): string => {
+    try {
+      return fs.readFileSync(file, 'utf8').split(/\r?\n/).slice(-count).join('\n')
+    } catch {
+      return '(нет файла)'
+    }
+  }
+  const info = appVersionInfo(INSTALL_STAMP, '', app.getVersion())
+  const logs = path.join(HERMES_HOME, 'logs')
+  const lines = [
+    `app: ${info.appVersion}`,
+    `base: ${info.baseVersion ?? ''}`,
+    `engine: ${info.hermesEngine ?? ''}`,
+    `commit: ${info.commit ?? ''}`,
+    `branch: ${info.branch ?? ''}`,
+    `source: ${info.source ?? ''}`,
+    `mechanism: ${info.updateMechanism ?? ''}`,
+    `payload: ${info.payload ?? ''}`,
+    `runtime: electron ${process.versions.electron} / node ${process.versions.node} / ${process.platform}`,
+    '',
+    '--- savant-apply.log (last 50 lines) ---',
+    tail(path.join(logs, 'savant-apply.log'), 50),
+    '',
+    '--- update_receipts/latest.json ---',
+    tail(path.join(logs, 'update_receipts', 'latest.json'), 20),
+    '',
+    '--- savant-auto-update.json ---',
+    tail(path.join(logs, 'savant-auto-update.json'), 5)
+  ]
+  return lines.join('\n')
+})
 registerPrestageIpc(ipcMain, prestageController, resolvePackagedUpdateStrategy)
 
 function resolveSavantVersion(scope: { connectionId?: string; profile?: string } = {}): Promise<string> {

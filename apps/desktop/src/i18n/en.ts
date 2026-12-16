@@ -3979,6 +3979,7 @@ export const en: Translations = {
     maybeLater: 'Maybe later',
     moreChanges: count => `+ ${count} more change${count === 1 ? '' : 's'} included.`,
     copyFullLog: 'Copy full changelog',
+    copyUpdateReport: 'Copy update report',
     manualTitle: 'Update from your terminal',
     manualUnavailableTitle: "Can't update from here",
     manualBody: 'You installed Savant from the command line, so updates run there too. Paste this into your terminal:',

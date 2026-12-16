@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { type ReactElement, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import {
   UpdateStatusCard,
   type UpdateStatusView,
@@ -246,6 +247,13 @@ function AppVersionRow({ clientOwned, separateGateway, version }: AppVersionRowP
       action={
         <div className="flex items-center gap-2">
           {!clientOwned && <UpdateRowAction canCheck={!separateGateway} target="client" />}
+          {!clientOwned && (
+            <CopyButton
+              appearance="inline"
+              label={u.copyUpdateReport}
+              text={async () => (await window.hermesDesktop?.updates?.report?.()) ?? ''}
+            />
+          )}
           <Button onClick={() => openUpdateOverlayFor('client')} size="sm" variant="outline">
             {pages.about.whatsNew}
           </Button>

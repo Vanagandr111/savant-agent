@@ -4,6 +4,7 @@ import { type ReactElement, type ReactNode, useState } from 'react'
 import { BrandMark } from '@/components/brand-mark'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
+import { CopyButton } from '@/components/ui/copy-button'
 import { LogView } from '@/components/ui/log-view'
 import type { DesktopUpdateStatus, DesktopVersionInfo } from '@/global'
 import { type Translations, useI18n } from '@/i18n'
@@ -552,6 +553,14 @@ function UpdateStatusCardBody({
           </Button>
 
           <UpdateActions target={target} u={u} view={view} />
+
+          {target === 'client' && (
+            <CopyButton
+              appearance="inline"
+              label={u.copyUpdateReport}
+              text={async () => (await window.hermesDesktop?.updates?.report?.()) ?? ''}
+            />
+          )}
 
           {showReleaseNotes && (
             <Button asChild className="ml-auto" size="sm" variant="text">

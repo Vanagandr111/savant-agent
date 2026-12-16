@@ -3412,6 +3412,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     maybeLater: string
     moreChanges: (count: number) => string
     copyFullLog: string
+    copyUpdateReport: string
     manualTitle: string
     manualUnavailableTitle: string
     manualBody: string
