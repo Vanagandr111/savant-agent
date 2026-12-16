@@ -133,6 +133,7 @@ import {
   resourcePackageUrl,
   waitForStagedResourceUpdate
 } from './savant-resource-update'
+import { savantUpdateAvailability } from './updater/savant-feed'
 import { openUpdateProgressWindow, type UpdateProgressWindow } from './savant-update-window'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
@@ -18015,16 +18016,6 @@ function savantUpdateFeedUrl(): string {
     : SAVANT_UPDATE_FEED_STABLE
 }
 
-function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(part => Number.parseInt(part, 10) || 0)
-  const pb = b.split('.').map(part => Number.parseInt(part, 10) || 0)
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const delta = (pa[i] ?? 0) - (pb[i] ?? 0)
-    if (delta !== 0) return delta > 0 ? 1 : -1
-  }
-  return 0
-}
-
 type SavantUpdateInfo = {
   available: boolean
   current: string
@@ -18056,8 +18047,16 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     // that link by hand. `detectRendererSkew` fails quiet, so a dev run or a
     // non-git build simply reports no skew and the version compare decides.
     const skewed = (await detectRendererSkew()).outOfSync
+    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed })
+
+    // A feed older than the install is never offered; say so in the log so a
+    // "why is there no update" report shows the cause instead of silence.
+    if (verdict.reason === 'feed-behind') {
+      rememberLog(`[savant] feed ${feed.version} behind current ${current}; not offering`)
+    }
+
     return {
-      available: compareVersions(feed.version, current) > 0 || skewed,
+      available: verdict.available,
       current,
       version: feed.version,
       url: feed.url,
