@@ -1822,13 +1822,13 @@ Menu.setApplicationMenu(null)
 
 // Windows toast notifications silently no-op unless an AppUserModelID is set:
 // `new Notification().show()` returns without error and nothing appears. The
-// AUMID must match the installed Start Menu shortcut's AUMID, which
-// electron-builder derives from the build `appId` (com.nousresearch.hermes) —
-// keep this string in sync with package.json `build.appId`. macOS/Linux don't
-// need this, so gate it on Windows. (Fixes: desktop approval/turn notifications
-// never firing on Windows.)
+// AUMID must match the installed shortcut's AUMID, which electron-builder
+// derives from the product identity `appId`. Always take it from
+// PRODUCT_IDENTITY so the id follows the variant instead of a stale product
+// string. macOS/Linux don't need this, so gate it on Windows.
+// (Fixes: desktop approval/turn notifications never firing on Windows.)
 if (IS_WINDOWS) {
-  app.setAppUserModelId(IDENTITY_APP_NAME ? PRODUCT_IDENTITY.appId : 'com.nousresearch.hermes')
+  app.setAppUserModelId(PRODUCT_IDENTITY.appId)
 }
 
 // Seed the native About panel with the best-known Savant version. This is
