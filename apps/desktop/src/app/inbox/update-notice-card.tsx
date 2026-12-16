@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 import { notifyError } from '@/store/notifications'
 import { dismissUpdateNotice, $updateNotice } from '@/store/update-notice'
+import { $desktopVersion } from '@/store/updates'
+import { devBuildSuffix } from '@/lib/version-label'
 
 /**
  * The release notice in the Inbox. It reads the SAME feed the startup dialog
@@ -20,6 +22,8 @@ import { dismissUpdateNotice, $updateNotice } from '@/store/update-notice'
 export function UpdateNoticeCard() {
   const { t } = useI18n()
   const notice = useStore($updateNotice)
+  // Same rule as the tray card: the notice quotes the feed, and a dev install reads the dev feed.
+  const installed = useStore($desktopVersion)
 
   if (!notice) {
     return null
@@ -43,7 +47,10 @@ export function UpdateNoticeCard() {
       <div className="min-w-0">
         <p className="text-[0.8125rem] font-semibold text-foreground">
           {t.updates.availableTitle}
-          <span className="ml-1.5 font-mono tabular-nums">Savant {notice.version}</span>
+          <span className="ml-1.5 font-mono tabular-nums">
+            Savant {notice.version}
+            {devBuildSuffix(installed?.branch)}
+          </span>
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-(--ui-text-secondary)">
           {notice.notes || t.updates.availableBody}

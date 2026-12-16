@@ -9,6 +9,18 @@ export function shortVersion(version: string): string {
   return version.replace(/^v/, '').replace(/(\+\d+)\.g[0-9a-f]+(?:\.dirty)?$/i, '$1')
 }
 
+/** ` Dev` for a build cut from the `dev` branch, empty for a release build. The branch, not
+ *  the update channel: packages own their channel, and a source checkout answers a different
+ *  question. Part of the build's name rather than UI copy, so no locale carries it. */
+export function devBuildSuffix(branch?: string | null): string {
+  return branch === 'dev' ? ' Dev' : ''
+}
+
+/** The version as a label: `1.0.62` for a release, `1.0.62 Dev` for a dev build. */
+export function shortVersionLabel(version: string, branch?: string | null): string {
+  return `${shortVersion(version)}${devBuildSuffix(branch)}`
+}
+
 /** Two names for the same release (`0.22.0`, `0.22.0+19.gabc`, `0.22.0 (stable #4, abc)`)
  *  describe one build; a caller naming participants uses this to avoid repeating it. */
 export function sameVersionLine(a: string | null | undefined, b: string | null | undefined): boolean {

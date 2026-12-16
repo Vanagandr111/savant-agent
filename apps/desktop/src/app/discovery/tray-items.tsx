@@ -9,6 +9,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { X } from '@/lib/icons'
+import { devBuildSuffix } from '@/lib/version-label'
 import { $checkInReopenable, reopenCheckIn } from '@/store/check-in'
 import { $cloudOwnsUpdates, updateTargetFor } from '@/store/cloud-updates'
 import { $cronJobs } from '@/store/cron'
@@ -20,6 +21,7 @@ import { $connection } from '@/store/session'
 import {
   $backendUpdateApply,
   $backendUpdateStatus,
+  $desktopVersion,
   $updateApply,
   $updateStatus,
   startActiveUpdate
@@ -145,6 +147,9 @@ const $pendingUpdate = computed(
 function AppUpdateCard({ close, unseen }: TrayCardProps) {
   const copy = useDiscoveryCopy().updateItem
   const version = useStore($pendingUpdate)?.version
+  // The card names the release the FEED offers; a dev install reads the dev feed, so the
+  // offered build carries the same suffix as the one it would replace.
+  const installed = useStore($desktopVersion)
 
   return (
     <TrayCard
@@ -155,7 +160,9 @@ function AppUpdateCard({ close, unseen }: TrayCardProps) {
           startActiveUpdate($pendingUpdate.get()?.target)
         }
       }}
-      description={version ? `Savant ${version} · ${copy.description}` : copy.description}
+      description={
+        version ? `Savant ${version}${devBuildSuffix(installed?.branch)} · ${copy.description}` : copy.description
+      }
       glyph="zap"
       title={copy.title}
       unseen={unseen}

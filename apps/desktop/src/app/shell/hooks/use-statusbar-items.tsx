@@ -23,6 +23,7 @@ import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { useI18n } from '@/i18n'
 import { displayPath, pathLeaf } from '@/lib/display-path'
 import { statusBarGatewayHealth } from '@/lib/gateway-health-pill'
+import { shortVersionLabel } from '@/lib/version-label'
 import {
   Activity,
   AlertCircle,
@@ -474,6 +475,8 @@ export function useStatusbarItems({
       target: 'client',
       updateAvailable: updateStatus?.updateAvailable,
       version: desktopVersion?.appVersion
+        ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch)
+        : undefined
     })
 
     // A Webapp served by Savant Cloud: Cloud updates it, so there is no version/update pill to open.
@@ -481,6 +484,7 @@ export function useStatusbarItems({
   }, [
     cloudOwnsUpdates.client,
     desktopVersion?.appVersion,
+    desktopVersion?.branch,
     connection?.mode,
     copy,
     updateApply.applying,
