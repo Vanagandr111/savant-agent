@@ -207,6 +207,23 @@ describe('buildApplyScript', () => {
     expect(script).toContain("'app.asar.unpacked'")
   })
 
+  it('keeps the old unpacked tree until the new copy landed, then swaps asar and stamp', () => {
+    // Old tree is renamed aside, not deleted: a copy that dies mid-way left an
+    // asar with no chunks and the app would not start.
+    expect(script).toContain('$retired = $oldUnpacked')
+    expect(script).toContain('Move-Item -LiteralPath $oldUnpacked -Destination $retired -Force')
+    expect(script).not.toMatch(/Remove-Item -LiteralPath \$oldUnpacked[^\n]*\n[^\n]*Copy-Checked/)
+
+    // Order: unpacked first (asar names its chunks), asar next, stamp last.
+    const unpackedCopy = script.indexOf('Copy-Checked -Src $newUnpacked')
+    const asarCopy = script.indexOf("Copy-Checked -Src (Join-Path $staged 'app.asar')")
+    const stampCopy = script.indexOf("Copy-Checked -Src (Join-Path $staged 'install-stamp.json')")
+
+    expect(unpackedCopy).toBeGreaterThan(-1)
+    expect(unpackedCopy).toBeLessThan(asarCopy)
+    expect(asarCopy).toBeLessThan(stampCopy)
+  })
+
   it('asks for elevation only when a copy is denied permission', () => {
     expect(script).toContain('-Verb RunAs')
     expect(script).toContain("Access is denied|UnauthorizedAccess")
