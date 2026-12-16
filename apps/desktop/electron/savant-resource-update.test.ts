@@ -224,6 +224,12 @@ describe('buildApplyScript', () => {
     expect(asarCopy).toBeLessThan(stampCopy)
   })
 
+  it('verifies the swap landed: stamp names the staged commit and asar size matches', () => {
+    expect(script).toContain('stamp mismatch after swap')
+    expect(script).toContain('asar size mismatch after swap')
+    expect(script).toContain('files swapped; verified commit')
+  })
+
   it('asks for elevation only when a copy is denied permission', () => {
     expect(script).toContain('-Verb RunAs')
     expect(script).toContain("Access is denied|UnauthorizedAccess")

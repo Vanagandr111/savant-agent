@@ -244,6 +244,18 @@ export function buildApplyScript(args: ApplyScriptArgs): string {
     // is last because the boot swap guard trusts it as the "new bundle" mark.
     `Copy-Checked -Src (Join-Path $staged 'app.asar') -Dst $target`,
     `Copy-Checked -Src (Join-Path $staged 'install-stamp.json') -Dst (Join-Path $res 'install-stamp.json')`,
+    // Prove the swap landed: the installed stamp must name the staged commit,
+    // and the installed asar must be the staged size. A silent mismatch is the
+    // "updated but still on the old build" report this script used to leave.
+    `$expected = ''`,
+    `try { $expected = (Get-Content -Raw -LiteralPath (Join-Path $staged 'install-stamp.json') | ConvertFrom-Json).commit } catch {}`,
+    `$actual = ''`,
+    `try { $actual = (Get-Content -Raw -LiteralPath (Join-Path $res 'install-stamp.json') | ConvertFrom-Json).commit } catch {}`,
+    `if ($expected -and ($actual -ne $expected)) { throw ("stamp mismatch after swap: " + $actual + " != " + $expected) }`,
+    `$srcSize = (Get-Item -LiteralPath (Join-Path $staged 'app.asar')).Length`,
+    `$dstSize = (Get-Item -LiteralPath $target).Length`,
+    `if ($srcSize -ne $dstSize) { throw ("asar size mismatch after swap: " + $dstSize + " != " + $srcSize) }`,
+    'Log ("files swapped; verified commit " + $actual)',
     'Log "files swapped"',
     // Hand back to the launcher; the boot bundle-swap guard notices the new
     // stamp and relaunches into it if this start races anything.
