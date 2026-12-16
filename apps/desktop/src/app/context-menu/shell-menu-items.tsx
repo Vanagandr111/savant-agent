@@ -21,6 +21,7 @@ import { $workspaceMode, $workspaceOwnerKey, workspaceScopeKey } from '@/compone
 import { type MenuKit, renderActionItem } from '@/components/ui/actions-menu'
 import { $registryVersion, registry } from '@/contrib/registry'
 import { type Translations, useI18n } from '@/i18n'
+import { togglePortalStatusBarOpen } from '@/store/portal-status-bar'
 import { cloudOwnsUpdates } from '@/store/cloud-updates'
 import { openCommandPalette } from '@/store/command-palette'
 import { toggleProfileRailVisible } from '@/store/profile-rail-prefs'
@@ -118,7 +119,7 @@ function shellSections(
   navigate: ReturnType<typeof useNavigate>,
   t: Translations,
   primaryOnly: boolean,
-  statusbarStrip: boolean,
+  statusbarToggle: (() => void) | null,
   profileRail: boolean,
   onToggleTabStrip: (() => void) | null
 ): ReactNode[][] {
@@ -172,12 +173,12 @@ function shellSections(
       })
     ].filter(Boolean),
     [
-      statusbarStrip
+      statusbarToggle
         ? renderActionItem(kit, {
             icon: 'layout-statusbar',
             key: 'shell-statusbar',
             label: t.keybinds.actions['view.toggleStatusbar'],
-            onSelect: toggleStatusbarVisible
+            onSelect: statusbarToggle
           })
         : null,
       profileRail
@@ -210,10 +211,14 @@ export function ShellMenuItems({ kit, primaryOnly = false }: { kit: MenuKit; pri
   const navigate = useNavigate()
   const { t } = useI18n()
   const statusbarStrip = useStore($statusbarStripAvailable)
+  const portalShell = usePortalShell()
+  // Classic owns the strip; the redesign's bar is a different store, so the same
+  // menu row toggles whichever bar this shell actually renders.
+  const statusbarToggle = statusbarStrip ? toggleStatusbarVisible : portalShell ? togglePortalStatusBarOpen : null
   const profileRail = useStore($profileRailAvailable)
   const onToggleTabStrip = useTabStripToggleAction(primaryOnly)
 
-  return shellSections(kit, navigate, t, primaryOnly, statusbarStrip, profileRail, onToggleTabStrip).map(
+  return shellSections(kit, navigate, t, primaryOnly, statusbarToggle, profileRail, onToggleTabStrip).map(
     (section, index) => (
       <div className="contents" key={index}>
         {index > 0 && <kit.Separator />}
