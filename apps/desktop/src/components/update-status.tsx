@@ -28,7 +28,7 @@ import {
 } from '@/store/updates'
 
 const RELEASE_NOTES_URL = 'https://github.com/Vanagandr111/savant-agent/releases'
-const INSTALLER_URL = 'https://savant.subagent.bond/'
+const INSTALLER_URL = 'https://savant.subagent.bond/updates/'
 
 export type UpdateStatusTone = 'idle' | 'available' | 'error' | 'unsupported'
 
