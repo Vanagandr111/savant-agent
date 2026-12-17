@@ -1,7 +1,7 @@
 {
   "openrpc": "1.3.2",
   "info": {
-    "title": "Savant TUI/Desktop gateway",
+    "title": "Hermes TUI/Desktop gateway",
     "version": "1",
     "description": "Generated from tui_gateway/contracts by scripts/gen_gateway_contracts.py."
   },
@@ -14763,7 +14763,7 @@
               }
             ],
             "default": null,
-            "title": "Requires Savant"
+            "title": "Requires Hermes"
           },
           "has_desktop_half": {
             "anyOf": [
@@ -19647,6 +19647,33 @@
           "retryable"
         ],
         "title": "ErrorSurface",
+        "type": "object"
+      },
+      "EstopSnapshot": {
+        "additionalProperties": false,
+        "description": "The global emergency stop (``/pause`` sentinel): ``engaged`` with an optional reason.",
+        "properties": {
+          "engaged": {
+            "title": "Engaged",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "engaged"
+        ],
+        "title": "EstopSnapshot",
         "type": "object"
       },
       "FailedDelegation": {
@@ -27424,7 +27451,7 @@
       },
       "OnboardingRunStateResult": {
         "additionalProperties": false,
-        "description": "``run``: onboarding opens on this launch (root config ``onboarding.run``, else a machine that\nnever used Savant). ``eligible``: this is the desktop's local backend and the welcome trial or a\nconfigured provider can carry the first chat.\n``session_id``: the stored id of the onboarding chat still in progress, so a relaunch reopens it;\n``run_id``: that run's id, which ``onboarding.ended`` names.",
+        "description": "``run``: onboarding opens on this launch (root config ``onboarding.run``, else a machine that\nnever used Hermes). ``eligible``: this is the desktop's local backend and the welcome trial or a\nconfigured provider can carry the first chat.\n``session_id``: the stored id of the onboarding chat still in progress, so a relaunch reopens it;\n``run_id``: that run's id, which ``onboarding.ended`` names.",
         "properties": {
           "run": {
             "title": "Run",
@@ -27649,7 +27676,7 @@
       },
       "OnboardingStateParams": {
         "additionalProperties": false,
-        "description": "``assume_fresh``: the unpackaged desktop's ``--fresh-install`` launch; the backend treats this\nmachine as one that never used Savant. Packaged builds never send it.",
+        "description": "``assume_fresh``: the unpackaged desktop's ``--fresh-install`` launch; the backend treats this\nmachine as one that never used Hermes. Packaged builds never send it.",
         "properties": {
           "profile": {
             "anyOf": [
@@ -30252,7 +30279,7 @@
               }
             ],
             "default": null,
-            "title": "Min Savant"
+            "title": "Min Hermes"
           },
           "reason": {
             "default": "",
@@ -40099,6 +40126,17 @@
         "properties": {
           "control": {
             "$ref": "#/components/schemas/SessionControlSnapshot"
+          },
+          "estop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EstopSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -46074,7 +46112,7 @@
       },
       "SkinPayload": {
         "additionalProperties": true,
-        "description": "``tui_gateway/change_watcher.py::resolve_skin`` \u2014 the resolved active skin (``SavantSkin``).\n``{}`` when the skin engine failed to load. Colour maps are token \u2192 colour string.",
+        "description": "``tui_gateway/change_watcher.py::resolve_skin`` \u2014 the resolved active skin (``HermesSkin``).\n``{}`` when the skin engine failed to load. Colour maps are token \u2192 colour string.",
         "properties": {
           "name": {
             "default": "",

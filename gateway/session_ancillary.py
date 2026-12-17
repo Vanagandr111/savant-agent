@@ -281,7 +281,8 @@ def _project(authority, ref, params, kind, lineage=frozenset(), stored=None, tar
     if kind == 'control':
         # Persisted per session id, never the route's live objects: readable after a messaging
         # route moved on to another conversation.
-        return {'control': control_snapshot(authority, ref)}
+        from tui_gateway.methods_session_control import _estop_snapshot
+        return {'control': control_snapshot(authority, ref), 'estop': _estop_snapshot()}
     _require_current_route(authority, ref, target=target)
     agent, records = _owner_objects(authority, ref, include_fallback_evicted=kind == 'subagents', stored=stored)
     if kind == 'subagents':

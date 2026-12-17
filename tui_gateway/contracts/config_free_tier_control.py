@@ -804,8 +804,16 @@ class SessionControlReadParams(ProfileParams):
     session_id: str
 
 
+class EstopSnapshot(Result):
+    """The global emergency stop (``/pause`` sentinel): ``engaged`` with an optional reason."""
+
+    engaged: bool
+    reason: str | None = None
+
+
 class SessionControlReadResult(Result):
     control: SessionControlSnapshot
+    estop: EstopSnapshot | None = None
 
 
 method("session.control.read", params=SessionControlReadParams, result=SessionControlReadResult,
