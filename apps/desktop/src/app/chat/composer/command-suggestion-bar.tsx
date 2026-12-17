@@ -198,13 +198,18 @@ export function CommandSuggestionBar({
 
   return (
     <div className="px-[5px] pb-1.5 pt-0.5" data-slot="command-suggestion-bar">
-      <div className="relative">
-        <div
-          aria-label={copy.barLabel}
-          className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          data-slot="command-suggestion-row"
-          role="toolbar"
-        >
+      <div
+        aria-label={copy.barLabel}
+        className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        data-slot="command-suggestion-row"
+        role="toolbar"
+        style={{
+          // Soft fade at the right edge of the row itself, so a clipped next
+          // chip reads as "scroll for more" without an overlay darkening chips.
+          maskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)',
+          WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)'
+        }}
+      >
           {drilled && (
             <Tip boundary="viewport" label={<span className="text-[0.68rem]">{copy.backHint}</span>} side="top">
               <button
@@ -263,12 +268,6 @@ export function CommandSuggestionBar({
               </Tip>
             )
           })}
-        </div>
-        {/* Soft right-edge fade so the clipped next chip reads as scrollable. */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-(--composer-fill) to-transparent"
-        />
       </div>
     </div>
   )

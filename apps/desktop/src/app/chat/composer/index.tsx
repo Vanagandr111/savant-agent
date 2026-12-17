@@ -1559,7 +1559,7 @@ export function ChatBar({
           </SessionStatusDrawer>
           <CommandSuggestionBar
             busyInputMode={busyInputMode}
-            hidden={inputDisabled || trigger?.kind === '/'}
+            hidden={inputDisabled || (Boolean(trigger) && !argStageEmpty)}
             onRunCommand={runSuggestionCommand}
             readDraft={readSuggestionDraft}
             sessionId={statusSessionId}
