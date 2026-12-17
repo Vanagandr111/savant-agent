@@ -10,7 +10,11 @@
 // electron/backend-health.ts: the renderer must out-wait the main process
 // cold-boot budget, or it flips to "not connected" and re-drives boot while
 // main is still mid-wait (#63454).
-export { BACKEND_BOOT_WAIT_TIMEOUT_MS } from '../../../shared/src/desktop-wait-budgets'
+export {
+  BACKEND_BOOT_CEILING_TIMEOUT_MS,
+  BACKEND_BOOT_STALL_TIMEOUT_MS,
+  BACKEND_BOOT_WAIT_TIMEOUT_MS
+} from '../../../shared/src/desktop-wait-budgets'
 
 // desktop.getConnection() / getConnectionFor() / revalidateConnection() /
 // resolveGatewayWsUrl() are IPC round-trips into the main process with no
@@ -101,6 +105,18 @@ export function withTimeout<T>(
  * stages (such as `backend.default-plugins`) do not consume the renderer's
  * connect budget while they run; once the stage completes, the remaining budget
  * resumes so a subsequent hang still times out cleanly. */
+/** Optional liveness guards for {@link withPausableTimeout}. */
+export interface PausableTimeoutOptions {
+  /** While paused, a notification from `watchPause` must arrive within this window: every
+   *  notification (a boot-progress frame) re-arms the guard; silence this long rejects.
+   *  A function may narrow the guard to some pauses (undefined disables it for that pause). */
+  stallMs?: number | (() => number | undefined)
+  /** Absolute ceiling for the whole wait, pauses included. */
+  maxMs?: number
+  /** Message for a stall/ceiling rejection; defaults to `message`. */
+  describeTimeout?: () => string
+}
+
 export function withPausableTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -108,8 +124,11 @@ export function withPausableTimeout<T>(
   watchPause: (onChange: () => void) => () => void,
   isPaused: () => boolean,
   onTimeout?: (error: TimeoutError) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: PausableTimeoutOptions = {}
 ): Promise<T> {
+  const { stallMs, maxMs, describeTimeout } = options
+
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason ?? new Error('Aborted'))
@@ -121,7 +140,29 @@ export function withPausableTimeout<T>(
     let remainingMs = ms
     let armedAt: number | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    let stallTimer: ReturnType<typeof setTimeout> | null = null
+    let ceilingTimer: ReturnType<typeof setTimeout> | null = null
     let unsubscribe: () => void = () => undefined
+
+    const fire = () => {
+      if (settled) {
+        return
+      }
+
+      settled = true
+      cleanup()
+      const error = new TimeoutError(describeTimeout ? describeTimeout() : message)
+
+      try {
+        onTimeout?.(error)
+      } catch (onTimeoutError) {
+        reject(onTimeoutError)
+
+        return
+      }
+
+      reject(error)
+    }
 
     const onAbort = () => {
       if (settled) {
@@ -139,6 +180,16 @@ export function withPausableTimeout<T>(
         timer = null
       }
 
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer)
+        stallTimer = null
+      }
+
+      if (ceilingTimer !== null) {
+        clearTimeout(ceilingTimer)
+        ceilingTimer = null
+      }
+
       armedAt = null
       unsubscribe()
       signal?.removeEventListener('abort', onAbort)
@@ -150,25 +201,7 @@ export function withPausableTimeout<T>(
       }
 
       armedAt = Date.now()
-      timer = setTimeout(() => {
-        if (settled) {
-          return
-        }
-
-        settled = true
-        cleanup()
-        const error = new TimeoutError(message)
-
-        try {
-          onTimeout?.(error)
-        } catch (onTimeoutError) {
-          reject(onTimeoutError)
-
-          return
-        }
-
-        reject(error)
-      }, Math.max(1, remainingMs))
+      timer = setTimeout(fire, Math.max(1, remainingMs))
     }
 
     const pause = () => {
@@ -185,6 +218,13 @@ export function withPausableTimeout<T>(
       }
     }
 
+    const clearStall = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer)
+        stallTimer = null
+      }
+    }
+
     const sync = () => {
       if (settled) {
         return
@@ -192,12 +232,28 @@ export function withPausableTimeout<T>(
 
       if (isPaused()) {
         pause()
+
+        // A paused wait is a first-run install: every boot-progress frame (installer
+        // output / stage change) counts as liveness and re-arms this guard; going
+        // silent for stallMs fails the wait.
+        const stallWindow = typeof stallMs === 'function' ? stallMs() : stallMs
+
+        if (stallWindow !== undefined) {
+          clearStall()
+          stallTimer = setTimeout(fire, Math.max(1, stallWindow))
+        }
       } else {
+        clearStall()
         arm()
       }
     }
 
     signal?.addEventListener('abort', onAbort, { once: true })
+
+    if (maxMs !== undefined) {
+      ceilingTimer = setTimeout(fire, Math.max(1, maxMs))
+    }
+
     unsubscribe = watchPause(sync)
     sync()
 

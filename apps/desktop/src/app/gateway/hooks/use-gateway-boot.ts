@@ -23,6 +23,8 @@ import { resolveDesktopGatewayWsUrl } from '@/lib/gateway-ws-url'
 import { hostHas } from '@/lib/host-capabilities'
 import { browserLaunchProfile } from '@/lib/platform'
 import {
+  BACKEND_BOOT_CEILING_TIMEOUT_MS,
+  BACKEND_BOOT_STALL_TIMEOUT_MS,
   BACKEND_BOOT_WAIT_TIMEOUT_MS,
   RECONNECT_ATTEMPT_TIMEOUT_MS,
   withPausableTimeout,
@@ -164,6 +166,27 @@ const BOOT_RETRY_MAX_ATTEMPTS = 5
 // Base delay for boot retries. Deliberately slower than the socket reconnect
 // loop's 300ms: each attempt may rebuild an SSH master + remote dashboard.
 const BOOT_RETRY_BASE_DELAY_MS = 2_000
+
+/** Boot-wait phases that legitimately outlast the connect budget: a bounded main-process
+ *  preflight (backend.default-plugins) or a first-run install (bootstrap.<stage>) while the
+ *  installer clones the repo, provisions Python and unpacks node. */
+function isBootWaitPausedPhase(phase: string): boolean {
+  return phase === 'backend.default-plugins' || phase.startsWith('bootstrap.')
+}
+
+/** Timeout text for the boot wait. During a first-run install it names the stage the installer
+ *  stopped at instead of the generic "background service didn't answer in time" copy. */
+function describeBootWaitTimeout(): string {
+  const state = $desktopBoot.get()
+
+  if (state.phase.startsWith('bootstrap.')) {
+    const stage = state.message || state.phase.slice('bootstrap.'.length) || 'bootstrap'
+
+    return `Savant install stalled at the '${stage}' step — the installer stopped reporting progress.`
+  }
+
+  return 'Timed out connecting to Savant backend'
+}
 
 // While any of the RECONNECT_ATTEMPT_TIMEOUT_MS-bounded awaits below is
 // pending, `reconnecting` never clears, so scheduleReconnect()/
@@ -1643,9 +1666,17 @@ export function useGatewayBoot({
           BACKEND_BOOT_WAIT_TIMEOUT_MS,
           'Timed out connecting to Savant backend',
           onChange => $desktopBoot.subscribe(onChange),
-          () => $desktopBoot.get().phase === 'backend.default-plugins',
+          () => isBootWaitPausedPhase($desktopBoot.get().phase),
           undefined,
-          bootAbort.signal
+          bootAbort.signal,
+          {
+            // The stall guard is for the first-run install only: the bounded plugin
+            // preflight (backend.default-plugins) reports no progress frames.
+            stallMs: () =>
+              $desktopBoot.get().phase.startsWith('bootstrap.') ? BACKEND_BOOT_STALL_TIMEOUT_MS : undefined,
+            maxMs: BACKEND_BOOT_CEILING_TIMEOUT_MS,
+            describeTimeout: describeBootWaitTimeout
+          }
         )
 
         if (cancelled) {

@@ -11,8 +11,27 @@
  * electron/backend-health.ts) and the renderer's boot await (src/lib/with-timeout.ts) are both
  * this value: the renderer must out-wait main, or it flips to "not connected" and re-drives boot
  * while main is still mid-wait (#63454).
+ *
+ * 360 s: a first-run install (install.ps1 clones the repo, provisions Python and unpacks
+ * node) legitimately runs for minutes before the backend exists at all. The wait is
+ * paused while the installer reports progress (see the bootstrap.* boot phases) and
+ * guarded by BACKEND_BOOT_STALL_TIMEOUT_MS / BACKEND_BOOT_CEILING_TIMEOUT_MS below.
  */
-export const BACKEND_BOOT_WAIT_TIMEOUT_MS = 180_000
+export const BACKEND_BOOT_WAIT_TIMEOUT_MS = 360_000
+
+/**
+ * While the boot wait is paused on a first-run install (boot phase `bootstrap.*`), a single
+ * installer stage that reports no progress for this long counts as a stall and fails the wait
+ * instead of letting the boot screen sit forever. Every installer progress event re-arms it.
+ */
+export const BACKEND_BOOT_STALL_TIMEOUT_MS = 300_000
+
+/**
+ * Hard ceiling for the whole boot wait, pauses included. Mirrors the main-process
+ * DEFAULT_BACKEND_READY_TIMEOUT_MS (electron/backend-health.ts, 30 min): past this the
+ * backend is not coming even if the installer keeps emitting output.
+ */
+export const BACKEND_BOOT_CEILING_TIMEOUT_MS = 1_800_000
 
 /**
  * The renderer's wait for each bounded step of a source switch, sized for the cold dial of an SSH
