@@ -159,6 +159,27 @@ def test_architecture_fallback_is_deterministic_and_filters_same_way(tmp_path, m
     assert f"- commit: {head}" in text
 
 
+def test_parser_budget_not_consumed_by_ignored_directories(tmp_path):
+    project = tmp_path / "budget-project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "app.py").write_text("def main():\n    return 42\n", encoding="utf-8")
+    (project / "src" / "util.py").write_text("def helper():\n    return 7\n", encoding="utf-8")
+    (project / "cli.py").write_text("from src.app import main\n", encoding="utf-8")
+    (project / "package.json").write_text('{"name": "budget-project"}\n', encoding="utf-8")
+    (project / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    junk_dir = project / ".venv" / "lib"
+    junk_dir.mkdir(parents=True)
+    for index in range(120):
+        (junk_dir / f"junk_{index:03d}.py").write_text("JUNK = True\n", encoding="utf-8")
+
+    result = arch_tool.scan_project(project, max_files=5)
+    paths = [item.path for item in result.files]
+    assert "src/app.py" in paths and "src/util.py" in paths and "cli.py" in paths
+    assert all(not path.startswith(".venv/") for path in paths)
+    assert result.parser_mode == "fallback"
+    assert result.truncated is False
+
+
 def test_gitignore_negation_and_dir_rules(tmp_path):
     matcher = arch_tool.GitIgnoreMatcher(
         [

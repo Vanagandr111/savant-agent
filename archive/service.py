@@ -2,16 +2,35 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Optional
 
 from archive.arch_tool import generate_architecture
 from archive.resolve import resolve_active_core
-from archive.vault import ArchiveVault, note_rel_from_archive, resolve_inside, validate_slug
+from archive.vault import (
+    ArchiveVault,
+    dump_frontmatter,
+    note_rel_from_archive,
+    parse_frontmatter,
+    resolve_inside,
+    utc_now_iso,
+    validate_slug,
+)
 
 MAX_READ_LINES = 400
 MAX_READ_BYTES = 5_000_000
 MAX_MAP_CHARS = 4000
+NOTE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,80}$")
+UPSERT_CATEGORIES: dict[str, str] = {
+    "entities": "entity",
+    "decisions": "decision",
+    "gotchas": "gotcha",
+    "concepts": "concept",
+    "patterns": "pattern",
+    "identity": "identity",
+}
+GLOBAL_CORE_CATEGORIES = frozenset({"patterns", "identity"})
 
 
 def _vault(hermes_home: Optional[str | Path] = None, vault: Optional[ArchiveVault] = None) -> ArchiveVault:
@@ -67,6 +86,7 @@ def archive_search(
     core: Optional[str] = None,
     mode: str = "hybrid",
     limit: int = 8,
+    include_system: bool = False,
     session_id: Optional[str] = None,
     *,
     hermes_home: Optional[str | Path] = None,
@@ -95,13 +115,20 @@ def archive_search(
         tree_core = core_filter or (active_slug if active and active.get("core_exists") else None)
         results = index.search_tree(query_text, core=tree_core, limit=limit_value)
     elif mode_value == "fts":
-        results = index.search_fts(query_text, core=core_filter, active_core=active_slug, limit=limit_value)
+        results = index.search_fts(
+            query_text,
+            core=core_filter,
+            active_core=active_slug,
+            limit=limit_value,
+            include_system=bool(include_system),
+        )
     else:
         results = index.search_hybrid(
             query_text,
             core=core_filter,
             active_core=active_slug,
             limit=limit_value,
+            include_system=bool(include_system),
         )
     return {
         "ok": True,
@@ -163,6 +190,233 @@ def archive_read(
         "total_lines": total,
         "truncated": bool(truncated),
         "content": "\n".join(selected),
+    }
+
+
+def _normalize_tags(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",")]
+    elif isinstance(raw, (list, tuple)):
+        items = [str(item).strip() for item in raw]
+    else:
+        items = [str(raw).strip()]
+    result: list[str] = []
+    for item in items:
+        if item and item not in result:
+            result.append(item)
+    return result
+
+
+def _normalize_links(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple)):
+        items = [str(item) for item in raw]
+    else:
+        return []
+    result: list[str] = []
+    for item in items:
+        value = item.strip()
+        if value.startswith("[[") and value.endswith("]]"):
+            value = value[2:-2].strip()
+        value = value.split("|", 1)[0].strip()
+        if value and value not in result:
+            result.append(value)
+    return result
+
+
+def _fm_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _note_rel(core: str, category: str, slug: str) -> str:
+    if core == "_core":
+        return f"_core/{category}/{slug}.md"
+    return f"cores/{core}/wiki/{category}/{slug}.md"
+
+
+def _similar_existing(
+    instance: ArchiveVault,
+    *,
+    core: str,
+    slug: str,
+    query: str,
+    exclude_path: Optional[str],
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    similar: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    q = " ".join((query or "").split())[:1200]
+    if q:
+        try:
+            instance.index.ensure_current()
+            hits = instance.index.search_fts(q, active_core=core, limit=limit + 2)
+        except Exception:
+            hits = []
+        for hit in hits:
+            path = hit.get("path")
+            if not path or path == exclude_path or path in seen:
+                continue
+            seen.add(path)
+            similar.append(
+                {
+                    "path": path,
+                    "core": hit.get("core"),
+                    "title": hit.get("title"),
+                    "snippet": hit.get("snippet"),
+                    "score": hit.get("score"),
+                    "reason": "fts-similar",
+                }
+            )
+            if len(similar) >= limit:
+                break
+    # Same slug in another category/core is a duplicate candidate too.
+    if len(similar) < limit:
+        for path in sorted(instance.root.glob(f"cores/*/wiki/*/{slug}.md")):
+            rel = path.relative_to(instance.root).as_posix()
+            if rel == exclude_path or rel in seen:
+                continue
+            try:
+                fm, body = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            seen.add(rel)
+            similar.append(
+                {
+                    "path": rel,
+                    "core": rel.split("/")[1],
+                    "title": str(fm.get("title") or ""),
+                    "snippet": " ".join(body.split())[:160],
+                    "score": 0,
+                    "reason": "same-slug",
+                }
+            )
+            if len(similar) >= limit:
+                break
+    return similar
+
+
+def archive_upsert_note(
+    core: str,
+    category: str,
+    slug: str,
+    title: str,
+    body: str,
+    tags: Any = None,
+    links: Any = None,
+    source_session: Optional[str] = None,
+    reviewed: bool = False,
+    force: bool = False,
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> dict[str, Any]:
+    """Validated Search-Before-Write upsert of one Archive note."""
+    core_name = str(core or "").strip()
+    category_name = str(category or "").strip().lower().removeprefix("wiki/").strip("/")
+    slug_name = str(slug or "").strip().lower()
+    if core_name != "_core":
+        try:
+            core_name = validate_slug(core_name)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+    if category_name not in UPSERT_CATEGORIES:
+        return {
+            "ok": False,
+            "error": "category must be one of: " + ", ".join(sorted(UPSERT_CATEGORIES)),
+        }
+    if core_name == "_core" and category_name not in GLOBAL_CORE_CATEGORIES:
+        return {"ok": False, "error": "_core only accepts categories: identity, patterns"}
+    if not NOTE_SLUG_RE.fullmatch(slug_name):
+        return {"ok": False, "error": "slug must match [a-z0-9][a-z0-9_-]{0,80}"}
+    title_text = str(title or "").strip()
+    if not title_text:
+        return {"ok": False, "error": "title must not be empty"}
+    body_text = str(body or "").strip()
+    if not body_text:
+        return {"ok": False, "error": "body must not be empty"}
+    tag_list = _normalize_tags(tags)
+    link_list = _normalize_links(links)
+    instance = _vault(hermes_home, vault)
+    rel = _note_rel(core_name, category_name, slug_name)
+    similar = _similar_existing(
+        instance,
+        core=core_name,
+        slug=slug_name,
+        query=f"{title_text} {body_text[:600]}",
+        exclude_path=rel,
+    )
+    try:
+        target = resolve_inside(instance.root, rel)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    exists = target.is_file()
+    if exists:
+        try:
+            existing_meta, _ = parse_frontmatter(target.read_text(encoding="utf-8", errors="replace"))
+        except OSError as exc:
+            return {"ok": False, "error": f"cannot read existing note: {exc}", "path": rel}
+        if _fm_bool(existing_meta.get("reviewed")) and not force:
+            return {
+                "ok": False,
+                "status": "reviewed_protected",
+                "error": f"{rel} is reviewed: true; pass force=true to overwrite",
+                "path": rel,
+                "existing": True,
+                "similar_existing": similar,
+            }
+    body_for_note = body_text
+    missing_links = [link for link in link_list if f"[[{link}" not in body_for_note]
+    if missing_links:
+        body_for_note = body_for_note.rstrip() + "\n\n## Links\n\n" + "\n".join(
+            f"- [[{link}]]" for link in missing_links
+        ) + "\n"
+    meta = {
+        "id": f"{core_name}/{category_name}/{slug_name}",
+        "title": title_text,
+        "type": UPSERT_CATEGORIES[category_name],
+        "core": core_name,
+        "tags": tag_list,
+        "links": link_list,
+        "reviewed": bool(reviewed),
+        "source_session": str(source_session or ""),
+        "commit": "",
+        "updated": utc_now_iso(),
+        "auto_generated": False,
+    }
+    content = dump_frontmatter(meta) + body_for_note.rstrip() + "\n"
+    if core_name != "_core" and not instance.core_exists(core_name):
+        instance.ensure_core(core_name, name=core_name, root="", register=True)
+    instance.write_note(
+        rel,
+        content,
+        log_action="upsert" if exists else "create",
+        log_detail=f"{rel} title={title_text[:120]}",
+    )
+    if core_name != "_core":
+        instance.refresh_core_index(core_name)
+        stats = instance.index.core_stats().get(core_name, {})
+        instance.update_core_registry(core_name, notes_count=int(stats.get("notes") or 0))
+    return {
+        "ok": True,
+        "status": "updated" if exists else "created",
+        "existing": exists,
+        "path": rel,
+        "core": core_name,
+        "category": category_name,
+        "slug": slug_name,
+        "title": title_text,
+        "tags": tag_list,
+        "links": link_list,
+        "reviewed": bool(reviewed),
+        "similar_existing": similar,
+        "indexed": True,
     }
 
 

@@ -29,6 +29,7 @@ def _handle_search(args: dict[str, Any], **kw: Any) -> str:
         core=args.get("core") or None,
         mode=str(args.get("mode") or "hybrid"),
         limit=args.get("limit", 8),
+        include_system=bool(args.get("include_system", False)),
         session_id=kw.get("session_id"),
     )
     return _json(result)
@@ -45,6 +46,22 @@ def _handle_read(args: dict[str, Any], **kw: Any) -> str:
 
 def _handle_links(args: dict[str, Any], **kw: Any) -> str:
     result = service.archive_links(path=str(args.get("path") or ""))
+    return _json(result)
+
+
+def _handle_upsert(args: dict[str, Any], **kw: Any) -> str:
+    result = service.archive_upsert_note(
+        core=str(args.get("core") or ""),
+        category=str(args.get("category") or ""),
+        slug=str(args.get("slug") or ""),
+        title=str(args.get("title") or ""),
+        body=str(args.get("body") or ""),
+        tags=args.get("tags"),
+        links=args.get("links"),
+        source_session=args.get("source_session") or kw.get("session_id"),
+        reviewed=bool(args.get("reviewed", False)),
+        force=bool(args.get("force", False)),
+    )
     return _json(result)
 
 
@@ -101,6 +118,10 @@ registry.register(
                     "maximum": 20,
                     "description": "Maximum results (default 8).",
                 },
+                "include_system": {
+                    "type": "boolean",
+                    "description": "Include LOG.md/SCHEMA.md journal entries in results (default false).",
+                },
             },
             "required": ["query"],
             "additionalProperties": False,
@@ -154,6 +175,51 @@ registry.register(
         },
     },
     handler=_handle_links,
+    requires_env=[],
+)
+
+registry.register(
+    name="archive_upsert_note",
+    toolset="archive",
+    schema={
+        "name": "archive_upsert_note",
+        "description": (
+            "Validated Search-Before-Write write of one Archive note (Markdown card). "
+            "Creates or updates cores/<core>/wiki/<category>/<slug>.md, returns "
+            "similar_existing candidates (FTS + same slug), refuses to overwrite a "
+            "reviewed: true note unless force=true, then refreshes INDEX.md, LOG.md "
+            "and the FTS5/link index atomically."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "core": {"type": "string", "description": "Target core slug, or _core for global notes."},
+                "category": {
+                    "type": "string",
+                    "enum": ["entities", "decisions", "gotchas", "concepts", "patterns", "identity"],
+                    "description": "Wiki category; _core accepts patterns/identity only.",
+                },
+                "slug": {"type": "string", "description": "Note slug: [a-z0-9][a-z0-9_-]{0,80}."},
+                "title": {"type": "string", "description": "Human title stored in frontmatter and INDEX."},
+                "body": {"type": "string", "description": "Markdown body, may contain [[wikilinks]]."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional tags."},
+                "links": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional wikilink targets to record in frontmatter/body.",
+                },
+                "source_session": {"type": "string", "description": "Optional session provenance id."},
+                "reviewed": {"type": "boolean", "description": "Mark the written note reviewed (default false)."},
+                "force": {
+                    "type": "boolean",
+                    "description": "Allow overwriting an existing reviewed: true note (default false).",
+                },
+            },
+            "required": ["core", "category", "slug", "title", "body"],
+            "additionalProperties": False,
+        },
+    },
+    handler=_handle_upsert,
     requires_env=[],
 )
 

@@ -40,6 +40,7 @@ from archive.vault import (
 DEFAULT_DEGREE_CAP = 12
 DEFAULT_MAX_NEIGHBORS = 6
 FTS_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_SYSTEM_SEARCH_NAMES = ("LOG.md", "SCHEMA.md")
 _META_FIELDS = ("id", "type", "core", "title", "reviewed", "source_session", "commit", "updated")
 _SKIP_INDEX_FILES = {f"{CORE_DIR}/SCHEMA.md"}
 
@@ -169,7 +170,17 @@ class ArchiveIndex:
                 "SCHEMA.md": "schema",
             }.get(name, "note")
         links: list[tuple[str, Optional[str], int]] = []
-        for target in extract_wikilinks(body):
+        targets = list(extract_wikilinks(body))
+        raw_meta_links = meta.get("links")
+        if isinstance(raw_meta_links, list):
+            for item in raw_meta_links:
+                value = str(item).strip()
+                if value.startswith("[[") and value.endswith("]]"):
+                    value = value[2:-2].strip()
+                value = value.split("|", 1)[0].strip()
+                if value and value not in targets:
+                    targets.append(value)
+        for target in targets:
             resolved = resolve_wikilink(self.root, rel, target)
             links.append((target, resolved, 0 if resolved else 1))
         return {
@@ -327,6 +338,36 @@ class ArchiveIndex:
                 self._resolve_pending_links(conn)
             return len(files)
 
+    # -- graph/status counts ----------------------------------------------
+
+    def core_stats(self) -> dict[str, dict[str, int]]:
+        """``{core: {"notes": knowledge notes, "links": links from notes}}`` for status reports."""
+        with self._lock:
+            conn = self._connect()
+            note_rows = conn.execute(
+                """
+                SELECT core, COUNT(*) AS n FROM notes
+                WHERE path NOT LIKE '%/INDEX.md' AND path NOT LIKE '%/LOG.md'
+                  AND path NOT LIKE '%/SCHEMA.md'
+                GROUP BY core
+                """
+            ).fetchall()
+            link_rows = conn.execute(
+                """
+                SELECT notes.core AS core, COUNT(*) AS n
+                FROM links JOIN notes ON notes.path = links.src_path
+                WHERE notes.path NOT LIKE '%/INDEX.md' AND notes.path NOT LIKE '%/LOG.md'
+                  AND notes.path NOT LIKE '%/SCHEMA.md'
+                GROUP BY notes.core
+                """
+            ).fetchall()
+        stats: dict[str, dict[str, int]] = {}
+        for row in note_rows:
+            stats.setdefault(str(row["core"]), {"notes": 0, "links": 0})["notes"] = int(row["n"] or 0)
+        for row in link_rows:
+            stats.setdefault(str(row["core"]), {"notes": 0, "links": 0})["links"] = int(row["n"] or 0)
+        return stats
+
     # -- link graph queries ------------------------------------------------
 
     def outgoing_links(self, rel: str) -> list[dict[str, Any]]:
@@ -394,6 +435,7 @@ class ArchiveIndex:
         core: Optional[str] = None,
         active_core: Optional[str] = None,
         limit: int = 8,
+        include_system: bool = False,
     ) -> list[dict[str, Any]]:
         match = _escape_fts_query(query)
         if not match:
@@ -404,6 +446,11 @@ class ArchiveIndex:
         if core:
             core_clause = "AND notes.core = ?"
             params.append(core)
+        system_clause = ""
+        if not include_system:
+            system_clause = (
+                "AND notes.path NOT LIKE '%/LOG.md' AND notes.path NOT LIKE '%/SCHEMA.md'"
+            )
         with self._lock:
             conn = self._connect()
             rows = conn.execute(
@@ -414,7 +461,7 @@ class ArchiveIndex:
                        bm25(notes_fts) AS rank
                 FROM notes_fts
                 JOIN notes ON notes.path = notes_fts.path
-                WHERE notes_fts MATCH ? {core_clause}
+                WHERE notes_fts MATCH ? {core_clause} {system_clause}
                 ORDER BY rank ASC
                 LIMIT ?
                 """,
@@ -464,14 +511,23 @@ class ArchiveIndex:
         limit: int = 8,
         max_degree: int = DEFAULT_DEGREE_CAP,
         max_neighbors: int = DEFAULT_MAX_NEIGHBORS,
+        include_system: bool = False,
     ) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit or 8), 50))
-        primaries = self.search_fts(query, core=core, active_core=active_core, limit=limit)
+        primaries = self.search_fts(
+            query,
+            core=core,
+            active_core=active_core,
+            limit=limit,
+            include_system=include_system,
+        )
         if not primaries:
             return []
         scores = {
             item["path"]: float(item["score"])
-            for item in self.search_fts(query, core=None, active_core=active_core, limit=200)
+            for item in self.search_fts(
+                query, core=None, active_core=active_core, limit=200, include_system=include_system
+            )
         }
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -492,6 +548,8 @@ class ArchiveIndex:
             candidates: list[str] = []
             for neighbor in self.neighbors(seed_path):
                 if neighbor in seen:
+                    continue
+                if not include_system and PurePosixPath(neighbor).name in _SYSTEM_SEARCH_NAMES:
                     continue
                 if core and core_of_path(neighbor) != core:
                     continue

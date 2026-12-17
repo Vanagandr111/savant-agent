@@ -3809,7 +3809,19 @@ export const en: Translations = {
         'loop-status': { syntax: '/loop status', description: 'Show the loop status' },
         'loop-pause': { syntax: '/loop pause', description: 'Pause the loop' },
         'loop-resume': { syntax: '/loop resume', description: 'Resume the loop' },
-        'loop-stop': { syntax: '/loop stop', description: 'Stop the loop' }
+        'loop-stop': { syntax: '/loop stop', description: 'Stop the loop' },
+        'archive-scan': {
+          syntax: '/archive scan',
+          description: 'Onboard the current project into the local Archive (ARCHITECTURE.md + core cards)'
+        },
+        'archive-status': {
+          syntax: '/archive status',
+          description: 'Show Archive cores, architecture freshness, note and link counts'
+        },
+        'archive-scan-force': {
+          syntax: '/archive scan --force',
+          description: 'Re-scan and refresh auto-generated Archive cards, keeping reviewed notes untouched'
+        }
       }
     }
   },

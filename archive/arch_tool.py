@@ -220,6 +220,8 @@ class GitIgnoreMatcher:
 
 def is_default_excluded(rel: str) -> bool:
     parts = PurePosixPath(rel).parts
+    if any(part.startswith(".git") for part in parts):
+        return True
     return any(part in DEFAULT_EXCLUDES for part in parts[:-1]) or (
         bool(parts) and parts[-1] in DEFAULT_EXCLUDES
     )
@@ -308,6 +310,11 @@ def _scan_with_parser(exe: Path, root: Path, matcher: GitIgnoreMatcher, max_file
         timeout_s=timeout_s,
     )
     if not isinstance(raw_map, dict) or not isinstance(raw_map.get("files"), list):
+        return None
+    if raw_map.get("truncated") is True:
+        # The binary counts ignored directories (.venv/dist/...) before our
+        # Python filter. Do not let them burn the file budget: fall back to
+        # the pure-Python walker, which prunes ignored trees early.
         return None
     raw_symbols = _run_parser(exe, ["symbols", "--json"], root=root, timeout_s=timeout_s)
     symbols_by_path: dict[str, list[dict[str, Any]]] = {}

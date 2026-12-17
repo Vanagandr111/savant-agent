@@ -26,10 +26,30 @@ const chip = (state: CommandSuggestionState, id: string, text = ''): CommandSugg
 describe('deriveCommandSuggestions — main matrix', () => {
   it('idle and draft offer the start commands only', () => {
     for (const dot of ['idle', 'draft'] as const) {
-      expect(ids({ dot })).toEqual(['plan', 'goal', 'review', 'bg', 'btw', 'loop', 'compress', 'branch'])
+      expect(ids({ dot })).toEqual([
+        'plan',
+        'goal',
+        'review',
+        'bg',
+        'btw',
+        'loop',
+        'compress',
+        'branch',
+        'archive-scan'
+      ])
     }
 
-    expect(ids({})).toEqual(['plan', 'goal', 'review', 'bg', 'btw', 'loop', 'compress', 'branch'])
+    expect(ids({})).toEqual([
+      'plan',
+      'goal',
+      'review',
+      'bg',
+      'btw',
+      'loop',
+      'compress',
+      'branch',
+      'archive-scan'
+    ])
   })
 
   it('idle hides the runtime controls', () => {
@@ -255,6 +275,38 @@ describe('deriveCommandSuggestions — drill-down', () => {
       'append',
       'append'
     ])
+  })
+
+  it('/archive… switches the bar to archive subcommands', () => {
+    expect(commandSuggestionDrill('/archive scan')).toBe('archive')
+    expect(commandSuggestionDrill('/archive ')).toBe('archive')
+    expect(commandSuggestionDrill('/archive')).toBe('main')
+    expect(commandSuggestionDrill('/archives')).toBe('main')
+    expect(commandSuggestionDrill('/plan archive')).toBe('main')
+
+    const model = deriveCommandSuggestions({ dot: 'idle' }, '/archive ')
+
+    expect(model.scope).toBe('archive')
+    expect(model.chips.map(item => item.id)).toEqual([
+      'archive-scan',
+      'archive-status',
+      'archive-scan-force'
+    ])
+    expect(model.chips.map(item => item.kind)).toEqual(['instant', 'instant', 'instant'])
+    expect(model.chips.map(item => item.command)).toEqual([
+      '/archive scan',
+      '/archive status',
+      '/archive scan --force'
+    ])
+    expect(deriveCommandSuggestions({ dot: 'idle' }, '/archive scan src').scope).toBe('archive')
+  })
+
+  it('idle exposes a one-tap /archive scan chip with a tooltip key', () => {
+    const scan = chip({ dot: 'idle' }, 'archive-scan')
+
+    expect(scan.kind).toBe('instant')
+    expect(scan.command).toBe('/archive scan')
+    expect(scan.label).toBe('/archive scan')
   })
 
   it('the drill-down outranks the ESTOP row (typing a command wins)', () => {

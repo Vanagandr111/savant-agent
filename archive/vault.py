@@ -107,8 +107,8 @@ main core plus the active sub-core.
 ## Cores
 
 {start}
-| slug | name | root | project_id | updated |
-|------|------|------|------------|---------|
+| slug | name | root | project_id | updated | notes | architecture |
+|------|------|------|------------|---------|-------|--------------|
 {end}
 
 ## Global nodes
@@ -428,6 +428,29 @@ def note_title(meta: dict[str, Any], path: str, body: str) -> str:
     return PurePosixPath(path).stem
 
 
+def _fm_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return '""'
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(json.dumps(str(item), ensure_ascii=False) for item in value) + "]"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def dump_frontmatter(meta: dict[str, Any]) -> str:
+    """Render a deterministic YAML-like frontmatter block understood by parse_frontmatter."""
+    lines = ["---"]
+    for key, value in meta.items():
+        if value is None:
+            continue
+        lines.append(f"{key}: {_fm_value(value)}")
+    lines.append("---")
+    return "\n".join(lines) + "\n\n"
+
+
 def extract_wikilinks(body: str) -> list[str]:
     clean = INLINE_CODE_RE.sub("", FENCED_CODE_RE.sub("", body))
     targets: list[str] = []
@@ -551,6 +574,8 @@ class ArchiveVault:
         root: Optional[str | Path] = None,
         project_id: Optional[str] = None,
         register: bool = True,
+        notes_count: Optional[int] = None,
+        architecture_path: Optional[str] = None,
     ) -> Path:
         """Create ``cores/<slug>`` layout (idempotent) and optionally register it."""
         slug = validate_slug(slug)
@@ -573,49 +598,233 @@ class ArchiveVault:
             if not log_path.exists():
                 atomic_write_text(log_path, LOG_HEADER)
             if register:
-                self._register_core_locked(slug, display_name, root_text, project_id or "")
+                self._register_core_locked(
+                    slug,
+                    display_name,
+                    root_text,
+                    project_id or "",
+                    notes_count=notes_count,
+                    architecture_path=architecture_path,
+                )
         if register:
             self.index.update_note(f"{CORE_DIR}/INDEX.md")
         return core
 
-    def _register_core_locked(self, slug: str, name: str, root: str, project_id: str) -> None:
-        index_path = self.root / CORE_DIR / "INDEX.md"
-        text = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
-        if CORES_BLOCK_START not in text or CORES_BLOCK_END not in text:
-            text = text.rstrip() + (
-                f"\n\n## Cores\n\n{CORES_BLOCK_START}\n"
-                "| slug | name | root | project_id | updated |\n"
-                "|------|------|------|------------|---------|\n"
-                f"{CORES_BLOCK_END}\n"
-            )
-        start = text.index(CORES_BLOCK_START) + len(CORES_BLOCK_START)
-        end = text.index(CORES_BLOCK_END)
-        block = text[start:end]
-        rows: dict[str, tuple[str, str, str, str]] = {}
+    @staticmethod
+    def _core_rows_from_text(text: str) -> dict[str, tuple[str, str, str, str, str, str]]:
+        """Parse registry rows ``slug -> (name, root, project_id, updated, notes, architecture)``."""
+        rows: dict[str, tuple[str, str, str, str, str, str]] = {}
+        if CORES_BLOCK_START in text and CORES_BLOCK_END in text:
+            start = text.index(CORES_BLOCK_START) + len(CORES_BLOCK_START)
+            end = text.index(CORES_BLOCK_END)
+            block = text[start:end]
+        else:
+            block = text
         for line in block.splitlines():
             stripped = line.strip()
             if not stripped.startswith("|") or not stripped.endswith("|"):
                 continue
             cells = [c.strip() for c in stripped.strip("|").split("|")]
-            if len(cells) != 5 or cells[0] in ("slug", "") or set(cells[0]) <= {"-"}:
+            if len(cells) < 5 or cells[0] in ("slug", "") or set(cells[0]) <= {"-"}:
                 continue
-            rows[cells[0]] = (cells[1], cells[2], cells[3], cells[4])
-        now = utc_now_iso()
+            notes = cells[5] if len(cells) > 5 else ""
+            architecture = cells[6] if len(cells) > 6 else ""
+            rows[cells[0]] = (cells[1], cells[2], cells[3], cells[4], notes, architecture)
+        return rows
+
+    def registry_rows(self) -> dict[str, dict[str, str]]:
+        """Read the master registry of cores from ``_core/INDEX.md``."""
+        self.init()
+        index_path = self.root / CORE_DIR / "INDEX.md"
+        text = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+        return {
+            slug: {
+                "slug": slug,
+                "name": name,
+                "root": root,
+                "project_id": project_id,
+                "updated": updated,
+                "notes": notes,
+                "architecture": architecture,
+            }
+            for slug, (name, root, project_id, updated, notes, architecture) in self._core_rows_from_text(text).items()
+        }
+
+    def _register_core_locked(
+        self,
+        slug: str,
+        name: str,
+        root: str,
+        project_id: str,
+        *,
+        notes_count: Optional[int] = None,
+        architecture_path: Optional[str] = None,
+    ) -> None:
+        index_path = self.root / CORE_DIR / "INDEX.md"
+        text = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+        if CORES_BLOCK_START not in text or CORES_BLOCK_END not in text:
+            text = text.rstrip() + (
+                f"\n\n## Cores\n\n{CORES_BLOCK_START}\n"
+                "| slug | name | root | project_id | updated | notes | architecture |\n"
+                "|------|------|------|------------|---------|-------|--------------|\n"
+                f"{CORES_BLOCK_END}\n"
+            )
+        start = text.index(CORES_BLOCK_START) + len(CORES_BLOCK_START)
+        end = text.index(CORES_BLOCK_END)
+        rows = self._core_rows_from_text(text)
         previous = rows.get(slug)
-        if previous and previous[:3] == (name, root, project_id):
+        prev_notes = previous[4] if previous else ""
+        prev_arch = previous[5] if previous else ""
+        notes_value = str(notes_count) if notes_count is not None else prev_notes
+        arch_value = str(architecture_path) if architecture_path is not None else prev_arch
+        now = utc_now_iso()
+        if (
+            previous
+            and previous[:3] == (name, root, project_id)
+            and prev_notes == notes_value
+            and prev_arch == arch_value
+        ):
             updated = previous[3]
         else:
             updated = now
-        rows[slug] = (name, root, project_id, updated)
-        lines = ["", "| slug | name | root | project_id | updated |", "|------|------|------|------------|---------|"]
+        rows[slug] = (name, root, project_id, updated, notes_value, arch_value)
+        lines = [
+            "",
+            "| slug | name | root | project_id | updated | notes | architecture |",
+            "|------|------|------|------------|---------|-------|--------------|",
+        ]
         for row_slug in sorted(rows):
-            row_name, row_root, row_project, row_updated = rows[row_slug]
-            cells = [row_slug, row_name, row_root, row_project, row_updated]
+            row_name, row_root, row_project, row_updated, row_notes, row_arch = rows[row_slug]
+            cells = [row_slug, row_name, row_root, row_project, row_updated, row_notes, row_arch]
             escaped = [cell.replace("|", "\\|").replace("\n", " ") for cell in cells]
             lines.append("| " + " | ".join(escaped) + " |")
         lines.append("")
         new_text = text[:start] + "\n".join(lines) + text[end:]
         atomic_write_text(index_path, new_text)
+
+    def update_core_registry(
+        self,
+        slug: str,
+        *,
+        name: Optional[str] = None,
+        root: Optional[str | Path] = None,
+        project_id: Optional[str] = None,
+        notes_count: Optional[int] = None,
+        architecture_path: Optional[str] = None,
+    ) -> None:
+        """Upsert one core row in ``_core/INDEX.md`` preserving unspecified fields."""
+        slug = validate_slug(slug)
+        self.init()
+        with self.lock():
+            rows = self.registry_rows()
+            prev = rows.get(slug, {})
+            self._register_core_locked(
+                slug,
+                (name if name is not None else prev.get("name") or slug),
+                (str(root) if root is not None else prev.get("root") or ""),
+                (project_id if project_id is not None else prev.get("project_id") or ""),
+                notes_count=notes_count if notes_count is not None else (int(prev["notes"]) if str(prev.get("notes", "")).isdigit() else None),
+                architecture_path=architecture_path if architecture_path is not None else (prev.get("architecture") or None),
+            )
+        self.index.update_note(f"{CORE_DIR}/INDEX.md")
+
+    def refresh_core_index(
+        self,
+        slug: str,
+        *,
+        name: Optional[str] = None,
+        root: Optional[str | Path] = None,
+        project_id: Optional[str] = None,
+        architecture_path: Optional[str] = None,
+        notes_count: Optional[int] = None,
+    ) -> Path:
+        """Regenerate ``cores/<slug>/INDEX.md`` from its Markdown notes."""
+        slug = validate_slug(slug)
+        self.init()
+        core = self.root / CORES_DIR / slug
+        index_path = core / "INDEX.md"
+        existing = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+        meta: dict[str, str] = {}
+        for line in existing.splitlines():
+            for key in ("root", "project_id", "architecture"):
+                prefix = f"- {key}: "
+                if line.startswith(prefix):
+                    meta[key] = line[len(prefix) :].strip()
+        header_match = None
+        if existing.startswith("# Core: "):
+            header_match = existing.splitlines()[0]
+        current_name = (name or "").strip()
+        if not current_name:
+            if header_match and header_match.endswith(")"):
+                current_name = header_match[len("# Core: ") : header_match.rfind(" (")].strip()
+            else:
+                registry = self.registry_rows().get(slug, {})
+                current_name = registry.get("name") or slug
+        current_root = str(root) if root is not None else meta.get("root") or self.registry_rows().get(slug, {}).get("root") or "unknown"
+        current_project = (
+            project_id if project_id is not None else meta.get("project_id") or self.registry_rows().get(slug, {}).get("project_id") or ""
+        )
+        current_arch = (
+            str(architecture_path) if architecture_path is not None else meta.get("architecture") or self.registry_rows().get(slug, {}).get("architecture") or ""
+        )
+        rows: list[tuple[str, str, str, str, str]] = []
+        for path in sorted(core.rglob("*.md")):
+            rel_in_core = path.relative_to(core).as_posix()
+            if rel_in_core in ("INDEX.md", "LOG.md"):
+                continue
+            if not path.is_file() or _is_link_like(path):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            fm, body = parse_frontmatter(text)
+            title = note_title(fm, rel_in_core, body)
+            note_type = str(fm.get("type") or "").strip() or "note"
+            tags = fm.get("tags")
+            tags_text = ", ".join(str(t) for t in tags) if isinstance(tags, list) else str(tags or "")
+            reviewed = fm.get("reviewed")
+            reviewed_text = "true" if (isinstance(reviewed, bool) and reviewed) or str(reviewed).lower() in ("true", "1", "yes") else "false"
+            rows.append((rel_in_core, title, note_type, tags_text, reviewed_text))
+        count = int(notes_count) if notes_count is not None else len(rows)
+
+        def render(updated: str) -> str:
+            lines = [
+                f"# Core: {current_name} ({slug})",
+                "",
+                f"- slug: {slug}",
+                f"- root: {current_root}",
+                f"- project_id: {current_project}",
+                f"- architecture: {current_arch}",
+                f"- notes: {count}",
+                f"- updated: {updated}",
+                "",
+                "## Contents",
+                "",
+                "| path | title | type | tags | reviewed |",
+                "|------|-------|------|------|----------|",
+            ]
+            for rel_in_core, title, note_type, tags_text, reviewed_text in rows:
+                cells = [rel_in_core, title, note_type, tags_text, reviewed_text]
+                escaped = [cell.replace("|", "\\|").replace("\n", " ") for cell in cells]
+                lines.append("| " + " | ".join(escaped) + " |")
+            return "\n".join(lines) + "\n"
+
+        old_updated = ""
+        for line in existing.splitlines():
+            if line.startswith("- updated: "):
+                old_updated = line[len("- updated: ") :].strip()
+        content = None
+        if old_updated:
+            candidate = render(old_updated)
+            if candidate == existing:
+                content = existing
+        if content is None:
+            content = render(utc_now_iso())
+            with self.lock():
+                atomic_write_text(index_path, content)
+        self.index.update_note(f"{CORES_DIR}/{slug}/INDEX.md")
+        return index_path
 
     # -- logging -----------------------------------------------------------
 

@@ -24,6 +24,9 @@ Use the native tools; never dump whole files or the whole vault into context.
 
 1. **Orient in the tree (cheap, no FTS).**
    - Call `archive_map` to see `_core/INDEX.md` and the active sub-core status.
+   - If the active project has no sub-core yet, run `/archive scan` (or the
+     `archive_generate_architecture` tool) to create `ARCHITECTURE.md` and the
+     deterministic base cards.
    - If the project has `ARCHITECTURE.md`, read only the header, stack overview,
      entry points and the relevant symbol section. Do not read the whole tree on
      every step.
@@ -53,8 +56,10 @@ Use the native tools; never dump whole files or the whole vault into context.
 Before creating a note or ingesting new knowledge:
 
 1. Search existing notes (`archive_search`, `archive_map`, INDEX files).
-2. If a matching note exists, update it instead of duplicating; preserve
-   `reviewed: true` notes unless a human explicitly asks to change them.
+2. If a matching note exists, update it with `archive_upsert_note` (it returns
+   `similar_existing` and refuses `reviewed: true` notes unless `force=true`)
+   instead of duplicating; preserve `reviewed: true` notes unless a human
+   explicitly asks to change them.
 3. Put new notes under `cores/<slug>/wiki/{entities,decisions,gotchas,concepts}/`
    and link related notes with wikilinks (`[[slug/note|alias]]`,
    `[[_core/patterns/name]]`).

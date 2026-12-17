@@ -13,6 +13,7 @@ ARCHIVE_TOOLS = (
     "archive_search",
     "archive_read",
     "archive_links",
+    "archive_upsert_note",
     "archive_generate_architecture",
 )
 
@@ -38,6 +39,14 @@ def test_bundled_archive_memory_skill_exists():
     assert "Two-stage search" in text
     assert "Search-Before-Write" in text
     assert "archive_search" in text and "archive_read" in text
+    assert "archive_upsert_note" in text and "/archive scan" in text
+    onboard_skill = repo_root / "skills" / "note-taking" / "archive-onboard" / "SKILL.md"
+    assert onboard_skill.is_file()
+    onboard_text = onboard_skill.read_text(encoding="utf-8")
+    assert "name: archive-onboard" in onboard_text
+    assert "archive_upsert_note" in onboard_text
+    assert "ARCHITECTURE.md" in onboard_text
+    assert "Do not read the entire repository" in onboard_text or "Never read the whole codebase" in onboard_text
 
 
 def test_service_map_search_read_links_and_generate(tmp_path):
@@ -86,6 +95,126 @@ def test_service_map_search_read_links_and_generate(tmp_path):
     assert bad["ok"] is False
     bad = service.archive_read("../outside.md", vault=vault)
     assert bad["ok"] is False
+
+
+def test_archive_search_excludes_log_and_schema_by_default(tmp_path):
+    vault = ArchiveVault(tmp_path / "archive")
+    vault.init()
+    vault.ensure_core("logcore")
+    vault.write_note(
+        "cores/logcore/wiki/entities/n.md",
+        "---\nid: n\ntype: entity\ncore: logcore\n---\n\n# N\n\nplain body only.\n",
+    )
+    vault.append_log("manual", "secretlogtoken inside the journal", core="logcore")
+    default = service.archive_search("secretlogtoken", core="logcore", mode="fts", vault=vault)
+    assert default["ok"] is True and default["count"] == 0
+    with_system = service.archive_search(
+        "secretlogtoken", core="logcore", mode="fts", include_system=True, vault=vault
+    )
+    assert with_system["ok"] is True
+    assert any(item["path"].endswith("/LOG.md") for item in with_system["results"])
+
+
+def test_archive_upsert_note_create_update_similar_and_reviewed_protection(tmp_path):
+    vault = ArchiveVault(tmp_path / "archive")
+    vault.init()
+    created = service.archive_upsert_note(
+        "demo",
+        "entities",
+        "parser",
+        "Parser service",
+        "# Parser service\n\nTokenizes quasar input and calls [[demo/wiki/entities/indexer]].\n",
+        tags=["parser", "core"],
+        links=["demo/wiki/entities/indexer"],
+        source_session="sess-1",
+        vault=vault,
+    )
+    assert created["ok"] is True and created["status"] == "created"
+    rel = "cores/demo/wiki/entities/parser.md"
+    assert created["path"] == rel
+    # Immediate FTS5 + link index.
+    found = service.archive_search("quasar", core="demo", mode="fts", vault=vault)
+    assert [item["path"] for item in found["results"]] == [rel]
+    links = service.archive_links(rel, vault=vault)
+    assert links["ok"] and any(
+        item["raw"] == "demo/wiki/entities/indexer" and item["resolved"] is False
+        for item in links["outgoing"]
+    )
+    assert "demo/wiki/entities/indexer" in (vault.root / rel).read_text(encoding="utf-8")
+    # Core INDEX is updated and the core is registered.
+    core_index = (vault.root / "cores" / "demo" / "INDEX.md").read_text(encoding="utf-8")
+    assert "parser.md" in core_index and "Parser service" in core_index
+    assert "demo" in (vault.root / "_core" / "INDEX.md").read_text(encoding="utf-8")
+    log_text = (vault.root / "cores" / "demo" / "LOG.md").read_text(encoding="utf-8")
+    assert "action=create" in log_text
+
+    # A similar title/body returns similar_existing.
+    similar = service.archive_upsert_note(
+        "demo",
+        "entities",
+        "parser2",
+        "Parser service",
+        "Another parser service for quasar input.",
+        vault=vault,
+    )
+    assert similar["ok"] and similar["status"] == "created"
+    assert any(item["path"] == rel for item in similar["similar_existing"])
+
+    # Wrong category/slug rejected.
+    bad = service.archive_upsert_note("demo", "bogus", "x", "T", "B", vault=vault)
+    assert bad["ok"] is False
+    bad_slug = service.archive_upsert_note("demo", "entities", "Bad Slug!", "T", "B", vault=vault)
+    assert bad_slug["ok"] is False
+
+    # Same slug update rewrites FTS and reports updated.
+    updated = service.archive_upsert_note(
+        "demo",
+        "entities",
+        "parser",
+        "Parser service",
+        "Now mentions nebula only.",
+        vault=vault,
+    )
+    assert updated["ok"] and updated["status"] == "updated" and updated["existing"] is True
+    assert rel not in [
+        item["path"]
+        for item in service.archive_search("quasar", core="demo", mode="fts", vault=vault)["results"]
+    ]
+    nebula = service.archive_search("nebula", core="demo", mode="fts", vault=vault)
+    assert [item["path"] for item in nebula["results"]] == [rel]
+
+    # reviewed: true is protected unless force=True.
+    reviewed = service.archive_upsert_note(
+        "demo",
+        "decisions",
+        "adr-one",
+        "ADR one",
+        "Decision body.",
+        reviewed=True,
+        vault=vault,
+    )
+    assert reviewed["ok"] and reviewed["status"] == "created"
+    before = (vault.root / "cores/demo/wiki/decisions/adr-one.md").read_bytes()
+    refused = service.archive_upsert_note(
+        "demo",
+        "decisions",
+        "adr-one",
+        "ADR one changed",
+        "Changed body.",
+        vault=vault,
+    )
+    assert refused["ok"] is False and refused["status"] == "reviewed_protected"
+    assert (vault.root / "cores/demo/wiki/decisions/adr-one.md").read_bytes() == before
+    forced = service.archive_upsert_note(
+        "demo",
+        "decisions",
+        "adr-one",
+        "ADR one changed",
+        "Changed body.",
+        force=True,
+        vault=vault,
+    )
+    assert forced["ok"] and forced["status"] == "updated"
 
 
 def test_archive_read_bounds_large_note(tmp_path):

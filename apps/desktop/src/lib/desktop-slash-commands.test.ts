@@ -69,7 +69,8 @@ const REGISTRY_CATALOG = registryCatalog(
     '/tools': 'options',
     '/undo': null,
     '/loop': 'mixed',
-    '/lcm': 'text'
+    '/lcm': 'text',
+    '/archive': 'mixed'
   },
   { '/tasks': '/agents', '/background': '/bg', '/q': '/queue' }
 )
@@ -93,6 +94,11 @@ describe('desktop slash command curation', () => {
     expect(desktopSlashCommandArgumentMode('/btw')).toBe('text')
     expect(resolveDesktopCommand('/lcm')?.surface).toEqual({ kind: 'exec' })
     expect(desktopSlashCommandArgumentMode('/lcm')).toBe('text')
+    expect(resolveDesktopCommand('/archive')?.surface).toEqual({ kind: 'exec' })
+    expect(desktopSlashCommandArgumentMode('/archive')).toBe('mixed')
+    expect(isDesktopSlashCommand('/archive', 'scan')).toBe(true)
+    expect(desktopSubcommandUnavailableMessage('/archive', 'scan')).toBeNull()
+    expect(desktopSlashUnavailableMessage('/archive')).toBeNull()
   })
 
   it('hands the /skills write-approval subcommands to the backend, keeping the hub mutations off the wire', () => {

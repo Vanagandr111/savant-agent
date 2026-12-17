@@ -2920,7 +2920,19 @@ export const ruOverrides = {
         'loop-status': { syntax: '/loop status', description: 'Показать статус цикла' },
         'loop-pause': { syntax: '/loop pause', description: 'Приостановить цикл' },
         'loop-resume': { syntax: '/loop resume', description: 'Возобновить цикл' },
-        'loop-stop': { syntax: '/loop stop', description: 'Остановить цикл' }
+        'loop-stop': { syntax: '/loop stop', description: 'Остановить цикл' },
+        'archive-scan': {
+          syntax: '/archive scan',
+          description: 'Онбордить текущий проект в локальный Архив (ARCHITECTURE.md и базовые карточки субядра)'
+        },
+        'archive-status': {
+          syntax: '/archive status',
+          description: 'Показать субядра Архива, свежесть ARCHITECTURE.md, число заметок и связей'
+        },
+        'archive-scan-force': {
+          syntax: '/archive scan --force',
+          description: 'Пересканировать и обновить автокарточки Архива, не трогая reviewed-заметки'
+        }
       }
     }
   },
