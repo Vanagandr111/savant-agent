@@ -49,6 +49,7 @@ import {
 } from '@/store/session'
 import { $focusedStoredSessionId } from '@/store/session-focus'
 import { $sessionStates, sessionTileDelegate } from '@/store/session-states'
+import { $archivedSessions } from '@/store/sidebar-archive'
 import { $transcriptTailBySessionId, transcriptTailState } from '@/store/transcript-tail'
 import { isAuxiliaryWindow } from '@/store/windows'
 
@@ -596,6 +597,7 @@ const ChatViewContent = memo(function ChatViewContent({
   const lastVisibleIsUser = useStore(view.$lastVisibleIsUser)
   const selectedSessionId = useStore(view.$storedId)
   const sessions = useStore($sessions)
+  const archivedSessions = useStore($archivedSessions)
   const resumeExhaustedSessionId = useStore($resumeExhaustedSessionId)
 
   // Durable composer/queue scope (lineage root) so auto-compression tip rotation
@@ -711,6 +713,12 @@ const ChatViewContent = memo(function ChatViewContent({
     routedSessionId,
     routedSessionView: isRoutedSessionView
   })
+
+  // An archived chat is read-only: the composer gives way to the archive notice,
+  // and the chat comes back on right-click → «Достать из архива» or on a message.
+  const openedArchivedSession = [selectedSessionId, activeSessionId, routedSessionId]
+    .filter((id): id is string => Boolean(id))
+    .some(id => archivedSessions.some(session => sessionMatchesStoredId(session, id)))
 
   const threadKey = selectedSessionId || activeSessionId || (isRoutedSessionView ? location.pathname : 'new')
 
@@ -835,10 +843,20 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-        {showChatBar && (
-          <FloatingComposerSurface>
-            <Suspense fallback={<ChatBarFallback />}>
-              <ChatBar
+        {showChatBar &&
+          (openedArchivedSession ? (
+            <div
+              className="mx-4 mb-4 flex items-center justify-center gap-2 rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) px-4 py-3 text-center text-sm text-(--ui-text-secondary)"
+              data-slot="archived-chat-lock"
+              role="note"
+            >
+              Чат в архиве. Нажмите ПКМ по чату в списке и выберите «Достать из архива» — или отправьте сообщение, и чат
+              вернётся сам.
+            </div>
+          ) : (
+            <FloatingComposerSurface>
+              <Suspense fallback={<ChatBarFallback />}>
+                <ChatBar
                 busy={busy}
                 cwd={currentCwd}
                 disabled={composerLanding.disabled}
@@ -868,9 +886,9 @@ const ChatViewContent = memo(function ChatViewContent({
                 sessionId={activeSessionId}
                 state={chatBarState}
               />
-            </Suspense>
-          </FloatingComposerSurface>
-        )}
+              </Suspense>
+            </FloatingComposerSurface>
+          ))}
       </ChatRuntimeBoundary>
     </div>
   )

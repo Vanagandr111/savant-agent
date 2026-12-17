@@ -11,7 +11,7 @@ import { Search } from '@/lib/icons'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { recordIaAction } from '@/store/ia-metrics'
 import { $bindings, bindingsFor } from '@/store/keybinds'
-import { SESSION_SEARCH_FOCUS_EVENT } from '@/store/layout'
+import { $sidebarShowArchived, SESSION_SEARCH_FOCUS_EVENT, setSidebarShowArchived } from '@/store/layout'
 import { $unreadFinishedSessionIds, markAllSessionsRead } from '@/store/session'
 import { $unreadFinishedMarkers, ackAllSessionsRead } from '@/store/session-unread'
 
@@ -70,11 +70,14 @@ export function PortalSidebarHead({ search }: { search: PortalSidebarSearch }) {
     Object.values(markers).some(ids => ids.length > 0)
   )
   const hasUnread = hasUnreadFinished || hasPersistedMarkers
+  const showArchived = useStore($sidebarShowArchived)
 
   return (
     <div className="portal-sidebar-head" data-window-drag="">
       <div className="portal-sidebar-brand">
-        <span className="portal-sidebar-wordmark">{t.simplifiedAgents.chats}</span>
+        <span className="portal-sidebar-wordmark">
+          {showArchived ? t.sidebar.filter.archived : t.simplifiedAgents.chats}
+        </span>
       </div>
       <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]" data-slot="portal-sidebar-head-actions">
         {hasUnread ? (
@@ -93,6 +96,20 @@ export function PortalSidebarHead({ search }: { search: PortalSidebarSearch }) {
             </Button>
           </Tip>
         ) : null}
+        <Tip label={t.sidebar.filter.archived}>
+          <Button
+            aria-label={t.sidebar.filter.archived}
+            aria-pressed={showArchived}
+            className="portal-sidebar-search-toggle"
+            data-active={showArchived ? 'true' : undefined}
+            data-slot="portal-sidebar-archive-toggle"
+            onClick={() => setSidebarShowArchived(!showArchived)}
+            size="icon"
+            variant="ghost"
+          >
+            <Codicon aria-hidden name="archive" size="1rem" />
+          </Button>
+        </Tip>
         <PortalFilterMenu />
         <Tip label={t.sidebar.searchAria}>
           <Button
