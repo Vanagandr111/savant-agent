@@ -62,7 +62,7 @@ function suggestionGlyph(chip: CommandSuggestion): string {
 function chipClass(chip: CommandSuggestion, active: boolean): string {
   const base = cn(
     'cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border-0 bg-transparent px-1.5',
-    'font-mono text-[0.6875rem] leading-none transition-colors duration-150',
+    'font-mono text-[0.6875rem] leading-none transition-[color,background-color,transform] duration-150 hover:-translate-y-px',
     'focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none',
     'disabled:cursor-default disabled:opacity-40'
   )
@@ -89,7 +89,7 @@ function chipClass(chip: CommandSuggestion, active: boolean): string {
 const SEGMENT_SEPARATOR = (
   <span
     aria-hidden
-    className="cmdbar-separator mx-0.5 h-3.5 w-px shrink-0 self-center bg-[color-mix(in_srgb,var(--ui-text-quaternary)_60%,transparent)]"
+    className="cmdbar-separator mx-0.5 h-3.5 w-px shrink-0 self-center bg-[color-mix(in_srgb,var(--ui-text-quaternary)_75%,transparent)]"
   />
 )
 
@@ -97,7 +97,7 @@ const SEGMENT_SEPARATOR = (
 const LINE_CURSOR = (
   <span
     aria-hidden
-    className="cmdbar-cursor cmdbar-glow flex shrink-0 items-center pr-1.5 pl-0.5 text-[0.86rem] leading-none text-(--ui-accent)"
+    className="cmdbar-cursor flex shrink-0 items-center pr-2 pl-0.5 text-[0.78rem] leading-none text-(--ui-accent) opacity-70"
   >
     ▌
   </span>
