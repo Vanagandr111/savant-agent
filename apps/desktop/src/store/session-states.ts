@@ -1183,7 +1183,7 @@ export const $attentionSessionIds = computed(
 let draftIds: readonly string[] = []
 export const $draftSessionIds = computed([$sessionStates, $sessions], (states, sessions) => {
   const unsent = (state: ClientSessionState) => {
-    if (state.busy || state.messages.length > 0) {
+    if (state.busy || (state.messages?.length ?? 0) > 0) {
       return false
     }
 
