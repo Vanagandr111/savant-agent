@@ -763,7 +763,7 @@ const ChatViewContent = memo(function ChatViewContent({
       data-session-anchor={sessionAnchor}
       data-setup-chat={setupChat ? '' : undefined}
     >
-      <BlackHoleBackdrop loop="fullpp" opacity={0.45} speed={0.9} />
+      <BlackHoleBackdrop opacity={0.45} speed={0.9} />
       {/* Savant: translucent framed box around the generated chat area. */}
       <div
         aria-hidden

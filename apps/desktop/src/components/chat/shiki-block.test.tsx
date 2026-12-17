@@ -18,17 +18,8 @@ const { codeToHtml } = vi.hoisted(() => ({
   })
 }))
 
-vi.mock('shiki', () => ({
-  bundledLanguages: { typescript: 'typescript-loader', text: 'text-loader' },
-  getSingletonHighlighter: vi.fn(async () => ({
-    codeToHtml: (code: string) => codeToHtml(code),
-    getLoadedLanguages: () => ['text', 'typescript'],
-    loadLanguage: vi.fn(async () => undefined)
-  }))
-}))
-
-vi.mock('shiki/engine/oniguruma', () => ({
-  createOnigurumaEngine: vi.fn(() => ({}) as never)
+vi.mock('@/components/chat/shiki-engine', () => ({
+  codeToShikiHtml: vi.fn(async (code: string) => codeToHtml(code))
 }))
 
 import CachedShikiBlock from '@/components/chat/shiki-block'
