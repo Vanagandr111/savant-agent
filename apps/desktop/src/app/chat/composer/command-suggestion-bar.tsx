@@ -1,3 +1,5 @@
+import './command-suggestion-bar.css'
+
 import { useAuiState } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
@@ -59,14 +61,14 @@ function suggestionGlyph(chip: CommandSuggestion): string {
 /** One segment of the T9 line: monospace text, no pill chrome; state carries the colour. */
 function chipClass(chip: CommandSuggestion, active: boolean): string {
   const base = cn(
-    'inline-flex h-full shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5',
-    'font-mono text-[0.6875rem] leading-none transition-colors',
+    'cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5',
+    'font-mono text-[0.6875rem] leading-none transition-colors duration-150',
     'focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none',
     'disabled:cursor-default disabled:opacity-40'
   )
 
   if (active) {
-    return cn(base, 'bg-[color-mix(in_srgb,var(--ui-accent)_22%,transparent)] font-semibold text-(--ui-text-primary)')
+    return cn(base, 'bg-[color-mix(in_srgb,var(--ui-accent)_18%,transparent)] font-semibold text-(--ui-text-primary)')
   }
 
   if (chip.tone === 'danger') {
@@ -87,9 +89,25 @@ function chipClass(chip: CommandSuggestion, active: boolean): string {
 const SEGMENT_SEPARATOR = (
   <span
     aria-hidden
-    className="flex shrink-0 select-none items-center self-center px-0.5 text-[0.85em] leading-none text-(--ui-text-quaternary)"
+    className="cmdbar-separator flex shrink-0 select-none items-center self-center px-0.5 text-[0.85em] leading-none text-(--ui-text-quaternary)"
   >
     │
+  </span>
+)
+
+/** Prompt glyph and the blinking block that closes the line (a terminal prompt). */
+const PROMPT_GLYPH = (
+  <span aria-hidden className="flex shrink-0 items-center pl-2 pr-1 text-[0.82rem] leading-none text-(--ui-accent)">
+    ❯
+  </span>
+)
+
+const LINE_CURSOR = (
+  <span
+    aria-hidden
+    className="cmdbar-cursor flex shrink-0 items-center pr-1.5 pl-0.5 text-[0.86rem] leading-none text-(--ui-accent)"
+  >
+    ▌
   </span>
 )
 
@@ -170,6 +188,25 @@ export function CommandSuggestionBar({
 
   const [pendingId, setPendingId] = useState<null | string>(null)
   const pendingRef = useRef(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  // The right-edge fade only belongs on a row that actually overflows: a short
+  // row hugs its content (w-fit), so an unconditional mask would dim its tail.
+  useEffect(() => {
+    const check = () => {
+      const row = rowRef.current
+
+      if (row) {
+        setOverflowing(row.scrollWidth > row.clientWidth + 1)
+      }
+    }
+
+    check()
+    window.addEventListener('resize', check)
+
+    return () => window.removeEventListener('resize', check)
+  })
 
   const runInstant = useCallback(
     async (chip: CommandSuggestion) => {
@@ -212,27 +249,34 @@ export function CommandSuggestionBar({
   }
 
   const pending = pendingId !== null
+  const modelKey = model.chips.map(chip => chip.id).join(',')
 
   return (
     <div className="px-[5px] pb-1.5 pt-0.5" data-slot="command-suggestion-bar">
       <div
         aria-label={copy.barLabel}
-        className="flex h-7 items-stretch overflow-x-auto border-y border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) font-mono [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="inline-flex h-7 w-fit max-w-full items-stretch overflow-x-auto rounded-[5px] border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) font-mono shadow-[0_6px_16px_-10px_rgba(0,0,0,0.65)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         data-slot="command-suggestion-row"
+        ref={rowRef}
         role="toolbar"
-        style={{
-          // Soft fade at the right edge of the row itself, so a clipped next
-          // segment reads as "scroll for more" without an overlay darkening it.
-          maskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)',
-          WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)'
-        }}
+        style={
+          overflowing
+            ? {
+                // Soft fade at the right edge of an overflowing row so a clipped
+                // segment reads as "scroll for more".
+                maskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)',
+                WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)'
+              }
+            : undefined
+        }
       >
+        {PROMPT_GLYPH}
         {drilled && (
           <>
             <Tip boundary="viewport" label={<span className="text-[0.68rem]">{copy.backHint}</span>} side="top">
               <button
                 aria-label={copy.back}
-                className="inline-flex h-full shrink-0 cursor-pointer items-center border-0 bg-transparent px-2 font-mono text-[0.78rem] leading-none text-(--ui-text-secondary) transition-colors hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none"
+                className="cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center border-0 bg-transparent px-1.5 font-mono text-[0.78rem] leading-none text-(--ui-text-secondary) transition-colors duration-150 hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none"
                 data-slot="command-suggestion-back"
                 onClick={() => setDismissedFor(drill)}
                 type="button"
@@ -259,18 +303,20 @@ export function CommandSuggestionBar({
           )
 
           return (
-            <Fragment key={`${model.scope}:${chip.id}`}>
+            <Fragment key={`${modelKey}:${chip.id}`}>
               {index > 0 && SEGMENT_SEPARATOR}
               <Tip boundary="viewport" label={tip} side="top">
                 <button
                   aria-label={meta?.syntax ?? chip.label}
                   aria-pressed={chip.kind === 'prefix' ? active : undefined}
                   className={chipClass(chip, active)}
+                  data-active={active ? '' : undefined}
                   data-emphasis={chip.emphasis ? '' : undefined}
                   data-kind={chip.kind}
                   data-slot="command-suggestion-chip"
                   disabled={pending}
                   onClick={() => chooseChip(chip)}
+                  style={{ animationDelay: `${Math.min(index, 9) * 24}ms` }}
                   type="button"
                 >
                   {isPending ? (
@@ -293,6 +339,7 @@ export function CommandSuggestionBar({
             </Fragment>
           )
         })}
+        {LINE_CURSOR}
       </div>
     </div>
   )
