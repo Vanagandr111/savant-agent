@@ -61,7 +61,7 @@ function suggestionGlyph(chip: CommandSuggestion): string {
 /** One segment of the T9 line: monospace text, no pill chrome; state carries the colour. */
 function chipClass(chip: CommandSuggestion, active: boolean): string {
   const base = cn(
-    'cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5',
+    'cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center gap-1 rounded-[3px] border-0 bg-transparent px-1.5',
     'font-mono text-[0.6875rem] leading-none transition-colors duration-150',
     'focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none',
     'disabled:cursor-default disabled:opacity-40'
@@ -89,23 +89,15 @@ function chipClass(chip: CommandSuggestion, active: boolean): string {
 const SEGMENT_SEPARATOR = (
   <span
     aria-hidden
-    className="cmdbar-separator flex shrink-0 select-none items-center self-center px-0.5 text-[0.85em] leading-none text-(--ui-text-quaternary)"
-  >
-    │
-  </span>
+    className="cmdbar-separator mx-0.5 h-3.5 w-px shrink-0 self-center bg-[color-mix(in_srgb,var(--ui-text-quaternary)_60%,transparent)]"
+  />
 )
 
 /** Prompt glyph and the blinking block that closes the line (a terminal prompt). */
-const PROMPT_GLYPH = (
-  <span aria-hidden className="flex shrink-0 items-center pl-2 pr-1 text-[0.82rem] leading-none text-(--ui-accent)">
-    ❯
-  </span>
-)
-
 const LINE_CURSOR = (
   <span
     aria-hidden
-    className="cmdbar-cursor flex shrink-0 items-center pr-1.5 pl-0.5 text-[0.86rem] leading-none text-(--ui-accent)"
+    className="cmdbar-cursor cmdbar-glow flex shrink-0 items-center pr-1.5 pl-0.5 text-[0.86rem] leading-none text-(--ui-accent)"
   >
     ▌
   </span>
@@ -250,12 +242,21 @@ export function CommandSuggestionBar({
 
   const pending = pendingId !== null
   const modelKey = model.chips.map(chip => chip.id).join(',')
+  const liveState =
+    context.estop || awaitingInput || dot === 'working' || dot === 'stalled' || dot === 'needs-input' || dot === 'delegating' || dot === 'background'
+  const pulseTone = context.estop
+    ? 'bg-destructive'
+    : awaitingInput || dot === 'needs-input'
+      ? 'bg-ds-warning'
+      : liveState
+        ? 'bg-(--ui-accent)'
+        : 'bg-(--ui-text-quaternary)'
 
   return (
-    <div className="px-[5px] pb-1.5 pt-0.5" data-slot="command-suggestion-bar">
+    <div className="px-[5px] pb-1 pt-0.5" data-slot="command-suggestion-bar">
       <div
         aria-label={copy.barLabel}
-        className="inline-flex h-7 w-fit max-w-full items-stretch overflow-x-auto rounded-[5px] border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) font-mono shadow-[0_6px_16px_-10px_rgba(0,0,0,0.65)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="cmdbar-shell inline-flex h-7 w-fit max-w-full items-stretch overflow-x-auto rounded-[6px] border border-(--ui-stroke-tertiary) font-mono [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         data-slot="command-suggestion-row"
         ref={rowRef}
         role="toolbar"
@@ -270,7 +271,15 @@ export function CommandSuggestionBar({
             : undefined
         }
       >
-        {PROMPT_GLYPH}
+        <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-2">
+          <span
+            aria-hidden
+            className={cn('size-1.5 shrink-0 rounded-full transition-colors duration-200', pulseTone, liveState && 'cmdbar-pulse')}
+          />
+          <span aria-hidden className="cmdbar-glow text-[0.82rem] leading-none text-(--ui-accent)">
+            ❯
+          </span>
+        </span>
         {drilled && (
           <>
             <Tip boundary="viewport" label={<span className="text-[0.68rem]">{copy.backHint}</span>} side="top">
