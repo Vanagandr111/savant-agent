@@ -2883,6 +2883,8 @@ export const ruOverrides = {
       instantHint: 'Сработает сразу по клику',
       prefixHint: 'Вставит команду в начало сообщения',
       prefixActiveHint: 'Уже в начале сообщения — клик уберёт',
+      scrollLeft: 'Прокрутить команды влево',
+      scrollRight: 'Прокрутить команды вправо',
       chips: {
         stop: { syntax: '/stop', description: 'Остановить текущий ход и его фоновые процессы' },
         steer: { syntax: '/steer <текст>', description: 'Добавить правку в текущий ход после следующего вызова инструмента' },

@@ -3772,6 +3772,8 @@ export const en: Translations = {
       instantHint: 'Runs now — one click',
       prefixHint: 'Inserts the command at the start of the message',
       prefixActiveHint: 'Already at the start — click to remove',
+      scrollLeft: 'Scroll commands left',
+      scrollRight: 'Scroll commands right',
       chips: {
         stop: { syntax: '/stop', description: 'Stop the running turn and its background processes' },
         steer: { syntax: '/steer <text>', description: 'Add a correction to the live turn after its next tool call' },

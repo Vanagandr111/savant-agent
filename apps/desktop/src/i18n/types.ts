@@ -3220,6 +3220,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       instantHint: string
       prefixHint: string
       prefixActiveHint: string
+      scrollLeft: string
+      scrollRight: string
       chips: Record<string, { syntax: string; description: string }>
     }
   } & PortalComposerCopy

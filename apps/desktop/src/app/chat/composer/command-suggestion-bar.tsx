@@ -181,24 +181,66 @@ export function CommandSuggestionBar({
   const [pendingId, setPendingId] = useState<null | string>(null)
   const pendingRef = useRef(false)
   const rowRef = useRef<HTMLDivElement>(null)
-  const [overflowing, setOverflowing] = useState(false)
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false })
 
-  // The right-edge fade only belongs on a row that actually overflows: a short
-  // row hugs its content (w-fit), so an unconditional mask would dim its tail.
+  // Overflow affordances: the side arrows show while the row overflows, the
+  // edge fades follow the scroll position, and the mouse wheel scrolls the row
+  // horizontally (a vertical wheel over the bar maps to scrollLeft).
   useEffect(() => {
-    const check = () => {
-      const row = rowRef.current
+    const row = rowRef.current
 
-      if (row) {
-        setOverflowing(row.scrollWidth > row.clientWidth + 1)
+    const measure = () => {
+      if (!row) {
+        return
       }
+
+      const left = row.scrollLeft > 1
+      const right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1
+
+      setScrollEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }))
     }
 
-    check()
-    window.addEventListener('resize', check)
+    measure()
 
-    return () => window.removeEventListener('resize', check)
+    if (!row) {
+      return undefined
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || row.scrollWidth <= row.clientWidth + 1) {
+        return
+      }
+
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+
+      if (!delta) {
+        return
+      }
+
+      event.preventDefault()
+      row.scrollLeft += delta
+    }
+
+    row.addEventListener('scroll', measure, { passive: true })
+    row.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('resize', measure)
+
+    return () => {
+      row.removeEventListener('scroll', measure)
+      row.removeEventListener('wheel', onWheel)
+      window.removeEventListener('resize', measure)
+    }
   })
+
+  const scrollStep = (direction: -1 | 1) => {
+    const row = rowRef.current
+
+    if (!row) {
+      return
+    }
+
+    row.scrollBy({ behavior: 'smooth', left: direction * Math.max(140, Math.round(row.clientWidth * 0.55)) })
+  }
 
   const runInstant = useCallback(
     async (chip: CommandSuggestion) => {
@@ -252,25 +294,50 @@ export function CommandSuggestionBar({
         ? 'bg-(--ui-accent)'
         : 'bg-(--ui-text-quaternary)'
 
+  const arrowClass =
+    'cmdbar-arrow flex shrink-0 cursor-pointer items-center border-0 bg-transparent px-1.5 font-mono text-[0.82rem] leading-none text-(--ui-text-tertiary) transition-colors duration-150 hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none disabled:cursor-default disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-(--ui-text-tertiary)'
+
   return (
     <div className="px-[5px] pb-1 pt-0.5" data-slot="command-suggestion-bar">
-      <div
-        aria-label={copy.barLabel}
-        className="cmdbar-shell inline-flex h-7 w-fit max-w-full items-stretch overflow-x-auto rounded-[6px] border border-(--ui-stroke-tertiary) font-mono [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        data-slot="command-suggestion-row"
-        ref={rowRef}
-        role="toolbar"
-        style={
-          overflowing
-            ? {
-                // Soft fade at the right edge of an overflowing row so a clipped
-                // segment reads as "scroll for more".
-                maskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)',
-                WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)'
-              }
-            : undefined
-        }
-      >
+      <div className="cmdbar-shell inline-flex h-7 w-fit max-w-full items-stretch overflow-hidden rounded-[6px] border border-(--ui-stroke-tertiary) font-mono">
+        {(scrollEdges.left || scrollEdges.right) && (
+          <button
+            aria-label={copy.scrollLeft}
+            className={arrowClass}
+            data-slot="command-suggestion-scroll-left"
+            disabled={!scrollEdges.left}
+            onClick={() => scrollStep(-1)}
+            type="button"
+          >
+            ‹
+          </button>
+        )}
+        <div
+          aria-label={copy.barLabel}
+          className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-slot="command-suggestion-row"
+          ref={rowRef}
+          role="toolbar"
+          style={
+            scrollEdges.left && scrollEdges.right
+              ? {
+                  // Both edges fade while the row overflows in both directions.
+                  maskImage: 'linear-gradient(to right, transparent, black 1rem, black calc(100% - 1.25rem), transparent)',
+                  WebkitMaskImage: 'linear-gradient(to right, transparent, black 1rem, black calc(100% - 1.25rem), transparent)'
+                }
+              : scrollEdges.left
+                ? {
+                    maskImage: 'linear-gradient(to right, transparent, black 1rem, black 100%)',
+                    WebkitMaskImage: 'linear-gradient(to right, transparent, black 1rem, black 100%)'
+                  }
+                : scrollEdges.right
+                  ? {
+                      maskImage: 'linear-gradient(to right, black calc(100% - 1.25rem), transparent)',
+                      WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.25rem), transparent)'
+                    }
+                  : undefined
+          }
+        >
         <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-2">
           <span
             aria-hidden
@@ -290,7 +357,7 @@ export function CommandSuggestionBar({
                 onClick={() => setDismissedFor(drill)}
                 type="button"
               >
-                ‹
+                ↩
               </button>
             </Tip>
             {SEGMENT_SEPARATOR}
@@ -349,6 +416,19 @@ export function CommandSuggestionBar({
           )
         })}
         {LINE_CURSOR}
+        </div>
+        {(scrollEdges.left || scrollEdges.right) && (
+          <button
+            aria-label={copy.scrollRight}
+            className={arrowClass}
+            data-slot="command-suggestion-scroll-right"
+            disabled={!scrollEdges.right}
+            onClick={() => scrollStep(1)}
+            type="button"
+          >
+            ›
+          </button>
+        )}
       </div>
     </div>
   )

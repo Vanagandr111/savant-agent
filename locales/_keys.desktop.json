@@ -1124,6 +1124,8 @@
     "composer.commandSuggestions.instantHint",
     "composer.commandSuggestions.prefixActiveHint",
     "composer.commandSuggestions.prefixHint",
+    "composer.commandSuggestions.scrollLeft",
+    "composer.commandSuggestions.scrollRight",
     "composer.commonCommands",
     "composer.couldNotPreview",
     "composer.dictate",
