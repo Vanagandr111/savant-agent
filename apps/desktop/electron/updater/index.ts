@@ -76,6 +76,8 @@ export interface UpdaterStatusWire {
   latestTag?: string | null
   /** Cleared for packaged builds: the checkout's commit must not claim "on latest". */
   targetSha?: string | null
+  /** The offered release is older than the running build: installing moves back (stable rollback). */
+  rollback?: boolean
   commits?: { sha: string; summary: string; author: string; at: number }[]
   dirty?: boolean
   hermesRoot?: string

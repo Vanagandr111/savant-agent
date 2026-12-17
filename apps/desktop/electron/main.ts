@@ -16646,7 +16646,8 @@ async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<Updat
     updateAvailable: info.available,
     sourceVersion: info.version ?? base.sourceVersion,
     behind: info.available ? (base.behind ?? null) : 0,
-    targetSha: null
+    targetSha: null,
+    rollback: info.rollback === true
   }
 }
 
@@ -16678,7 +16679,12 @@ ipcMain.handle('hermes:updates:apply', async (_event, payload) =>
 ipcMain.handle('hermes:updates:channel:set', async (_event, name: unknown): Promise<UpdaterStatusWire> => {
   assertSourceUpdateChannel(INSTALL_STAMP)
 
-  return resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
+  const status = await resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
+
+  // The About selector shows the same status the periodic check reports: for a
+  // packaged self build that is the feed, so a channel switch to stable offers
+  // its release (a rollback from a dev build) at once.
+  return reconcileFeedAvailability(status)
 })
 
 /**
@@ -18062,6 +18068,13 @@ type SavantUpdateInfo = {
   url?: string
   notes?: string
   error?: string
+  /** The offered release is OLDER than the running build: the stable channel rollback. */
+  rollback?: boolean
+}
+
+/** A dev build carries the Dev suffix rule: the dev branch or the dev release channel. */
+function isDevBuild(): boolean {
+  return INSTALL_STAMP?.branch === 'dev' || packagedReleaseChannel(INSTALL_STAMP) === 'dev'
 }
 
 async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
@@ -18086,7 +18099,11 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     // that link by hand. `detectRendererSkew` fails quiet, so a dev run or a
     // non-git build simply reports no skew and the version compare decides.
     const skewed = (await detectRendererSkew()).outOfSync
-    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed })
+    // Switching a dev build to the stable channel: the stable feed's release is
+    // older than the running build, and that is the point of the switch.
+    const savedChannel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
+    const rollback = savedChannel !== 'main' && isDevBuild()
+    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed, rollback })
 
     // A feed older than the install is never offered; say so in the log so a
     // "why is there no update" report shows the cause instead of silence.
@@ -18094,12 +18111,17 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
       rememberLog(`[savant] feed ${feed.version} behind current ${current}; not offering`)
     }
 
+    if (verdict.reason === 'rollback') {
+      rememberLog(`[savant] rollback offered: dev build ${current} -> stable release ${feed.version}`)
+    }
+
     return {
       available: verdict.available,
       current,
       version: feed.version,
       url: feed.url,
-      notes: feed.notes
+      notes: feed.notes,
+      rollback: verdict.reason === 'rollback'
     }
   } catch (error) {
     return { available: false, current, error: error instanceof Error ? error.message : String(error) }

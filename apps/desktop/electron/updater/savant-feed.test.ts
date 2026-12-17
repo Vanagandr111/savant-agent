@@ -52,4 +52,18 @@ describe('savantUpdateAvailability', () => {
       reason: 'feed-behind'
     })
   })
+
+  // Switching a dev build to the stable channel: the stable feed's release is
+  // older than the running build and installing it is the rollback the switch asked for.
+  it('offers an older feed release as a rollback when the user switched a dev build to stable', () => {
+    expect(
+      savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.61', skewed: false, rollback: true })
+    ).toEqual({ available: true, reason: 'rollback' })
+  })
+
+  it('keeps the downgrade guard for a newer build without the rollback switch', () => {
+    expect(
+      savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.61', skewed: false, rollback: false })
+    ).toEqual({ available: false, reason: 'feed-behind' })
+  })
 })
