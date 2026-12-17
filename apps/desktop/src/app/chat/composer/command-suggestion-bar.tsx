@@ -1,6 +1,6 @@
 import { useAuiState } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { Codicon } from '@/components/ui/codicon'
@@ -42,47 +42,64 @@ export interface CommandSuggestionBarProps {
   writeDraft: (next: string) => void
 }
 
-const CHIP_ICON: Record<string, string> = {
-  'pause-off': 'debug-continue',
-  stop: 'debug-stop'
+const CHIP_GLYPH: Record<string, string> = {
+  'pause-off': '▶',
+  stop: '■'
 }
 
-function SuggestionIcon({ chip }: { chip: CommandSuggestion }) {
+/** Console-style type marker: ▸ runs now, … waits for your text, ■/▶ stop things. */
+function suggestionGlyph(chip: CommandSuggestion): string {
   if (chip.kind === 'prefix') {
-    return <Codicon aria-hidden className="opacity-55" name="ellipsis" size="0.72rem" />
+    return '…'
   }
 
-  return <Codicon aria-hidden name={CHIP_ICON[chip.id] ?? 'zap'} size="0.72rem" />
+  return CHIP_GLYPH[chip.id] ?? '▸'
 }
 
-function chipToneClass(chip: CommandSuggestion): string {
+/** One segment of the T9 line: monospace text, no pill chrome; state carries the colour. */
+function chipClass(chip: CommandSuggestion, active: boolean): string {
+  const base = cn(
+    'inline-flex h-full shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5',
+    'font-mono text-[0.6875rem] leading-none transition-colors',
+    'focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none',
+    'disabled:cursor-default disabled:opacity-40'
+  )
+
+  if (active) {
+    return cn(base, 'bg-[color-mix(in_srgb,var(--ui-accent)_22%,transparent)] font-semibold text-(--ui-text-primary)')
+  }
+
   if (chip.tone === 'danger') {
-    return 'border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20'
+    return cn(base, 'text-destructive hover:bg-destructive/12', chip.emphasis && 'bg-destructive/10 font-semibold')
   }
 
   if (chip.tone === 'automation') {
-    return 'border-[color-mix(in_srgb,var(--ui-accent)_42%,transparent)] bg-(--ui-bg-elevated) text-(--ui-text-secondary) hover:text-(--ui-text-primary)'
+    return cn(
+      base,
+      'text-(--ui-accent) hover:bg-(--ui-control-hover-background)',
+      chip.emphasis && 'bg-[color-mix(in_srgb,var(--ui-accent)_14%,transparent)] font-semibold'
+    )
   }
 
-  return 'border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary)'
+  return cn(base, 'text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary)')
 }
 
-function chipEmphasisClass(chip: CommandSuggestion): string {
-  if (!chip.emphasis) {
-    return ''
-  }
-
-  return chip.tone === 'danger'
-    ? 'ring-1 ring-destructive/40'
-    : 'border-(--ui-accent) bg-[color-mix(in_srgb,var(--ui-accent)_15%,transparent)] text-(--ui-text-primary)'
-}
+const SEGMENT_SEPARATOR = (
+  <span
+    aria-hidden
+    className="flex shrink-0 select-none items-center self-center px-0.5 text-[0.85em] leading-none text-(--ui-text-quaternary)"
+  >
+    │
+  </span>
+)
 
 /**
- * COMMAND SUGGESTION BAR — the T9 strip above the composer. Chips come from
+ * COMMAND SUGGESTION BAR — the T9 line above the composer. Segments come from
  * `deriveCommandSuggestions`; instant chips run a slash command through the
  * existing dispatcher, prefix chips edit the draft (swap-in-place, toggle on a
- * second click). Tooltips use the project's portal `Tip`, so the bar's
- * horizontal overflow never clips them.
+ * second click). Console styling: one monospace line, `│` dividers, no pills.
+ * Tooltips use the project's portal `Tip`, so the row's horizontal overflow
+ * never clips them.
  */
 export function CommandSuggestionBar({
   busyInputMode,
@@ -200,58 +217,56 @@ export function CommandSuggestionBar({
     <div className="px-[5px] pb-1.5 pt-0.5" data-slot="command-suggestion-bar">
       <div
         aria-label={copy.barLabel}
-        className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex h-7 items-stretch overflow-x-auto border-y border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) font-mono [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         data-slot="command-suggestion-row"
         role="toolbar"
         style={{
           // Soft fade at the right edge of the row itself, so a clipped next
-          // chip reads as "scroll for more" without an overlay darkening chips.
+          // segment reads as "scroll for more" without an overlay darkening it.
           maskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)',
           WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 1.5rem), transparent)'
         }}
       >
-          {drilled && (
+        {drilled && (
+          <>
             <Tip boundary="viewport" label={<span className="text-[0.68rem]">{copy.backHint}</span>} side="top">
               <button
                 aria-label={copy.back}
-                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) text-(--ui-text-secondary) transition-colors hover:text-(--ui-text-primary)"
+                className="inline-flex h-full shrink-0 cursor-pointer items-center border-0 bg-transparent px-2 font-mono text-[0.78rem] leading-none text-(--ui-text-secondary) transition-colors hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none"
                 data-slot="command-suggestion-back"
                 onClick={() => setDismissedFor(drill)}
                 type="button"
               >
-                <Codicon aria-hidden name="chevron-left" size="0.8rem" />
+                ‹
               </button>
             </Tip>
-          )}
-          {model.chips.map(chip => {
-            const active = isSuggestionActive(text, chip)
-            const meta = copy.chips[chip.id]
-            const isPending = pendingId === chip.id
-            const hint = active ? copy.prefixActiveHint : chip.kind === 'instant' ? copy.instantHint : copy.prefixHint
-            const tip = (
-              <span className="flex flex-col gap-0.5 text-left">
-                <code className="font-mono text-[0.7rem] font-semibold">{meta?.syntax ?? chip.label}</code>
-                {meta?.description ? (
-                  <span className="text-[0.68rem] font-normal leading-snug opacity-85">{meta.description}</span>
-                ) : null}
-                <span className="text-[0.62rem] font-normal leading-snug opacity-65">{hint}</span>
-              </span>
-            )
+            {SEGMENT_SEPARATOR}
+          </>
+        )}
+        {model.chips.map((chip, index) => {
+          const active = isSuggestionActive(text, chip)
+          const meta = copy.chips[chip.id]
+          const isPending = pendingId === chip.id
+          const hint = active ? copy.prefixActiveHint : chip.kind === 'instant' ? copy.instantHint : copy.prefixHint
+          const tip = (
+            <span className="flex flex-col gap-0.5 text-left">
+              <code className="font-mono text-[0.7rem] font-semibold">{meta?.syntax ?? chip.label}</code>
+              {meta?.description ? (
+                <span className="text-[0.68rem] font-normal leading-snug opacity-85">{meta.description}</span>
+              ) : null}
+              <span className="text-[0.62rem] font-normal leading-snug opacity-65">{hint}</span>
+            </span>
+          )
 
-            return (
-              <Tip boundary="viewport" key={`${model.scope}:${chip.id}`} label={tip} side="top">
+          return (
+            <Fragment key={`${model.scope}:${chip.id}`}>
+              {index > 0 && SEGMENT_SEPARATOR}
+              <Tip boundary="viewport" label={tip} side="top">
                 <button
                   aria-label={meta?.syntax ?? chip.label}
                   aria-pressed={chip.kind === 'prefix' ? active : undefined}
-                  className={cn(
-                    'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[0.6875rem] font-medium leading-none transition-colors',
-                    'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--ui-accent)',
-                    'disabled:cursor-default disabled:opacity-45',
-                    chipToneClass(chip),
-                    chipEmphasisClass(chip),
-                    active &&
-                      'border-(--ui-accent) bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] text-(--ui-text-primary)'
-                  )}
+                  className={chipClass(chip, active)}
+                  data-emphasis={chip.emphasis ? '' : undefined}
                   data-kind={chip.kind}
                   data-slot="command-suggestion-chip"
                   disabled={pending}
@@ -261,13 +276,23 @@ export function CommandSuggestionBar({
                   {isPending ? (
                     <Codicon aria-hidden className="opacity-70" name="loading" size="0.72rem" spinning />
                   ) : (
-                    <SuggestionIcon chip={chip} />
+                    chip.kind === 'instant' && (
+                      <span aria-hidden className="text-[0.8em] leading-none opacity-75">
+                        {suggestionGlyph(chip)}
+                      </span>
+                    )
                   )}
                   <span className="whitespace-nowrap">{chip.label}</span>
+                  {chip.kind === 'prefix' && !isPending && (
+                    <span aria-hidden className="text-[0.78em] leading-none opacity-55">
+                      {suggestionGlyph(chip)}
+                    </span>
+                  )}
                 </button>
               </Tip>
-            )
-          })}
+            </Fragment>
+          )
+        })}
       </div>
     </div>
   )
