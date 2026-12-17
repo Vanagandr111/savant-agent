@@ -1,12 +1,14 @@
 import { SLASH_COMMAND_RE } from '@hermes/shared'
 
+import { commandSuggestionDrill } from './command-suggestions'
+
 /**
  * Every fact the app derives from the assistant-ui composer text through
  * `useAuiState` (send-button state, the `?` help sigil, steer vs slash, the
- * empty placeholder, hard-newline layout). A keystroke that leaves this
- * signature unchanged is invisible to every one of those selectors, so its
- * store write can wait. Add a field here when a new `s.composer.text`
- * selector appears.
+ * empty placeholder, hard-newline layout, the command-suggestion bar's
+ * drill-down). A keystroke that leaves this signature unchanged is invisible
+ * to every one of those selectors, so its store write can wait. Add a field
+ * here when a new `s.composer.text` selector appears.
  */
 export function composerTextEdges(text: string): string {
   const trimmed = text.trim()
@@ -16,7 +18,8 @@ export function composerTextEdges(text: string): string {
     trimmed.length > 0,
     text === '?',
     trimmed.length > 0 && !SLASH_COMMAND_RE.test(trimmed),
-    text.trimEnd().includes('\n')
+    text.trimEnd().includes('\n'),
+    commandSuggestionDrill(text)
   ].join('|')
 }
 

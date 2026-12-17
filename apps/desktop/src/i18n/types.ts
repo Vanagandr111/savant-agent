@@ -3213,6 +3213,15 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     snippets: Record<string, { label: string; description: string; text: string }>
     dropFiles: string
     dropSession: string
+    commandSuggestions: {
+      barLabel: string
+      back: string
+      backHint: string
+      instantHint: string
+      prefixHint: string
+      prefixActiveHint: string
+      chips: Record<string, { syntax: string; description: string }>
+    }
   } & PortalComposerCopy
 
   statusStack: {

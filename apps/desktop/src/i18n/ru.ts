@@ -2875,6 +2875,46 @@ export const ruOverrides = {
         description: 'Разберите, как работает выделенный код, и дайте ссылки на ключевые файлы.',
         text: 'Пожалуйста, объясните, как это работает, и укажите ключевые файлы.'
       }
+    },
+    commandSuggestions: {
+      barLabel: 'Подсказки команд',
+      back: 'Назад',
+      backHint: 'Вернуться к основному ряду команд',
+      instantHint: 'Сработает сразу по клику',
+      prefixHint: 'Вставит команду в начало сообщения',
+      prefixActiveHint: 'Уже в начале сообщения — клик уберёт',
+      chips: {
+        stop: { syntax: '/stop', description: 'Остановить текущий ход и его фоновые процессы' },
+        steer: { syntax: '/steer <текст>', description: 'Добавить правку в текущий ход после следующего вызова инструмента' },
+        queue: { syntax: '/queue <текст>', description: 'Поставить сообщение в очередь следующим ходом' },
+        btw: { syntax: '/btw <вопрос>', description: 'Задать побочный вопрос по этому чату, не прерывая его' },
+        bg: { syntax: '/bg <запрос>', description: 'Выполнить запрос в отдельной фоновой сессии' },
+        agents: { syntax: '/agents', description: 'Показать активных агентов и задачи' },
+        compress: { syntax: '/compress', description: 'Сжать контекст разговора' },
+        status: { syntax: '/status', description: 'Показать сессию, модель, токены и контекст' },
+        plan: { syntax: '/plan <задача>', description: 'Написать план реализации в .hermes/plans/ без выполнения' },
+        review: { syntax: '/review [указания]', description: 'Запустить независимого субагента для ревью сделанного' },
+        loop: { syntax: '/loop <запрос>', description: 'Повторять запрос в этом чате по таймеру' },
+        branch: { syntax: '/branch [название]', description: 'Ответвить чат в новую сессию' },
+        'pause-off': { syntax: '/pause off', description: 'Снять глобальную экстренную паузу и вернуть новую работу' },
+        goal: { syntax: '/goal <текст>', description: 'Поставить постоянную цель, которую Hermes ведёт до выполнения' },
+        'goal-add': { syntax: '/goal add <критерий>', description: 'Добавить критерий выполнения к активной цели' },
+        'goal-draft': { syntax: '/goal draft <текст>', description: 'Составить контракт выполнения цели до старта' },
+        'goal-gate-add': { syntax: '/goal gate add <команда>', description: 'Добавить shell-гейт, обязательный перед завершением цели' },
+        'goal-verbatim': { syntax: '/goal -- <текст>', description: 'Назначить цель, начинающуюся со служебного слова' },
+        'goal-status': { syntax: '/goal status', description: 'Показать статус цели и бюджет ходов' },
+        'goal-pause': { syntax: '/goal pause', description: 'Приостановить продолжение цели' },
+        'goal-resume': { syntax: '/goal resume', description: 'Продолжить цель (и вернуть её после /stop)' },
+        'goal-clear': { syntax: '/goal clear', description: 'Снять цель' },
+        'goal-unwait': { syntax: '/goal unwait', description: 'Снять барьер ожидания цели и продолжить сейчас' },
+        'loop-forever': { syntax: '/loop … --forever', description: 'Крутить цикл без лимита запусков' },
+        'loop-later': { syntax: '/loop … --later', description: 'Первый запуск через интервал, а не сразу' },
+        'loop-times': { syntax: '/loop … --times <N>', description: 'Остановить цикл после N запусков' },
+        'loop-status': { syntax: '/loop status', description: 'Показать статус цикла' },
+        'loop-pause': { syntax: '/loop pause', description: 'Приостановить цикл' },
+        'loop-resume': { syntax: '/loop resume', description: 'Возобновить цикл' },
+        'loop-stop': { syntax: '/loop stop', description: 'Остановить цикл' }
+      }
     }
   },
   statusStack: {

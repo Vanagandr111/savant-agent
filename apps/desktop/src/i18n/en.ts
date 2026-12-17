@@ -3765,6 +3765,46 @@ export const en: Translations = {
       agent => `Give ${agent} a task`,
       agent => `Automate something with ${agent}`
     ],
+    commandSuggestions: {
+      barLabel: 'Command suggestions',
+      back: 'Back',
+      backHint: 'Return to the main command row',
+      instantHint: 'Runs now — one click',
+      prefixHint: 'Inserts the command at the start of the message',
+      prefixActiveHint: 'Already at the start — click to remove',
+      chips: {
+        stop: { syntax: '/stop', description: 'Stop the running turn and its background processes' },
+        steer: { syntax: '/steer <text>', description: 'Add a correction to the live turn after its next tool call' },
+        queue: { syntax: '/queue <text>', description: 'Queue the message as the next turn' },
+        btw: { syntax: '/btw <question>', description: 'Ask a side question about this chat without interrupting it' },
+        bg: { syntax: '/bg <prompt>', description: 'Run the prompt in a separate background session' },
+        agents: { syntax: '/agents', description: 'Show active agents and running tasks' },
+        compress: { syntax: '/compress', description: 'Compress this conversation context' },
+        status: { syntax: '/status', description: 'Show session, model, tokens and context info' },
+        plan: { syntax: '/plan <task>', description: 'Write an implementation plan to .hermes/plans/ without executing it' },
+        review: { syntax: '/review [instructions]', description: 'Spawn an independent subagent to review the work just discussed' },
+        loop: { syntax: '/loop <prompt>', description: 'Re-run a prompt on a recurring interval in this chat' },
+        branch: { syntax: '/branch [name]', description: 'Fork this chat into a new session' },
+        'pause-off': { syntax: '/pause off', description: 'Lift the global emergency stop and let new work start again' },
+        goal: { syntax: '/goal <text>', description: 'Set a standing goal Hermes works on across turns until achieved' },
+        'goal-add': { syntax: '/goal add <criterion>', description: 'Add an acceptance criterion to the active goal' },
+        'goal-draft': { syntax: '/goal draft <text>', description: 'Draft a completion contract for the goal before starting' },
+        'goal-gate-add': { syntax: '/goal gate add <command>', description: 'Add a shell gate that must pass before the goal counts as done' },
+        'goal-verbatim': { syntax: '/goal -- <text>', description: 'Set a goal whose text starts with a control word' },
+        'goal-status': { syntax: '/goal status', description: 'Show the goal status and turn budget' },
+        'goal-pause': { syntax: '/goal pause', description: 'Pause goal continuation' },
+        'goal-resume': { syntax: '/goal resume', description: 'Resume goal continuation (also re-arms it after Stop)' },
+        'goal-clear': { syntax: '/goal clear', description: 'Clear the goal' },
+        'goal-unwait': { syntax: '/goal unwait', description: 'Lift the goal wait barrier and continue now' },
+        'loop-forever': { syntax: '/loop … --forever', description: 'Run the loop without a run limit' },
+        'loop-later': { syntax: '/loop … --later', description: 'Wait one interval before the first run' },
+        'loop-times': { syntax: '/loop … --times <N>', description: 'Stop the loop after N runs' },
+        'loop-status': { syntax: '/loop status', description: 'Show the loop status' },
+        'loop-pause': { syntax: '/loop pause', description: 'Pause the loop' },
+        'loop-resume': { syntax: '/loop resume', description: 'Resume the loop' },
+        'loop-stop': { syntax: '/loop stop', description: 'Stop the loop' }
+      }
+    }
   },
 
   statusStack: {
