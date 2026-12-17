@@ -3774,6 +3774,11 @@ export const en: Translations = {
       prefixActiveHint: 'Already at the start — click to remove',
       scrollLeft: 'Scroll commands left',
       scrollRight: 'Scroll commands right',
+      stateBackground: 'Background work running',
+      stateEstop: 'Global pause engaged (/pause)',
+      stateIdle: 'Idle',
+      stateNeedsInput: 'Waiting for your answer',
+      stateWorking: 'Turn running',
       chips: {
         stop: { syntax: '/stop', description: 'Stop the running turn and its background processes' },
         steer: { syntax: '/steer <text>', description: 'Add a correction to the live turn after its next tool call' },

@@ -78,8 +78,8 @@ function chipClass(chip: CommandSuggestion, active: boolean): string {
   if (chip.tone === 'automation') {
     return cn(
       base,
-      'text-(--ui-accent) hover:bg-(--ui-control-hover-background)',
-      chip.emphasis && 'bg-[color-mix(in_srgb,var(--ui-accent)_14%,transparent)] font-semibold'
+      'text-[color-mix(in_srgb,var(--ui-accent)_82%,var(--ui-text-primary))] hover:bg-(--ui-control-hover-background)',
+      chip.emphasis && 'bg-[color-mix(in_srgb,var(--ui-accent)_14%,transparent)] font-semibold text-(--ui-text-primary)'
     )
   }
 
@@ -293,6 +293,15 @@ export function CommandSuggestionBar({
       : liveState
         ? 'bg-(--ui-accent)'
         : 'bg-(--ui-text-quaternary)'
+  const stateLabel = context.estop
+    ? copy.stateEstop
+    : awaitingInput || dot === 'needs-input'
+      ? copy.stateNeedsInput
+      : dot === 'delegating' || dot === 'background'
+        ? copy.stateBackground
+        : dot === 'working' || dot === 'stalled'
+          ? copy.stateWorking
+          : copy.stateIdle
 
   const arrowClass =
     'cmdbar-arrow flex shrink-0 cursor-pointer items-center border-0 bg-transparent px-1.5 font-mono text-[0.82rem] leading-none text-(--ui-text-tertiary) transition-colors duration-150 hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none disabled:cursor-default disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-(--ui-text-tertiary)'
@@ -339,10 +348,13 @@ export function CommandSuggestionBar({
           }
         >
         <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-2">
-          <span
-            aria-hidden
-            className={cn('size-1.5 shrink-0 rounded-full transition-colors duration-200', pulseTone, liveState && 'cmdbar-pulse')}
-          />
+          <Tip boundary="viewport" label={<span className="text-[0.68rem]">{stateLabel}</span>} side="top">
+            <span
+              aria-label={stateLabel}
+              className={cn('size-1.5 shrink-0 cursor-default rounded-full transition-colors duration-200', pulseTone, liveState && 'cmdbar-pulse')}
+              role="img"
+            />
+          </Tip>
           <span aria-hidden className="cmdbar-glow text-[0.82rem] leading-none text-(--ui-accent)">
             ❯
           </span>
@@ -406,7 +418,7 @@ export function CommandSuggestionBar({
                   )}
                   <span className="whitespace-nowrap">{chip.label}</span>
                   {chip.kind === 'prefix' && !isPending && (
-                    <span aria-hidden className="text-[0.78em] leading-none opacity-55">
+                    <span aria-hidden className="text-[0.72em] leading-none opacity-40">
                       {suggestionGlyph(chip)}
                     </span>
                   )}

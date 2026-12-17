@@ -3222,6 +3222,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       prefixActiveHint: string
       scrollLeft: string
       scrollRight: string
+      stateBackground: string
+      stateEstop: string
+      stateIdle: string
+      stateNeedsInput: string
+      stateWorking: string
       chips: Record<string, { syntax: string; description: string }>
     }
   } & PortalComposerCopy
