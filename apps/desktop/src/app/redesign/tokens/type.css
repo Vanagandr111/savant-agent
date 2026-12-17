@@ -6,7 +6,7 @@
   font-style: normal;
   font-weight: 200 700;
   font-display: swap;
-  src: url('../../../fonts/FastSerif.ttf') format('truetype');
+  src: url('../../../fonts/FastSerif.woff2') format('woff2');
 }
 
 @font-face {
@@ -15,7 +15,7 @@
   font-weight: 200 900;
   font-stretch: 75% 125%;
   font-display: swap;
-  src: url('../../../fonts/FastSans.ttf') format('truetype');
+  src: url('../../../fonts/FastSans.woff2') format('woff2');
 }
 
 :root[data-shell='portal'] {

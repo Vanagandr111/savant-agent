@@ -16,17 +16,8 @@ const { codeToHtml } = vi.hoisted(() => ({
 
 // jsdom cannot run shiki's wasm engine; a deterministic highlighter keeps the
 // settled DOM comparable and makes "highlighted" observable.
-vi.mock('shiki', () => ({
-  bundledLanguages: { python: 'python-loader', text: 'text-loader', ts: 'ts-loader' },
-  getSingletonHighlighter: vi.fn(async () => ({
-    codeToHtml: (code: string) => codeToHtml(code),
-    getLoadedLanguages: () => ['text', 'ts', 'python'],
-    loadLanguage: vi.fn(async () => undefined)
-  }))
-}))
-
-vi.mock('shiki/engine/oniguruma', () => ({
-  createOnigurumaEngine: vi.fn(() => ({}) as never)
+vi.mock('@/components/chat/shiki-engine', () => ({
+  codeToShikiHtml: vi.fn(async (code: string) => codeToHtml(code))
 }))
 
 vi.mock('@/lib/markdown-preprocess', async importActual => {

@@ -87,6 +87,9 @@ const autoUpdateFeed = sideloadAutoUpdateFeed({
 /** @satisfies {Configuration} */
 module.exports = {
   electronVersion,
+  // Chromium locale packs kept in locales/: the app speaks Russian and English,
+  // so the other 53 locale .pak files (~45 MB unpacked) are dead weight.
+  electronLanguages: ['ru', 'en-US'],
   appId,
   productName: displayName,
   executableName: displayName,
