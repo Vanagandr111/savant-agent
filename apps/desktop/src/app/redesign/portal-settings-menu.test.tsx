@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { RootTooltipProvider } from '@/components/ui/tooltip'
 
+import { REDESIGN_SETTINGS_SECTIONS } from '../settings/redesign-navigation'
+
 import { PortalSettingsMenu } from './portal-settings-menu'
 
 function LocationProbe() {
@@ -60,5 +62,13 @@ describe('the rail Settings control', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
 
     expect(screen.getByTestId('location').textContent).toBe('/settings')
+  })
+
+  it('opens its own Settings sections menu on right-click', () => {
+    mount('/chat')
+    fireEvent.contextMenu(screen.getByRole('button'))
+
+    // The 8 Settings sections plus the agent-settings and documentation rows.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(REDESIGN_SETTINGS_SECTIONS.length + 2)
   })
 })
