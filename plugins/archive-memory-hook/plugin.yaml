@@ -1,0 +1,6 @@
+name: archive-memory-hook
+version: 1.0.0
+description: "Optional pre_llm_call fallback that injects Archive context only when the active memory.provider is not archive (no double injection)."
+author: "Savant / Hermes Archive"
+provides_hooks:
+  - pre_llm_call

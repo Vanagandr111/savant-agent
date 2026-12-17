@@ -1,0 +1,581 @@
+"""SQLite FTS5 + link graph index for the local Archive vault.
+
+Tables:
+- ``notes``     note metadata (core, type, path, title, tags, reviewed, mtime, hash).
+- ``links``     wikilink edges ``(src_path, dst_raw, dst_path, unresolved)``.
+- ``notes_fts`` FTS5 ``unicode61`` index over title, tags and body.
+
+Every vault write/delete goes through :class:`ArchiveVault` which updates this
+index incrementally.  :meth:`ArchiveIndex.rebuild_index` rebuilds everything
+from the Markdown files.  Search supports three modes: ``tree`` (INDEX walk),
+``fts`` (BM25 with active-core/_core boost) and ``hybrid`` (FTS + capped 1-hop
+graph expansion).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import sqlite3
+import threading
+from pathlib import Path, PurePosixPath
+from typing import Any, Optional
+
+from archive.vault import (
+    CORES_DIR,
+    CORE_DIR,
+    ArchiveVault,
+    core_of_path,
+    extract_wikilinks,
+    note_rel_from_archive,
+    note_title,
+    parse_frontmatter,
+    resolve_inside,
+    resolve_wikilink,
+    sha256_bytes,
+)
+
+DEFAULT_DEGREE_CAP = 12
+DEFAULT_MAX_NEIGHBORS = 6
+FTS_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_META_FIELDS = ("id", "type", "core", "title", "reviewed", "source_session", "commit", "updated")
+_SKIP_INDEX_FILES = {f"{CORE_DIR}/SCHEMA.md"}
+
+
+def _tags_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str) and value.strip():
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return []
+
+
+def _reviewed_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _snippet_from_text(text: str, limit: int = 180) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    snippet = lines[0] if lines else text.strip()
+    return " ".join(snippet.split())[:limit]
+
+
+def _escape_fts_query(query: str) -> str:
+    tokens = FTS_TOKEN_RE.findall(query or "")
+    if not tokens:
+        return ""
+    unique = list(dict.fromkeys(tokens))
+    return " OR ".join('"' + token.replace('"', '""') + '"' for token in unique)
+
+
+def _query_tokens(query: str) -> list[str]:
+    return [tok.casefold() for tok in FTS_TOKEN_RE.findall(query or "")]
+
+
+class ArchiveIndex:
+    def __init__(self, vault: ArchiveVault) -> None:
+        self.vault = vault
+        self.root: Path = vault.root
+        self.db_path: Path = self.root / "index.db"
+        self._lock = threading.RLock()
+        self._conn: Optional[sqlite3.Connection] = None
+
+    # -- connection / schema ----------------------------------------------
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self.root.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(self.db_path), timeout=20, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 10000")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS notes (
+                    path TEXT PRIMARY KEY,
+                    core TEXT NOT NULL,
+                    type TEXT,
+                    title TEXT,
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    reviewed INTEGER NOT NULL DEFAULT 0,
+                    mtime REAL NOT NULL,
+                    hash TEXT NOT NULL,
+                    note_id TEXT,
+                    source_session TEXT,
+                    commit_sha TEXT,
+                    updated TEXT
+                );
+                CREATE TABLE IF NOT EXISTS links (
+                    src_path TEXT NOT NULL,
+                    dst_raw TEXT NOT NULL,
+                    dst_path TEXT,
+                    unresolved INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (src_path, dst_raw)
+                );
+                CREATE INDEX IF NOT EXISTS idx_links_src ON links(src_path);
+                CREATE INDEX IF NOT EXISTS idx_links_dst ON links(dst_path);
+                CREATE INDEX IF NOT EXISTS idx_links_unresolved ON links(unresolved);
+                CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+                    path UNINDEXED,
+                    core UNINDEXED,
+                    title,
+                    tags,
+                    body,
+                    tokenize='unicode61'
+                );
+                """
+            )
+            self._conn = conn
+        return self._conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                with contextlib.suppress(Exception):
+                    self._conn.close()
+                self._conn = None
+
+    def ensure_current(self) -> None:
+        """Create schema if needed; rebuild once when the DB has no notes yet."""
+        with self._lock:
+            conn = self._connect()
+            has_notes = conn.execute("SELECT 1 FROM notes LIMIT 1").fetchone() is not None
+        if not has_notes:
+            files = self.vault.list_markdown()
+            if files:
+                self.sync()
+
+    # -- note parsing / upsert --------------------------------------------
+
+    def _parse_note_file(self, rel: str) -> Optional[dict[str, Any]]:
+        rel = note_rel_from_archive(rel)
+        path = resolve_inside(self.root, rel)
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+        stat = path.stat()
+        text = data.decode("utf-8", errors="replace")
+        meta, body = parse_frontmatter(text)
+        title = note_title(meta, rel, body)
+        name = PurePosixPath(rel).name
+        note_type = str(meta.get("type") or "").strip().lower()
+        if not note_type:
+            note_type = {
+                "INDEX.md": "index",
+                "LOG.md": "log",
+                "SCHEMA.md": "schema",
+            }.get(name, "note")
+        links: list[tuple[str, Optional[str], int]] = []
+        for target in extract_wikilinks(body):
+            resolved = resolve_wikilink(self.root, rel, target)
+            links.append((target, resolved, 0 if resolved else 1))
+        return {
+            "path": rel,
+            "core": core_of_path(rel),
+            "type": note_type,
+            "title": title,
+            "tags": _tags_list(meta.get("tags")),
+            "reviewed": 1 if _reviewed_bool(meta.get("reviewed")) else 0,
+            "mtime": float(stat.st_mtime),
+            "hash": sha256_bytes(data),
+            "note_id": str(meta.get("id") or ""),
+            "source_session": str(meta.get("source_session") or ""),
+            "commit_sha": str(meta.get("commit") or ""),
+            "updated": str(meta.get("updated") or ""),
+            "body": body,
+            "links": links,
+        }
+
+    def _upsert_record(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
+        rel = record["path"]
+        conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel,))
+        conn.execute("DELETE FROM links WHERE src_path = ?", (rel,))
+        conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
+        conn.execute(
+            """
+            INSERT INTO notes(path, core, type, title, tags, reviewed, mtime, hash,
+                              note_id, source_session, commit_sha, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rel,
+                record["core"],
+                record["type"],
+                record["title"],
+                json.dumps(record["tags"], ensure_ascii=False),
+                record["reviewed"],
+                record["mtime"],
+                record["hash"],
+                record["note_id"],
+                record["source_session"],
+                record["commit_sha"],
+                record["updated"],
+            ),
+        )
+        conn.execute(
+            "INSERT INTO notes_fts(path, core, title, tags, body) VALUES (?, ?, ?, ?, ?)",
+            (
+                rel,
+                record["core"],
+                record["title"],
+                " ".join(record["tags"]),
+                record["body"],
+            ),
+        )
+        for dst_raw, dst_path, unresolved in record["links"]:
+            conn.execute(
+                "INSERT OR REPLACE INTO links(src_path, dst_raw, dst_path, unresolved) VALUES (?, ?, ?, ?)",
+                (rel, dst_raw, dst_path, unresolved),
+            )
+
+    def _resolve_pending_links(self, conn: sqlite3.Connection) -> int:
+        rows = conn.execute(
+            "SELECT src_path, dst_raw FROM links WHERE unresolved = 1 OR dst_path IS NULL"
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            resolved = resolve_wikilink(self.root, row["src_path"], row["dst_raw"])
+            if resolved:
+                conn.execute(
+                    "UPDATE links SET dst_path = ?, unresolved = 0 WHERE src_path = ? AND dst_raw = ?",
+                    (resolved, row["src_path"], row["dst_raw"]),
+                )
+                changed += 1
+        return changed
+
+    def update_note(self, rel: str, *, force: bool = False) -> bool:
+        """Incrementally index one ``.md`` note (remove if the file vanished)."""
+        rel = note_rel_from_archive(rel)
+        if not rel.endswith(".md"):
+            return False
+        if rel in _SKIP_INDEX_FILES:
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                path = resolve_inside(self.root, rel)
+            except ValueError:
+                return False
+            if not path.is_file():
+                return self.remove_note(rel)
+            record = self._parse_note_file(rel)
+            if record is None:
+                return self.remove_note(rel)
+            if not force:
+                existing = conn.execute("SELECT hash, mtime FROM notes WHERE path = ?", (rel,)).fetchone()
+                if existing is not None and existing["hash"] == record["hash"] and float(existing["mtime"]) == record["mtime"]:
+                    return False
+            with conn:
+                self._upsert_record(conn, record)
+                self._resolve_pending_links(conn)
+            return True
+
+    def remove_note(self, rel: str) -> bool:
+        rel = note_rel_from_archive(rel)
+        with self._lock:
+            conn = self._connect()
+            with conn:
+                cur = conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
+                conn.execute("DELETE FROM links WHERE src_path = ?", (rel,))
+                conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel,))
+                conn.execute(
+                    "UPDATE links SET dst_path = NULL, unresolved = 1 WHERE dst_path = ?",
+                    (rel,),
+                )
+            return cur.rowcount > 0
+
+    def sync(self) -> dict[str, int]:
+        """Incrementally reconcile the index with the files on disk."""
+        files = self.vault.list_markdown()
+        with self._lock:
+            conn = self._connect()
+            stored = {row["path"]: float(row["mtime"]) for row in conn.execute("SELECT path, mtime FROM notes")}
+        updated = 0
+        removed = 0
+        for rel in files:
+            if rel in _SKIP_INDEX_FILES:
+                continue
+            try:
+                mtime = float(resolve_inside(self.root, rel).stat().st_mtime)
+            except (OSError, ValueError):
+                continue
+            old = stored.get(rel)
+            if old is None or abs(old - mtime) > 1e-6:
+                if self.update_note(rel):
+                    updated += 1
+        for rel in sorted(set(stored) - set(files)):
+            if self.remove_note(rel):
+                removed += 1
+        return {"updated": updated, "removed": removed, "total": len(files)}
+
+    def rebuild_index(self) -> int:
+        """Drop all index rows and rebuild from the Markdown files."""
+        files = [rel for rel in self.vault.list_markdown() if rel not in _SKIP_INDEX_FILES]
+        with self._lock:
+            conn = self._connect()
+            with conn:
+                conn.execute("DELETE FROM notes")
+                conn.execute("DELETE FROM links")
+                conn.execute("DELETE FROM notes_fts")
+                for rel in files:
+                    record = self._parse_note_file(rel)
+                    if record is not None:
+                        self._upsert_record(conn, record)
+                self._resolve_pending_links(conn)
+            return len(files)
+
+    # -- link graph queries ------------------------------------------------
+
+    def outgoing_links(self, rel: str) -> list[dict[str, Any]]:
+        rel = note_rel_from_archive(rel)
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT dst_raw, dst_path, unresolved FROM links WHERE src_path = ? ORDER BY dst_raw",
+                (rel,),
+            ).fetchall()
+        return [
+            {
+                "raw": row["dst_raw"],
+                "path": row["dst_path"],
+                "resolved": not bool(row["unresolved"]),
+            }
+            for row in rows
+        ]
+
+    def incoming_links(self, rel: str) -> list[dict[str, Any]]:
+        rel = note_rel_from_archive(rel)
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT src_path FROM links WHERE dst_path = ? ORDER BY src_path",
+                (rel,),
+            ).fetchall()
+        return [{"path": row["src_path"], "resolved": True} for row in rows]
+
+    def degree(self, rel: str) -> int:
+        rel = note_rel_from_archive(rel)
+        with self._lock:
+            conn = self._connect()
+            row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT CASE WHEN src_path = ? THEN dst_path ELSE src_path END) AS d
+                FROM links
+                WHERE unresolved = 0 AND dst_path IS NOT NULL AND (src_path = ? OR dst_path = ?)
+                """,
+                (rel, rel, rel),
+            ).fetchone()
+        return int(row["d"] or 0) if row else 0
+
+    def neighbors(self, rel: str) -> list[str]:
+        rel = note_rel_from_archive(rel)
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                """
+                SELECT DISTINCT CASE WHEN src_path = ? THEN dst_path ELSE src_path END AS other
+                FROM links
+                WHERE unresolved = 0 AND dst_path IS NOT NULL AND (src_path = ? OR dst_path = ?)
+                ORDER BY other
+                """,
+                (rel, rel, rel),
+            ).fetchall()
+        return [row["other"] for row in rows if row["other"] and row["other"] != rel]
+
+    # -- search ------------------------------------------------------------
+
+    def search_fts(
+        self,
+        query: str,
+        *,
+        core: Optional[str] = None,
+        active_core: Optional[str] = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        match = _escape_fts_query(query)
+        if not match:
+            return []
+        limit = max(1, min(int(limit or 8), 50))
+        params: list[Any] = [match]
+        core_clause = ""
+        if core:
+            core_clause = "AND notes.core = ?"
+            params.append(core)
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                f"""
+                SELECT notes.path, notes.core, notes.type, notes.title, notes.tags,
+                       notes.reviewed,
+                       snippet(notes_fts, -1, '', '', '…', 16) AS snip,
+                       bm25(notes_fts) AS rank
+                FROM notes_fts
+                JOIN notes ON notes.path = notes_fts.path
+                WHERE notes_fts MATCH ? {core_clause}
+                ORDER BY rank ASC
+                LIMIT ?
+                """,
+                (*params, max(limit * 5, 40)),
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            base = -float(row["rank"] or 0.0)
+            boost = 0.0
+            if active_core and row["core"] == active_core:
+                boost = 1.0
+            elif row["core"] == CORE_DIR:
+                boost = 0.5
+            snippet = " ".join(str(row["snip"] or "").split())
+            results.append(
+                {
+                    "path": row["path"],
+                    "core": row["core"],
+                    "type": row["type"],
+                    "title": row["title"],
+                    "tags": json.loads(row["tags"] or "[]"),
+                    "reviewed": bool(row["reviewed"]),
+                    "snippet": snippet[:240],
+                    "reason": "fts",
+                    "score": round(base + boost, 6),
+                }
+            )
+        results.sort(key=lambda item: (-float(item["score"]), item["path"]))
+        return results[:limit]
+
+    def _neighbor_snippet(self, rel: str) -> str:
+        try:
+            path = resolve_inside(self.root, rel)
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                head = fh.read(4096)
+            _, body = parse_frontmatter(head)
+            return _snippet_from_text(body)
+        except (OSError, ValueError):
+            return ""
+
+    def search_hybrid(
+        self,
+        query: str,
+        *,
+        core: Optional[str] = None,
+        active_core: Optional[str] = None,
+        limit: int = 8,
+        max_degree: int = DEFAULT_DEGREE_CAP,
+        max_neighbors: int = DEFAULT_MAX_NEIGHBORS,
+    ) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit or 8), 50))
+        primaries = self.search_fts(query, core=core, active_core=active_core, limit=limit)
+        if not primaries:
+            return []
+        scores = {
+            item["path"]: float(item["score"])
+            for item in self.search_fts(query, core=None, active_core=active_core, limit=200)
+        }
+        results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in primaries:
+            if len(results) >= limit:
+                break
+            results.append(item)
+            seen.add(item["path"])
+        if len(results) >= limit:
+            return results
+        max_neighbors = max(0, min(int(max_neighbors), 8))
+        for seed in primaries:
+            if len(results) >= limit:
+                break
+            seed_path = seed["path"]
+            if self.degree(seed_path) > max_degree:
+                continue
+            candidates: list[str] = []
+            for neighbor in self.neighbors(seed_path):
+                if neighbor in seen:
+                    continue
+                if core and core_of_path(neighbor) != core:
+                    continue
+                candidates.append(neighbor)
+            candidates.sort(key=lambda path: (-scores.get(path, 0.0), path))
+            for neighbor in candidates[:max_neighbors]:
+                if len(results) >= limit:
+                    break
+                if neighbor in seen:
+                    continue
+                seen.add(neighbor)
+                results.append(
+                    {
+                        "path": neighbor,
+                        "core": core_of_path(neighbor),
+                        "type": "",
+                        "title": PurePosixPath(neighbor).stem,
+                        "tags": [],
+                        "reviewed": False,
+                        "snippet": self._neighbor_snippet(neighbor),
+                        "reason": f"graph-1hop:{seed_path}",
+                        "score": round(scores.get(neighbor, 0.0), 6),
+                    }
+                )
+        return results[:limit]
+
+    def search_tree(self, query: str, *, core: Optional[str] = None, limit: int = 8) -> list[dict[str, Any]]:
+        tokens = _query_tokens(query)
+        if not tokens:
+            return []
+        limit = max(1, min(int(limit or 8), 50))
+        index_files: list[str] = [f"{CORE_DIR}/INDEX.md"]
+        if core:
+            index_files.append(f"{CORES_DIR}/{core}/INDEX.md")
+        else:
+            for path in sorted((self.root / CORES_DIR).glob("*/INDEX.md")) if (self.root / CORES_DIR).is_dir() else []:
+                index_files.append(path.relative_to(self.root).as_posix())
+        results: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        core_re = re.compile(r"cores/([a-z0-9][a-z0-9_-]{0,63})(?:/|$)")
+        for rel in index_files:
+            try:
+                text = self.vault.read_note(rel)
+            except (OSError, ValueError):
+                continue
+            source_core = core_of_path(rel)
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith(("#", "<!--", "|---")):
+                    continue
+                low = line.casefold()
+                hits = sum(1 for token in tokens if token in low)
+                if hits == 0:
+                    continue
+                path = ""
+                for link in extract_wikilinks(line):
+                    resolved = resolve_wikilink(self.root, rel, link)
+                    if resolved:
+                        path = resolved
+                        break
+                if not path:
+                    match = core_re.search(line)
+                    if match:
+                        candidate = f"{CORES_DIR}/{match.group(1)}/INDEX.md"
+                        if resolve_inside(self.root, candidate).is_file():
+                            path = candidate
+                if not path:
+                    path = rel
+                key = (path, line)
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append(
+                    {
+                        "path": path,
+                        "core": source_core if path == rel else core_of_path(path),
+                        "type": "index",
+                        "title": line[:120],
+                        "tags": [],
+                        "reviewed": False,
+                        "snippet": line[:240],
+                        "reason": "tree-index",
+                        "score": float(hits),
+                    }
+                )
+        results.sort(key=lambda item: (-float(item["score"]), item["path"], item["snippet"]))
+        return results[:limit]
