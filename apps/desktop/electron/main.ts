@@ -2731,6 +2731,88 @@ async function advanceBootProgress(phase, message, progress) {
   }
 }
 
+// --- first-run install progress as boot phases --------------------------------
+// install.ps1 runs for minutes on a fresh machine (git, python, node, deps). While it
+// runs the boot-progress phase is `bootstrap.<stage>`: the renderer pauses its boot-wait
+// timer on those phases (use-gateway-boot.ts / withPausableTimeout) and shows the stage
+// title instead of a generic "backend didn't answer".
+const BOOTSTRAP_BOOT_PHASE_PREFIX = 'bootstrap.'
+let lastBootstrapBootProgressAt = 0
+let lastBootstrapBootStage = ''
+
+function bootstrapStageTitle(stageName: string): string {
+  const state: any = bootstrapState
+  const stages = state && state.manifest && Array.isArray(state.manifest.stages) ? state.manifest.stages : []
+  const row = stages.find((s: any) => s && s.name === stageName)
+  const title = row && typeof row.title === 'string' ? row.title.trim() : ''
+
+  return title || stageName
+}
+
+function reportBootstrapBootProgress(ev: any): void {
+  if (!ev || typeof ev !== 'object') {
+    return
+  }
+
+  if (ev.type === 'manifest') {
+    lastBootstrapBootProgressAt = Date.now()
+    lastBootstrapBootStage = ''
+    updateBootProgress({
+      error: null,
+      message: 'Installing Savant',
+      phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}starting`,
+      progress: 14,
+      running: true
+    })
+
+    return
+  }
+
+  let stage = ''
+
+  if (ev.type === 'stage' && typeof ev.name === 'string') {
+    stage = ev.name
+  } else if (ev.type === 'log' && typeof ev.stage === 'string') {
+    stage = ev.stage
+  }
+
+  if (!stage) {
+    return
+  }
+
+  const now = Date.now()
+
+  // Installer output can arrive many times a second (git --progress): keep boot-progress
+  // frames to about 4/s; a stage change always reports.
+  if (ev.type === 'log' && stage === lastBootstrapBootStage && now - lastBootstrapBootProgressAt < 250) {
+    return
+  }
+
+  lastBootstrapBootProgressAt = now
+
+  const state: any = bootstrapState
+  const stages = state && state.manifest && Array.isArray(state.manifest.stages) ? state.manifest.stages : []
+  const total = stages.length || 1
+  const done = stages.filter((s: any) => {
+    const row = s && state.stages ? state.stages[s.name] : null
+
+    return row && (row.state === 'succeeded' || row.state === 'skipped')
+  }).length
+  const update: any = {
+    error: null,
+    phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}${stage}`,
+    progress: 14 + Math.round((done / total) * 76),
+    running: true
+  }
+
+  if (stage !== lastBootstrapBootStage) {
+    update.message = bootstrapStageTitle(stage)
+    lastBootstrapBootStage = stage
+  }
+
+  updateBootProgress(update)
+}
+
 // --- in-app update mutual exclusion (#50238) -------------------------------
 // The Tauri updater writes HERMES_HOME/.hermes-update-in-progress for the whole
 // duration of an `--update` run (see update.rs UpdateMarkerGuard). If the user
@@ -5093,6 +5175,15 @@ async function ensureRuntime(
     bootstrapRepairRequested = false
     bootstrapRepairAttempt = 0
 
+    // Boot-wait pauses need the phase before the first installer event arrives.
+    updateBootProgress({
+      error: null,
+      message: 'Installing Savant',
+      phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}starting`,
+      progress: 14,
+      running: true
+    })
+
     const bootstrapResult = await runBootstrap({
       installStamp: backend.installStamp,
       activeRoot: backend.activeRoot,
@@ -5113,6 +5204,12 @@ async function ensureRuntime(
 
         try {
           broadcastBootstrapEvent(ev)
+        } catch {
+          void 0
+        }
+
+        try {
+          reportBootstrapBootProgress(ev)
         } catch {
           void 0
         }

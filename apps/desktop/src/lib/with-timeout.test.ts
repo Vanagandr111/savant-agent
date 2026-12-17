@@ -149,4 +149,111 @@ describe('withPausableTimeout', () => {
       vi.useRealTimers()
     }
   })
+
+  it('rejects when a paused wait goes silent for stallMs and re-arms on each notification', async () => {
+    vi.useFakeTimers()
+
+    try {
+      const listeners = new Set<() => void>()
+      const notify = () => listeners.forEach(fn => fn())
+
+      const promise = withPausableTimeout(
+        new Promise<never>(() => undefined),
+        1_000,
+        'boot timed out',
+        onChange => {
+          listeners.add(onChange)
+
+          return () => {
+            listeners.delete(onChange)
+          }
+        },
+        () => true,
+        undefined,
+        undefined,
+        { describeTimeout: () => 'stalled at step X', stallMs: 300 }
+      )
+
+      const caught = promise.catch(err => err)
+
+      // Progress every 250ms re-arms the 300ms stall guard — two windows later still pending.
+      for (let i = 0; i < 4; i += 1) {
+        await vi.advanceTimersByTimeAsync(250)
+        notify()
+      }
+
+      let settled = false
+      void promise.then(
+        () => {
+          settled = true
+        },
+        () => {
+          settled = true
+        }
+      )
+      await Promise.resolve()
+      expect(settled).toBe(false)
+
+      // Silence for the whole stall window now rejects with the described message.
+      await vi.advanceTimersByTimeAsync(300)
+      const err = await caught
+      expect(err).toBeInstanceOf(TimeoutError)
+      expect((err as Error).message).toBe('stalled at step X')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('enforces maxMs as an absolute ceiling even while paused and receiving progress', async () => {
+    vi.useFakeTimers()
+
+    try {
+      const listeners = new Set<() => void>()
+      const notify = () => listeners.forEach(fn => fn())
+
+      const promise = withPausableTimeout(
+        new Promise<never>(() => undefined),
+        1_000,
+        'boot timed out',
+        onChange => {
+          listeners.add(onChange)
+
+          return () => {
+            listeners.delete(onChange)
+          }
+        },
+        () => true,
+        undefined,
+        undefined,
+        { maxMs: 12_000, stallMs: 5_000 }
+      )
+
+      const caught = promise.catch(err => err)
+
+      for (let i = 0; i < 10; i += 1) {
+        await vi.advanceTimersByTimeAsync(1_000)
+        notify()
+      }
+
+      let settled = false
+      void promise.then(
+        () => {
+          settled = true
+        },
+        () => {
+          settled = true
+        }
+      )
+      await Promise.resolve()
+      expect(settled).toBe(false)
+
+      // Two seconds later the 12s ceiling fires although progress keeps arriving.
+      await vi.advanceTimersByTimeAsync(2_000)
+      const err = await caught
+      expect(err).toBeInstanceOf(TimeoutError)
+      expect((err as Error).message).toBe('boot timed out')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

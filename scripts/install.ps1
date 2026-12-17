@@ -1018,7 +1018,7 @@ function Get-StableTarget([string]$Origin) {
 
 # Fetch tag $Release into checkout $Dir (releases can be cut off main, on release/* branches).
 function Receive-StableRelease([string]$Dir, [string]$Release) {
-    Invoke-Logged -MayFail "Fetching $Release" { git -C $Dir fetch origin "+refs/tags/${Release}:refs/tags/${Release}" }
+    Invoke-Logged -MayFail "Fetching $Release" { git -C $Dir -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch origin "+refs/tags/${Release}:refs/tags/${Release}" }
     return (-not $LASTEXITCODE)
 }
 
@@ -1069,6 +1069,10 @@ function Get-RealDirectoryPath([string]$Path) {
 
 function Stage-Repository {
     $pinned = $false
+    # A dead link to the git host must fail in about a minute and drop into the clone /
+    # fetch retries below instead of hanging the stage forever: git aborts a transfer
+    # that stays under 1 KB/s for 60 s (http.lowSpeedLimit / http.lowSpeedTime).
+    $gitHttp = @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60')
     # Not $channel: variables are case-insensitive, and the helpers below read the -Channel
     # parameter through this scope.
     $chosen = ''
@@ -1159,7 +1163,7 @@ function Stage-Repository {
             # new filter is recorded only after that succeeds, so `hermes update` retries otherwise.
             $partialFilter = Invoke-Native { git -C $InstallDir config --get remote.origin.partialclonefilter }
             if ("$partialFilter".Trim() -eq 'tree:0') {
-                Invoke-Logged -MayFail "Fetching directory history once (treeless checkout)" { git -C $InstallDir -c gc.auto=0 -c maintenance.auto=false fetch --refetch --filter=blob:none origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" }
+                Invoke-Logged -MayFail "Fetching directory history once (treeless checkout)" { git -C $InstallDir -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch --refetch --filter=blob:none origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" }
                 if ($LASTEXITCODE) {
                     Write-Warn "could not fetch the directory history; the next hermes update retries it"
                 } else {
@@ -1192,7 +1196,7 @@ function Stage-Repository {
                 return
             }
         } else {
-            Invoke-Logged "Fetching origin/$Branch" { git -C $InstallDir fetch origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" }
+            Invoke-Logged "Fetching origin/$Branch" { git -C $InstallDir @gitHttp fetch origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" }
             if ($LASTEXITCODE) { Fail "git fetch failed$(Get-NativeDetail)" git_fetch_failed }
         }
         $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -1279,64 +1283,81 @@ function Stage-Repository {
         # prints none to a pipe unless asked.
         $progress = @()
         if (Test-QuietOutput) { $progress = @('--progress') }
-        # A pinned install materializes only the pin (below): checking out the
-        # branch tip first fetches and rewrites every file the two differ in.
         $release = Get-StableTarget $RepoUrl
         if ($release -ceq '-') { Confirm-StableUnreachable "could not look up the latest stable release" }
         if ($release) { Log "Installing the latest stable release ($release); -Channel main follows every commit" }
-        $checkout = @()
-        if ($Commit -or $release) { $checkout = @('--no-checkout') }
+        # Shallow single-commit clone: an install needs one tree, not history. The old
+        # blobless clone fetched every blob on demand at checkout — one round-trip per
+        # file on a throttled link — which is what hung the repository stage for minutes.
+        # A pinned commit is fetched at depth 1 after the clone; a stable release is the
+        # clone's own branch (--branch takes tags too).
+        $cloneRef = if ($release) { $release } else { $Branch }
+        # Optional mirror (HERMES_REPO_MIRROR_URL), like the install.ps1 mirror: tried
+        # automatically once GitHub fails all clone retries.
+        $mirrorUrl = if ($env:HERMES_REPO_MIRROR_URL) { "$($env:HERMES_REPO_MIRROR_URL)" } else { '' }
+        if ($mirrorUrl -eq $RepoUrl) { $mirrorUrl = '' }
+        # Where this clone actually came from: a mirror rescue still fetches the pinned
+        # commit from the mirror, never from a dead GitHub.
+        $sourceUrl = $RepoUrl
         # Staging dir + deepest tracked path (~160) pass MAX_PATH (260) once LOCALAPPDATA
         # is longer than ~55 characters (a ~33-character user name), and checkout dies with
         # "Filename too long". --config lands before checkout and stays for `hermes update`.
         $longPaths = @('--config', 'core.longpaths=true')
         try {
             $cloned = $false
-            $deferred = $false
             foreach ($attempt in 1..3) {
-                # Blobless: every commit, tree and release tag (runtime identity is
-                # the nearest reachable release; -Commit pins and branch switches
-                # still resolve), file contents fetched on demand. Not treeless:
-                # a long-lived treeless checkout re-downloads whole trees on every
-                # checkout and history walk (#129712).
-                $cloneLabel = "Cloning $RepoUrl ($Branch) into $InstallDir"
+                $cloneLabel = "Cloning $RepoUrl ($cloneRef) into $InstallDir"
                 if ($attempt -gt 1) { $cloneLabel += " (attempt $attempt of 3)" }
-                Invoke-Logged $cloneLabel { git clone @progress @longPaths --filter=blob:none @checkout --branch $Branch $RepoUrl $tree }
+                Invoke-Logged $cloneLabel { git @gitHttp clone @progress @longPaths --depth 1 --branch $cloneRef $RepoUrl $tree }
                 if (-not $LASTEXITCODE) { $cloned = $true; break }
                 Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue
                 if ($attempt -lt 3) { Start-Sleep -Seconds ($attempt * 5) }
             }
-            if (-not $cloned) {
-                # The checkout step is where throttled downloads die: clone the
-                # graph alone, then retry materializing the tree separately.
-                Write-Warn "direct clone failed; trying deferred checkout"
-                Invoke-Logged "Cloning history" { git clone @progress @longPaths --filter=blob:none --no-checkout --branch $Branch $RepoUrl $tree }
-                if (-not $LASTEXITCODE) { $cloned = $true; $deferred = $true }
+            if (-not $cloned -and $mirrorUrl) {
+                Write-Warn "git clone from $RepoUrl failed; trying the mirror $mirrorUrl"
+                foreach ($attempt in 1..2) {
+                    Invoke-Logged "Cloning mirror $mirrorUrl ($cloneRef) (attempt $attempt of 2)" { git @gitHttp clone @progress @longPaths --depth 1 --branch $cloneRef $mirrorUrl $tree }
+                    if (-not $LASTEXITCODE) { $cloned = $true; break }
+                    Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue
+                    if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
+                }
+                if ($cloned) {
+                    $sourceUrl = $mirrorUrl
+                    # `hermes update` and the stable-release lookup read origin's URL: keep
+                    # GitHub as origin after a mirror rescue.
+                    Invoke-Native { git -C $tree remote set-url origin $RepoUrl }
+                }
             }
             if (-not $cloned) { Fail "git clone failed; no checkout published$(Get-NativeDetail)" git_clone_failed }
             if ($Commit) {
-                # Pin before publishing: a pinned or deferred clone has no files yet,
-                # and a failure here leaves only the staging dir, which finally removes.
-                Invoke-Native { git -C $tree merge-base --is-ancestor $Commit "origin/$Branch" 2>$null }
-                if ($LASTEXITCODE) { Fail "commit $Commit is not on branch $Branch" commit_not_on_branch }
+                # Shallow pin: the clone only carries the branch tip, so the pinned commit
+                # may be missing; fetch it at depth 1 (its tree comes with it). A commit the
+                # host refuses to serve is the "not on branch" case this used to catch.
+                Invoke-Native { git -C $tree cat-file -e "$Commit^{commit}" 2>$null }
+                if ($LASTEXITCODE) {
+                    Invoke-Logged "Fetching pinned commit $Commit" { git -C $tree @gitHttp fetch --depth 1 --progress $sourceUrl $Commit }
+                    if ($LASTEXITCODE) { Fail "commit $Commit is not on branch $Branch" commit_not_on_branch }
+                }
             }
-            # A failure here leaves only the staging dir, which finally removes.
-            if ($release -and -not (Receive-StableRelease $tree $release)) { Confirm-StableUnreachable "could not fetch $release" }
-            if ($Commit -or $release -or $deferred) {
+            # A failure here leaves only the staging dir, which finally removes. The clone
+            # above checked the release out, so its tag is already local; fetch it only when
+            # missing (a mirror rescue keeps origin at GitHub, which may still be down).
+            $haveRelease = $release -and (Invoke-Native { git -C $tree rev-parse --verify --quiet "refs/tags/$release" 2>$null })
+            if ($release -and -not $haveRelease -and -not (Receive-StableRelease $tree $release)) { Confirm-StableUnreachable "could not fetch $release" }
+            if ($Commit -or $release) {
                 # The checkout step is where throttled downloads die: retry it alone.
                 # A pin detaches HEAD and leaves the branch at its tip, as the published pin did.
                 $detachAt = if ($Commit) { $Commit } else { $release }
-                $what = if ($detachAt) { $detachAt } else { "files" }
+                $what = $detachAt
                 $materialized = $false
                 foreach ($attempt in 1..2) {
                     Invoke-Logged "Checking out $what (attempt $attempt of 2)" {
-                        if ($detachAt) { git -C $tree checkout --force --detach $detachAt } else { git -C $tree reset --hard HEAD }
+                        git -C $tree @gitHttp checkout --progress --force --detach $detachAt
                     }
                     if (-not $LASTEXITCODE) { $materialized = $true; break }
                     if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
                 }
                 if (-not $materialized) {
-                    $what = if ($Commit) { $Commit } else { "the cloned tree" }
                     Fail "could not check out $what; no checkout published$(Get-NativeDetail)" git_checkout_failed
                 }
                 $pinned = [bool]$Commit
