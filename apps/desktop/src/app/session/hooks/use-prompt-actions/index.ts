@@ -36,6 +36,7 @@ import {
   $messages,
   $sessions,
   $terminalBackend,
+  sessionMatchesStoredId,
   setActiveSessionId,
   setAwaitingResponse,
   setBusy,
@@ -749,7 +750,7 @@ export function usePromptActions({
       // the flag clears server-side and the row returns to the live list.
       const sendTargetId = options?.storedSessionId ?? selectedStoredSessionIdRef.current
       const archivedRow = sendTargetId
-        ? $archivedSessions.get().find(row => row.id === sendTargetId)
+        ? $archivedSessions.get().find(row => sessionMatchesStoredId(row, sendTargetId))
         : undefined
 
       if (sendTargetId && archivedRow) {
