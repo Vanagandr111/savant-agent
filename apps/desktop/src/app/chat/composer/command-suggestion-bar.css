@@ -64,12 +64,41 @@
   }
 }
 
-.cmdbar-segment {
-  animation: cmdbar-segment-in 220ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+/* Console "generation": the label is revealed character by character (monospace
+   steps), like a terminal echoing a line it just composed. */
+@keyframes cmdbar-type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+.cmdbar-type {
+  display: inline-block;
+  white-space: nowrap;
+  animation: cmdbar-type var(--cmdbar-type-duration, 200ms) steps(var(--cmdbar-chars, 1), end) both;
+  animation-delay: var(--cmdbar-type-delay, 0ms);
+}
+
+@keyframes cmdbar-sep-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+.cmdbar-enter {
+  animation: cmdbar-segment-in 200ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 
 .cmdbar-separator {
-  animation: cmdbar-segment-in 220ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: cmdbar-sep-in 140ms ease-out both;
 }
 
 /* The active prefix reads as a filled selection with an accent underline. */
@@ -83,7 +112,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cmdbar-shell,
-  .cmdbar-segment,
+  .cmdbar-enter,
+  .cmdbar-type,
   .cmdbar-separator,
   .cmdbar-pulse,
   .cmdbar-cursor {

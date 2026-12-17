@@ -6,7 +6,8 @@ import {
   type CommandSuggestionState,
   commandSuggestionDrill,
   deriveCommandSuggestions,
-  isSuggestionActive
+  isSuggestionActive,
+  suggestionPrefixTyping
 } from './command-suggestions'
 
 const ids = (state: CommandSuggestionState, text = ''): string[] =>
@@ -328,5 +329,71 @@ describe('applySuggestionPrefix — swap-in-place and toggle', () => {
 
     expect(applySuggestionPrefix('/goal x', stop)).toBe('/goal x')
     expect(isSuggestionActive('/stop', stop)).toBe(false)
+  })
+})
+
+describe('suggestionPrefixTyping — the console echo frames', () => {
+  const state: CommandSuggestionState = { dot: 'idle' }
+
+  it('types a fresh prefix character by character and ends on the final text', () => {
+    const goal = chip(state, 'goal')
+    const frames = suggestionPrefixTyping('', goal)
+
+    expect(frames).toEqual(['/', '/g', '/go', '/goa', '/goal', '/goal '])
+    expect(frames[frames.length - 1]).toBe(applySuggestionPrefix('', goal))
+  })
+
+  it('keeps the user text while the prefix grows in front of it', () => {
+    const goal = chip(state, 'goal')
+    const frames = suggestionPrefixTyping('сделать парсер', goal)
+
+    expect(frames[0]).toBe('/сделать парсер')
+    expect(frames[frames.length - 1]).toBe('/goal сделать парсер')
+    expect(frames).toHaveLength('/goal '.length)
+  })
+
+  it('swaps a leading command by typing the new one over the old arguments', () => {
+    const goal = chip(state, 'goal')
+    const frames = suggestionPrefixTyping('/plan сделать парсер', goal)
+
+    expect(frames[frames.length - 1]).toBe('/goal сделать парсер')
+    expect(frames.some(frame => frame.includes('/plan'))).toBe(false)
+  })
+
+  it('types the goal subcommand after the /goal prefix', () => {
+    const add = chip(state, 'goal-add', '/goal сделать парсер')
+    const frames = suggestionPrefixTyping('/goal сделать парсер', add)
+
+    expect(frames[frames.length - 1]).toBe('/goal add сделать парсер')
+    expect(frames[0]).toBe('/goal aсделать парсер')
+    expect(frames).toHaveLength(4)
+  })
+
+  it('types a loop flag at the end and appends the trailing space last', () => {
+    const forever = chip(state, 'loop-forever', '/loop 5m')
+    const frames = suggestionPrefixTyping('/loop 5m', forever)
+
+    expect(frames[0]).toBe('/loop 5m -')
+    expect(frames[1]).toBe('/loop 5m --')
+    expect(frames[frames.length - 1]).toBe('/loop 5m --forever ')
+    expect(frames).toHaveLength('--forever'.length + 1)
+  })
+
+  it('removing an active prefix is a single frame (no typing)', () => {
+    const goal = chip(state, 'goal')
+
+    expect(suggestionPrefixTyping('/goal сделать', goal)).toEqual(['сделать'])
+  })
+
+  it('removing an active flag is a single frame', () => {
+    const forever = chip(state, 'loop-forever', '/loop 5m --forever')
+
+    expect(suggestionPrefixTyping('/loop 5m --forever', forever)).toEqual(['/loop 5m'])
+  })
+
+  it('an instant chip echoes nothing', () => {
+    const stop = chip({ dot: 'working' }, 'stop')
+
+    expect(suggestionPrefixTyping('/goal x', stop)).toEqual(['/goal x'])
   })
 })

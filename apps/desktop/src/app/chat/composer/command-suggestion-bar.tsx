@@ -2,7 +2,7 @@ import './command-suggestion-bar.css'
 
 import { useAuiState } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { Codicon } from '@/components/ui/codicon'
@@ -21,13 +21,17 @@ import {
   type CommandSuggestion,
   type CommandSuggestionState,
   deriveCommandSuggestions,
-  isSuggestionActive
+  isSuggestionActive,
+  suggestionPrefixTyping
 } from './command-suggestions'
 import { useComposerScope } from './scope'
 import { useSessionValue } from './status-stack/session-control-utils'
 
 /** Poll cadence for the global ESTOP flag: it also changes from a terminal `hermes pause`. */
 const ESTOP_POLL_MS = 4_000
+/** Console typing cadence: ms per character for the bar's reveal and the draft echo. */
+const BAR_TYPE_MS = 16
+const DRAFT_TYPE_MS = 18
 
 export interface CommandSuggestionBarProps {
   /** Backend busy-input policy for this chat (`display.busy_input_mode`). */
@@ -41,7 +45,7 @@ export interface CommandSuggestionBarProps {
   /** The composer's runtime session id (drives the control snapshot refresh). */
   sessionId?: null | string
   /** Replaces the draft text; the editor gets the focus back. */
-  writeDraft: (next: string) => void
+  writeDraft: (next: string, options?: { recordUndo?: boolean }) => void
 }
 
 const CHIP_GLYPH: Record<string, string> = {
@@ -86,10 +90,12 @@ function chipClass(chip: CommandSuggestion, active: boolean): string {
   return cn(base, 'text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary)')
 }
 
-const SEGMENT_SEPARATOR = (
+/** A hairline divider; `delayMs` lines its reveal up with the chip that owns it. */
+const segmentSeparator = (delayMs: number) => (
   <span
     aria-hidden
     className="cmdbar-separator mx-0.5 h-3.5 w-px shrink-0 self-center bg-[color-mix(in_srgb,var(--ui-text-quaternary)_75%,transparent)]"
+    style={{ animationDelay: `${delayMs}ms` }}
   />
 )
 
@@ -268,6 +274,25 @@ export function CommandSuggestionBar({
     [onRunCommand, runtimeId]
   )
 
+  const typingTimerRef = useRef<null | number>(null)
+  const typingSeqRef = useRef(0)
+
+  const stopDraftTyping = useCallback(() => {
+    if (typingTimerRef.current !== null) {
+      window.clearTimeout(typingTimerRef.current)
+      typingTimerRef.current = null
+    }
+
+    typingSeqRef.current += 1
+  }, [])
+
+  useEffect(
+    () => () => {
+      stopDraftTyping()
+    },
+    [stopDraftTyping]
+  )
+
   const chooseChip = (chip: CommandSuggestion) => {
     if (chip.kind === 'instant') {
       void runInstant(chip)
@@ -275,7 +300,43 @@ export function CommandSuggestionBar({
       return
     }
 
-    writeDraft(applySuggestionPrefix(readDraft(), chip))
+    stopDraftTyping()
+
+    const current = readDraft()
+    const frames = suggestionPrefixTyping(current, chip)
+
+    if (frames.length <= 1) {
+      writeDraft(frames[0] ?? applySuggestionPrefix(current, chip))
+
+      return
+    }
+
+    // Echo the prefix into the draft character by character, like a terminal
+    // typing what was just clicked. One undo point covers the whole insertion.
+    const seq = typingSeqRef.current
+    let index = 0
+
+    const step = () => {
+      if (typingSeqRef.current !== seq) {
+        return
+      }
+
+      const frame = frames[index]
+
+      if (frame !== undefined) {
+        writeDraft(frame, { recordUndo: index === 0 })
+      }
+
+      index += 1
+
+      if (index < frames.length) {
+        typingTimerRef.current = window.setTimeout(step, DRAFT_TYPE_MS)
+      } else {
+        typingTimerRef.current = null
+      }
+    }
+
+    step()
   }
 
   if (hidden || model.chips.length === 0) {
@@ -284,6 +345,13 @@ export function CommandSuggestionBar({
 
   const pending = pendingId !== null
   const modelKey = model.chips.map(chip => chip.id).join(',')
+  // Cumulative typing start per chip: the line types as one console echo.
+  let typedChars = 0
+  const starts = model.chips.map(chip => {
+    const start = typedChars * BAR_TYPE_MS
+    typedChars += chip.label.length + 1
+    return start
+  })
   const liveState =
     context.estop || awaitingInput || dot === 'working' || dot === 'stalled' || dot === 'needs-input' || dot === 'delegating' || dot === 'background'
   const pulseTone = context.estop
@@ -364,7 +432,7 @@ export function CommandSuggestionBar({
             <Tip boundary="viewport" label={<span className="text-[0.68rem]">{copy.backHint}</span>} side="top">
               <button
                 aria-label={copy.back}
-                className="cmdbar-segment inline-flex h-full shrink-0 cursor-pointer items-center border-0 bg-transparent px-1.5 font-mono text-[0.78rem] leading-none text-(--ui-text-secondary) transition-colors duration-150 hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none"
+                className="cmdbar-enter inline-flex h-full shrink-0 cursor-pointer items-center border-0 bg-transparent px-1.5 font-mono text-[0.78rem] leading-none text-(--ui-text-secondary) transition-colors duration-150 hover:bg-(--ui-control-hover-background) hover:text-(--ui-text-primary) focus-visible:bg-(--ui-control-active-background) focus-visible:outline-none"
                 data-slot="command-suggestion-back"
                 onClick={() => setDismissedFor(drill)}
                 type="button"
@@ -372,13 +440,15 @@ export function CommandSuggestionBar({
                 ↩
               </button>
             </Tip>
-            {SEGMENT_SEPARATOR}
+            {segmentSeparator(40)}
           </>
         )}
         {model.chips.map((chip, index) => {
           const active = isSuggestionActive(text, chip)
           const meta = copy.chips[chip.id]
           const isPending = pendingId === chip.id
+          const delay = starts[index] ?? 0
+          const chars = chip.label.length + 1
           const hint = active ? copy.prefixActiveHint : chip.kind === 'instant' ? copy.instantHint : copy.prefixHint
           const tip = (
             <span className="flex flex-col gap-0.5 text-left">
@@ -392,7 +462,7 @@ export function CommandSuggestionBar({
 
           return (
             <Fragment key={`${modelKey}:${chip.id}`}>
-              {index > 0 && SEGMENT_SEPARATOR}
+              {index > 0 && segmentSeparator(delay)}
               <Tip boundary="viewport" label={tip} side="top">
                 <button
                   aria-label={meta?.syntax ?? chip.label}
@@ -404,24 +474,34 @@ export function CommandSuggestionBar({
                   data-slot="command-suggestion-chip"
                   disabled={pending}
                   onClick={() => chooseChip(chip)}
-                  style={{ animationDelay: `${Math.min(index, 9) * 24}ms` }}
                   type="button"
                 >
-                  {isPending ? (
-                    <Codicon aria-hidden className="opacity-70" name="loading" size="0.72rem" spinning />
-                  ) : (
-                    chip.kind === 'instant' && (
-                      <span aria-hidden className="text-[0.8em] leading-none opacity-75">
+                  <span
+                    className="cmdbar-type inline-flex items-center gap-1"
+                    style={
+                      {
+                        '--cmdbar-chars': chars,
+                        '--cmdbar-type-delay': `${delay}ms`,
+                        '--cmdbar-type-duration': `${chars * BAR_TYPE_MS + 90}ms`
+                      } as CSSProperties
+                    }
+                  >
+                    {isPending ? (
+                      <Codicon aria-hidden className="opacity-70" name="loading" size="0.72rem" spinning />
+                    ) : (
+                      chip.kind === 'instant' && (
+                        <span aria-hidden className="text-[0.8em] leading-none opacity-75">
+                          {suggestionGlyph(chip)}
+                        </span>
+                      )
+                    )}
+                    <span className="whitespace-nowrap">{chip.label}</span>
+                    {chip.kind === 'prefix' && !isPending && (
+                      <span aria-hidden className="text-[0.72em] leading-none opacity-40">
                         {suggestionGlyph(chip)}
                       </span>
-                    )
-                  )}
-                  <span className="whitespace-nowrap">{chip.label}</span>
-                  {chip.kind === 'prefix' && !isPending && (
-                    <span aria-hidden className="text-[0.72em] leading-none opacity-40">
-                      {suggestionGlyph(chip)}
-                    </span>
-                  )}
+                    )}
+                  </span>
                 </button>
               </Tip>
             </Fragment>

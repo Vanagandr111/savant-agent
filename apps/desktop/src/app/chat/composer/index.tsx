@@ -1481,8 +1481,11 @@ export function ChatBar({
   // (undo point banked, focus returns to the editor).
   const runSuggestionCommand = (command: string) => onSubmit(command, { sessionId: sessionId ?? undefined })
   const readSuggestionDraft = () => liveComposerDraft(editorRef.current, draftRef.current)
-  const writeSuggestionDraft = (next: string) => {
-    recordUndoPoint()
+  const writeSuggestionDraft = (next: string, options?: { recordUndo?: boolean }) => {
+    if (options?.recordUndo !== false) {
+      recordUndoPoint()
+    }
+
     loadIntoComposer(next, attachments)
   }
 

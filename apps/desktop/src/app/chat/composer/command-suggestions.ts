@@ -370,3 +370,62 @@ export function applySuggestionPrefix(text: string, chip: CommandSuggestion): st
 
   return `${prefixText}${rest}`
 }
+
+/**
+ * Frames for the T9 insertion: the prefix is typed into the draft character by
+ * character, like a terminal echoing what it received. Removal (the prefix is
+ * already active) and no-ops produce a single frame.
+ */
+export function suggestionPrefixTyping(text: string, chip: CommandSuggestion): string[] {
+  const current = text ?? ''
+
+  if (chip.kind !== 'prefix') {
+    return [current]
+  }
+
+  if (chip.placement === 'append') {
+    if (isSuggestionActive(current, chip)) {
+      return [applySuggestionPrefix(current, chip)]
+    }
+
+    const base = current.replace(/\s+$/, '')
+    const token = chip.command.trim()
+    const frames: string[] = []
+
+    for (let i = 1; i <= token.length; i += 1) {
+      frames.push(base ? `${base} ${token.slice(0, i)}` : token.slice(0, i))
+    }
+
+    frames.push(applySuggestionPrefix(current, chip))
+
+    return frames
+  }
+
+  if (isLeadCommandActive(current, chip.command)) {
+    return [applySuggestionPrefix(current, chip)]
+  }
+
+  const trimmed = current.replace(/^\s+/, '')
+  const lead = /^(\/[a-zA-Z][\w-]*)(?:\s+([\s\S]*))?$/.exec(trimmed)
+  const rest = lead ? (lead[2] ?? '') : trimmed
+  const prefixText = chip.command.endsWith(' ') ? chip.command : `${chip.command} `
+  const frames: string[] = []
+
+  // A prefix the draft already agrees with (`/goal ` when adding a subcommand)
+  // stays put; only the new characters get typed after it.
+  let agreed = 0
+
+  while (agreed < prefixText.length && agreed < current.length && current.charAt(agreed) === prefixText.charAt(agreed)) {
+    agreed += 1
+  }
+
+  for (let i = agreed + 1; i <= prefixText.length; i += 1) {
+    frames.push(`${prefixText.slice(0, i)}${rest}`)
+  }
+
+  if (frames.length === 0) {
+    frames.push(`${prefixText}${rest}`)
+  }
+
+  return frames
+}
