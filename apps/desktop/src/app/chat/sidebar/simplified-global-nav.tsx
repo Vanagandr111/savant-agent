@@ -50,6 +50,7 @@ import { PortalSettingsMenu } from '../../redesign/portal-settings-menu'
 import {
   appViewForPath,
   ARTIFACTS_ROUTE,
+  ATLAS_ROUTE,
   BROWSER_ROUTE,
   CAPABILITIES_ROUTE,
   CONNECTIONS_ROUTE,
@@ -514,6 +515,16 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
       route: ARTIFACTS_ROUTE,
       active: view === 'artifacts',
       metric: 'ia.rail.artifacts',
+      spot: undefined
+    },
+    {
+      id: 'atlas',
+      label: t.sidebar.nav.atlas,
+      icon: 'book',
+      area: 'atlas',
+      route: ATLAS_ROUTE,
+      active: view === 'atlas',
+      metric: 'ia.rail.atlas' as IaAction,
       spot: undefined
     },
     // Figma's Routines glyph is a clock (16292:15264).
