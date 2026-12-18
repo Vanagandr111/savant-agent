@@ -64,6 +64,7 @@ _AUX_TASKS: list[tuple[str, str, str]] = [
     ("kanban_decomposer", "Kanban decomposer", "task decomposition"),
     ("profile_describer", "Profile describer", "auto profile descriptions"),
     ("curator", "Curator", "skill-usage review pass"),
+    ("archive_librarian", "Archive Librarian", "Archive ingest / lint knowledge cards"),
     ("group_router", "Group router", "who answers in auto-routed Group Chats")]
 
 # Special non-auxiliary task surfaced in the same picker: subagent delegation. Routing lives

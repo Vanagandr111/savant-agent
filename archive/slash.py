@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 from pathlib import Path
 from typing import Any, Optional
 
-from archive import onboard
+from archive import librarian, onboard, session_overlay
 from archive.resolve import architecture_status, resolve_active_core
 from archive.vault import ArchiveVault, validate_slug
 
 HELP_TEXT = """Archive commands:
-  /archive status [slug]              — cores, active core, architecture freshness, notes and links
+  /archive status [slug]              — cores, active core, architecture freshness, notes/links, Librarian state
   /archive scan [path|slug] [--force] — deterministic project onboarding (ARCHITECTURE.md + core cards)
-  /archive ingest                     — Librarian ingest (available in Stage 4)
-  /archive lint                       — Librarian lint (available in Stage 4)"""
+  /archive ingest [slug|session_id]   — Librarian ingest: compile session/raw into knowledge cards
+  /archive lint [slug|--all] [--fix-index] [--llm] — graph review: broken links, orphans, duplicates, stale architecture
+  /archive save <title>               — file back the last assistant answer into the active core
+  /archive fileback <title>           — alias for /archive save"""
 
 STAGE4_MESSAGE = "Archive {subcommand} is available in Stage 4 (Librarian)."
 
@@ -45,6 +48,28 @@ def _core_names(instance: ArchiveVault, stats: dict[str, dict[str, int]]) -> lis
         )
     names.discard("_core")
     return sorted(names)
+
+
+def _librarian_status_line(hermes_home: Optional[str | Path]) -> str:
+    try:
+        status = librarian.get_runner(hermes_home).status()
+        ingest_job = status.get("last_ingest") or {}
+        lint_job = status.get("last_lint") or {}
+        report = status.get("last_report") or {}
+        ingest_text = (
+            f"{ingest_job.get('status')} (created={((ingest_job.get('result') or {}).get('created', 0))}, "
+            f"updated={((ingest_job.get('result') or {}).get('updated', 0))})"
+            if ingest_job
+            else "none"
+        )
+        lint_text = (
+            f"{lint_job.get('status')} (issues={report.get('total_issues', '-')})"
+            if lint_job
+            else "none"
+        )
+        return f"Librarian: active={status.get('active_count', 0)}, last_ingest={ingest_text}, last_lint={lint_text}"
+    except Exception:
+        return "Librarian: idle"
 
 
 def run_status(
@@ -93,6 +118,7 @@ def run_status(
         lines.append("Active core: none")
     if not names:
         lines.append("No Archive cores yet. Run /archive scan <path> to create one.")
+        lines.append(_librarian_status_line(hermes_home))
         return "\n".join(lines)
     lines.append("Cores:")
     for name in names:
@@ -111,6 +137,7 @@ def run_status(
             f" {marker} {name}: notes={int(item_stats.get('notes') or 0)}, "
             f"links={int(item_stats.get('links') or 0)}, architecture={freshness}"
         )
+    lines.append(_librarian_status_line(hermes_home))
     return "\n".join(lines)
 
 
@@ -181,6 +208,186 @@ def run_scan(
     return "\n".join(lines)
 
 
+def _last_assistant_text(session_id: str, hermes_home: Optional[str | Path]) -> str:
+    if not session_id:
+        return ""
+    db = session_overlay._open_db(hermes_home)
+    if db is None:
+        return ""
+    try:
+        messages = session_overlay._safe_messages(db, session_id)
+    finally:
+        with contextlib.suppress(Exception):
+            db.close()
+    for message in reversed(messages):
+        if message.get("role") != "assistant":
+            continue
+        text = session_overlay._message_text(message)
+        if text:
+            return text
+    return ""
+
+
+def run_ingest_command(
+    tokens: list[str],
+    *,
+    session_id: Optional[str] = None,
+    cwd: Optional[str] = None,
+    git_repo_root: Optional[str] = None,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> str:
+    instance = _vault(hermes_home, vault)
+    known = set(instance.registry_rows())
+    if (instance.root / "cores").is_dir():
+        known.update(path.name for path in (instance.root / "cores").iterdir() if path.is_dir() and (path / "INDEX.md").is_file())
+    core: Optional[str] = None
+    sid: Optional[str] = session_id
+    use_raw = True
+    for token in tokens:
+        if token == "--no-raw":
+            use_raw = False
+            continue
+        if token.startswith("--"):
+            return f"Unknown option: {token}"
+        if core is None and token in known:
+            core = token
+        elif sid == session_id and (core is not None or token not in known):
+            sid = token
+        else:
+            return "Usage: /archive ingest [slug|session_id]"
+    result = librarian.run_ingest(
+        core=core,
+        session_id=sid or None,
+        cwd=cwd,
+        git_repo_root=git_repo_root,
+        hermes_home=hermes_home,
+        vault=instance,
+        source="slash",
+        use_raw=use_raw,
+    )
+    if not result.get("ok"):
+        return f"Archive ingest failed: {result.get('error') or 'unknown error'}"
+    lines = [
+        f"Archive ingest: core={result.get('core') or '-'} status={result.get('status')} "
+        f"created={result.get('created', 0)} updated={result.get('updated', 0)} "
+        f"skipped={result.get('skipped', 0)} blocked={result.get('blocked', 0)} raw={result.get('raw_files', 0)}"
+    ]
+    for card in (result.get("cards") or [])[:8]:
+        path = card.get("path") or ""
+        status = card.get("status") or "ok"
+        title = card.get("title") or Path(path).stem or ""
+        lines.append(f" - {status}: {title} -> {path}" if path else f" - {status}: {title}")
+    return "\n".join(lines)
+
+
+def run_lint_command(
+    tokens: list[str],
+    *,
+    session_id: Optional[str] = None,
+    cwd: Optional[str] = None,
+    git_repo_root: Optional[str] = None,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> str:
+    all_cores = False
+    fix_index = False
+    use_llm = False
+    positionals: list[str] = []
+    for token in tokens:
+        if token == "--all":
+            all_cores = True
+        elif token == "--fix-index":
+            fix_index = True
+        elif token in ("--llm", "--use-llm"):
+            use_llm = True
+        elif token.startswith("--"):
+            return f"Unknown option: {token}"
+        else:
+            positionals.append(token)
+    if len(positionals) > 1:
+        return "Usage: /archive lint [slug|--all] [--fix-index] [--llm]"
+    core = None
+    if positionals:
+        try:
+            core = validate_slug(positionals[0])
+        except ValueError as exc:
+            return f"Invalid core slug: {exc}"
+        if all_cores:
+            return "Use either a slug or --all, not both"
+    result = librarian.run_lint(
+        core=core,
+        all_cores=all_cores,
+        fix_index=fix_index,
+        use_llm=use_llm,
+        hermes_home=hermes_home,
+        vault=vault,
+    )
+    if not result.get("ok"):
+        return f"Archive lint failed: {result.get('error') or 'unknown error'}"
+    lines = [
+        f"Archive lint: scope={result.get('scope')} issues={result.get('total_issues', 0)} "
+        f"fixed_index={result.get('fixed_index', False)} llm={result.get('llm_used', False)}"
+    ]
+    for core_slug, report in (result.get("cores") or {}).items():
+        counts = report.get("counts") or {}
+        summary = ", ".join(f"{key}={counts[key]}" for key in sorted(counts) if counts[key])
+        lines.append(f" {core_slug}: {report.get('total_issues', 0)} issues" + (f" ({summary})" if summary else ""))
+        shown = 0
+        for issue in report.get("issues") or []:
+            if shown >= 8:
+                lines.append(f"   … +{len(report.get('issues') or []) - shown} more")
+                break
+            path = issue.get("target") or issue.get("path") or ""
+            extra = issue.get("message") or issue.get("reason") or issue.get("target") or ""
+            lines.append(f"   - {issue.get('type')}: {path}" + (f" ({extra})" if extra and extra != path else ""))
+            shown += 1
+    if result.get("report_path"):
+        lines.append(f" Report: {result['report_path']}")
+    return "\n".join(lines)
+
+
+def run_save_command(
+    tokens: list[str],
+    *,
+    session_id: Optional[str] = None,
+    cwd: Optional[str] = None,
+    git_repo_root: Optional[str] = None,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> str:
+    raw = " ".join(str(token) for token in tokens).strip()
+    if not raw:
+        return "Usage: /archive save <title> [| <content>]"
+    if "|" in raw:
+        title_text, content_text = raw.split("|", 1)
+        title_text = title_text.strip()
+        content_text = content_text.strip()
+    else:
+        title_text = raw
+        content_text = _last_assistant_text(str(session_id or ""), hermes_home)
+    if not title_text:
+        return "Usage: /archive save <title> [| <content>]"
+    if not content_text:
+        return "Archive save: no assistant answer in the current session and no inline content after '|'"
+    result = librarian.run_file_back(
+        title_text,
+        content_text,
+        category="concepts",
+        source_session=session_id,
+        session_id=session_id,
+        cwd=cwd,
+        hermes_home=hermes_home,
+        vault=vault,
+    )
+    if not result.get("ok"):
+        return f"Archive save failed: {result.get('error') or result.get('status') or 'unknown error'}"
+    return (
+        f"Archive save: {result.get('status')} core={result.get('core')} path={result.get('path')} "
+        f"title={result.get('title')}"
+    )
+
+
 def run_archive_command(
     args: str = "",
     *,
@@ -221,6 +428,31 @@ def run_archive_command(
             hermes_home=hermes_home,
             vault=vault,
         )
-    if subcommand in ("ingest", "lint"):
-        return STAGE4_MESSAGE.format(subcommand=subcommand)
+    if subcommand == "ingest":
+        return run_ingest_command(
+            rest,
+            session_id=session_id,
+            cwd=cwd,
+            git_repo_root=git_repo_root,
+            hermes_home=hermes_home,
+            vault=vault,
+        )
+    if subcommand == "lint":
+        return run_lint_command(
+            rest,
+            session_id=session_id,
+            cwd=cwd,
+            git_repo_root=git_repo_root,
+            hermes_home=hermes_home,
+            vault=vault,
+        )
+    if subcommand in ("save", "fileback"):
+        return run_save_command(
+            rest,
+            session_id=session_id,
+            cwd=cwd,
+            git_repo_root=git_repo_root,
+            hermes_home=hermes_home,
+            vault=vault,
+        )
     return f"Unknown /archive subcommand: {subcommand}\n{HELP_TEXT}"

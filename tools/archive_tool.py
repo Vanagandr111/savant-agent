@@ -65,6 +65,19 @@ def _handle_upsert(args: dict[str, Any], **kw: Any) -> str:
     return _json(result)
 
 
+def _handle_file_back(args: dict[str, Any], **kw: Any) -> str:
+    result = service.archive_file_back(
+        title=str(args.get("title") or ""),
+        content=str(args.get("content") or ""),
+        core=args.get("core") or None,
+        category=str(args.get("category") or "concepts"),
+        links=args.get("links"),
+        tags=args.get("tags"),
+        source_session=args.get("source_session") or kw.get("session_id"),
+    )
+    return _json(result)
+
+
 def _handle_generate(args: dict[str, Any], **kw: Any) -> str:
     exclude_git = args.get("exclude_git", True)
     result = service.archive_generate_architecture(
@@ -220,6 +233,50 @@ registry.register(
         },
     },
     handler=_handle_upsert,
+    requires_env=[],
+)
+
+registry.register(
+    name="archive_file_back",
+    toolset="archive",
+    schema={
+        "name": "archive_file_back",
+        "description": (
+            "Pin a valuable answer, architectural analysis or decision into the Archive "
+            "(Search-Before-Write, secret-guard, INDEX.md, LOG.md and FTS5). Resolves the "
+            "active sub-core when core is omitted; category defaults to concepts."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Note title (also used to build the slug)."},
+                "content": {"type": "string", "description": "Valuable Markdown content to preserve."},
+                "core": {
+                    "type": "string",
+                    "description": "Optional target core slug; defaults to the active Archive sub-core.",
+                },
+                "category": {
+                    "type": "string",
+                    "enum": ["entities", "decisions", "gotchas", "concepts", "patterns", "identity"],
+                    "description": "Wiki category (default concepts).",
+                },
+                "links": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional wikilink targets to record in body/frontmatter.",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional tags.",
+                },
+                "source_session": {"type": "string", "description": "Optional session provenance id."},
+            },
+            "required": ["title", "content"],
+            "additionalProperties": False,
+        },
+    },
+    handler=_handle_file_back,
     requires_env=[],
 )
 

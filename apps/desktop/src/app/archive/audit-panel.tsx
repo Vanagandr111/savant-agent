@@ -17,18 +17,29 @@ import { cn } from '@/lib/utils'
 import {
   type ArchiveAudit,
   type ArchiveCoreMeta,
+  type ArchiveLibrarianJob,
+  type ArchiveLibrarianStatus,
+  type ArchiveLintIssue,
+  type ArchiveLintReport,
   type ArchiveLogs,
   type ArchiveScanJob,
   getArchiveAudit,
   getArchiveLogs,
   getArchiveScanStatus,
-  postArchiveScan
+  getLibrarianStatus,
+  postArchiveScan,
+  postLibrarianIngest,
+  postLibrarianLint
 } from './api'
 
 interface ArchiveAuditPanelProps {
   cores: ArchiveCoreMeta[]
+  /** Selected sub-core filter from the graph/header. */
+  focusCore?: string
   /** Refresh the graph/tree after a finished scan. */
   onScanned?: () => void
+  /** Jump from a lint issue to the note editor. */
+  onOpenPath?: (path: string) => void
 }
 
 function errorText(error: unknown): string {
@@ -44,7 +55,7 @@ function splitLogLine(line: string): { time: string; rest: string } {
   return { time: match[1]!, rest: match[2]! }
 }
 
-export function ArchiveAuditPanel({ cores, onScanned }: ArchiveAuditPanelProps) {
+export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: ArchiveAuditPanelProps) {
   const { locale, t } = useI18n()
   const copy = t.archive
 
@@ -144,6 +155,113 @@ export function ArchiveAuditPanel({ cores, onScanned }: ArchiveAuditPanelProps) 
 
   const scanning = job?.status === 'running' || job?.status === 'queued'
 
+  // ── Librarian jobs/report ─────────────────────────────────────────────────
+  const [libStatus, setLibStatus] = useState<ArchiveLibrarianStatus | null>(null)
+  const [libError, setLibError] = useState('')
+  const [libBusy, setLibBusy] = useState('')
+  const [fixIndex, setFixIndex] = useState(false)
+  const [useLlm, setUseLlm] = useState(false)
+
+  const loadLibrarian = useCallback(() => {
+    return getLibrarianStatus({ core: focusCore || undefined })
+      .then(result => {
+        setLibStatus(result)
+        setLibError('')
+      })
+      .catch(reason => setLibError(`${copy.errorPrefix}: ${errorText(reason)}`))
+  }, [copy.errorPrefix, focusCore])
+
+  useEffect(() => {
+    void loadLibrarian()
+  }, [loadLibrarian])
+
+  const libActive = [...(libStatus?.jobs || [])].some(
+    item => item.status === 'queued' || item.status === 'running'
+  )
+  useEffect(() => {
+    if (!libActive) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      void loadLibrarian()
+    }, 800)
+    return () => window.clearInterval(timer)
+  }, [libActive, loadLibrarian])
+
+  const ingestTarget = focusCore || cores.find(core => !core.is_main)?.slug
+  const triggerIngest = async () => {
+    if (libBusy) return
+    setLibBusy('ingest')
+    setLibError('')
+    try {
+      const started = await postLibrarianIngest({ core: ingestTarget || undefined, source: 'ui' })
+      if (started.ok) {
+        await loadLibrarian()
+      }
+    } catch (reason) {
+      setLibError(`${copy.errorPrefix}: ${errorText(reason)}`)
+    } finally {
+      setLibBusy('')
+    }
+  }
+  const triggerLint = async () => {
+    if (libBusy) return
+    setLibBusy('lint')
+    setLibError('')
+    try {
+      const started = await postLibrarianLint({
+        core: focusCore || undefined,
+        all_cores: !focusCore,
+        fix_index: fixIndex,
+        use_llm: useLlm
+      })
+      if (started.ok) {
+        await loadLibrarian()
+      }
+    } catch (reason) {
+      setLibError(`${copy.errorPrefix}: ${errorText(reason)}`)
+    } finally {
+      setLibBusy('')
+    }
+  }
+
+  const report: ArchiveLintReport | null = libStatus?.last_report || null
+  const reportIssues: ArchiveLintIssue[] = useMemo(() => {
+    if (!report) return []
+    if (Array.isArray(report.issues) && report.issues.length > 0) return report.issues
+    if (report.cores) {
+      const flat: ArchiveLintIssue[] = []
+      for (const [coreSlug, coreReport] of Object.entries(report.cores)) {
+        for (const issue of coreReport.issues || []) flat.push({ core: coreSlug, ...issue })
+      }
+      return flat
+    }
+    return report.issues || []
+  }, [report])
+
+  const issuePath = (issue: ArchiveLintIssue): string | null => {
+    const raw = issue.target || issue.path || ''
+    if (!raw || raw.includes("'") || raw.includes(' ')) return null
+    if (raw.endsWith('.md')) {
+      if (raw.startsWith('cores/') || raw.startsWith('_core/')) return raw
+      const coreSlug = issue.core || focusCore
+      if (coreSlug && raw.includes('/wiki/')) return `cores/${coreSlug}/${raw.replace(/^.*?\/wiki\//, 'wiki/')}`
+    }
+    return null
+  }
+
+  const issueLabel = (kind: string): string => {
+    if (kind === 'broken_link') return copy.lintBrokenLinks
+    if (kind === 'orphan') return copy.lintOrphans
+    if (kind === 'index_desync') return copy.lintIndexDesync
+    if (kind === 'duplicate') return copy.lintDuplicates
+    if (kind === 'architecture_stale' || kind === 'architecture_missing') return copy.lintStaleArch
+    if (kind === 'contradiction') return copy.lintContradictions
+    return kind
+  }
+
+  const latestJob = [...(libStatus?.jobs || [])].find(item => item.status === 'queued' || item.status === 'running') || libStatus?.last_ingest || libStatus?.last_lint
+
   return (
     <div className='archive-panel' data-slot='archive-audit-panel'>
       {/* ── Project scan ── */}
@@ -220,23 +338,102 @@ export function ArchiveAuditPanel({ cores, onScanned }: ArchiveAuditPanelProps) 
         )}
       </section>
 
-      {/* ── Librarian (Stage 4) ── */}
+      {/* ── Librarian (background ingest / lint) ── */}
       <section className='archive-block'>
         <h3>{copy.librarian}</h3>
         <div className='archive-stage4'>
-          <Tip label={copy.stage4Hint} side='top'>
-            <button className='archive-btn' disabled type='button'>
-              {copy.ingestButton}
+          <Tip label={`${copy.ingestButton}: ${copy.stage4Hint}`} side='top'>
+            <button
+              className='archive-btn is-primary'
+              disabled={libBusy === 'ingest'}
+              onClick={() => void triggerIngest()}
+              type='button'
+            >
+              {libBusy === 'ingest' ? copy.librarianRunning : copy.ingestButton}
             </button>
           </Tip>
-          <Tip label={copy.stage4Hint} side='top'>
-            <button className='archive-btn' disabled type='button'>
-              {copy.lintButton}
+          <Tip label={`${copy.lintButton}: ${copy.stage4Hint}`} side='top'>
+            <button
+              className='archive-btn'
+              disabled={libBusy === 'lint'}
+              onClick={() => void triggerLint()}
+              type='button'
+            >
+              {libBusy === 'lint' ? copy.librarianRunning : copy.lintButton}
             </button>
           </Tip>
-          <span className='archive-badge'>{copy.stage4Button}</span>
+          <label className='archive-check'>
+            <input checked={fixIndex} onChange={event => setFixIndex(event.target.checked)} type='checkbox' />
+            {copy.lintFixIndex}
+          </label>
+          <label className='archive-check'>
+            <input checked={useLlm} onChange={event => setUseLlm(event.target.checked)} type='checkbox' />
+            {copy.lintUseLlm}
+          </label>
         </div>
+        {libError && (
+          <div className='archive-error' role='alert'>
+            {libError}
+          </div>
+        )}
+        {latestJob && (
+          <div className='archive-librarian-status' data-slot='archive-librarian-status'>
+            <span className={cn('archive-badge', `is-${latestJob.status}`)}>
+              {latestJob.status === 'queued'
+                ? copy.librarianQueued
+                : latestJob.status === 'running'
+                  ? copy.librarianRunning
+                  : latestJob.status === 'error'
+                    ? copy.librarianFailed
+                    : copy.librarianDone}
+            </span>
+            <span>
+              {latestJob.kind}
+              {latestJob.core ? ` · ${latestJob.core}` : ''}
+              {latestJob.error ? ` · ${latestJob.error}` : ''}
+            </span>
+          </div>
+        )}
+        {libStatus && libStatus.active_count > 0 && (
+          <div className='archive-muted'>
+            {copy.librarianActive}: {libStatus.active_count}
+          </div>
+        )}
+        {libStatus && !latestJob && <div className='archive-muted'>{copy.librarianNoJobs}</div>}
       </section>
+
+      {/* ── Lint report (clickable issue paths) ── */}
+      {report && (
+        <section className='archive-block' data-slot='archive-lint-report'>
+          <h3>
+            {copy.lintReport} <em>{report.total_issues ?? reportIssues.length} {copy.lintIssues}</em>
+          </h3>
+          {reportIssues.length === 0 ? (
+            <div className='archive-muted'>{copy.lintClean}</div>
+          ) : (
+            <ul className='archive-lint-issues'>
+              {reportIssues.slice(0, 80).map((issue, index) => {
+                const path = issuePath(issue)
+                const detail = issue.target || issue.other || issue.reason || issue.message || ''
+                const label = `${issueLabel(issue.type)}: ${issue.path || issue.target || ''}`
+                return (
+                  <li key={`${issue.type}-${issue.path || index}`} className={cn('archive-lint-issue', `is-${issue.type}`)}>
+                    {path && onOpenPath ? (
+                      <button className='archive-link-btn' onClick={() => onOpenPath(path)} title={copy.openNote} type='button'>
+                        {label}
+                      </button>
+                    ) : (
+                      <span>{label}</span>
+                    )}
+                    {detail && detail !== issue.path && <em> — {String(detail)}</em>}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {report.report_path && <div className='archive-muted'>{report.report_path}</div>}
+        </section>
+      )}
 
       {/* ── Operation log ── */}
       <section className='archive-block'>

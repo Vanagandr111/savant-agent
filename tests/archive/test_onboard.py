@@ -199,8 +199,10 @@ def test_archive_slash_status_scan_and_stage4_stubs(tmp_path):
     forced = slash.run_archive_command("scan sample-app --force", hermes_home=home, vault=vault)
     assert "Archive scan:" in forced and "Cards:" in forced
 
-    assert "Stage 4" in slash.run_archive_command("ingest", vault=vault)
-    assert "Stage 4" in slash.run_archive_command("lint", vault=vault)
+    ingest_text = slash.run_archive_command("ingest", vault=vault)
+    assert "Archive ingest" in ingest_text
+    lint_text = slash.run_archive_command("lint", vault=vault)
+    assert "Archive lint:" in lint_text
     help_text = slash.run_archive_command("", vault=vault)
-    assert "scan" in help_text and "status" in help_text
+    assert "/archive ingest" in help_text and "/archive lint" in help_text and "/archive save" in help_text
     assert "Unknown /archive subcommand" in slash.run_archive_command("wat", vault=vault)

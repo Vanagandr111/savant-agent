@@ -174,6 +174,12 @@ class ArchiveMemoryProvider(MemoryProvider):
             self._vault.init()
         except Exception as exc:
             logger.debug("archive vault init failed: %s", exc)
+        try:
+            from archive import librarian
+
+            librarian.start_idle_watchdog(self._hermes_home)
+        except Exception as exc:
+            logger.debug("archive idle watchdog start failed: %s", exc)
         self._initialized = True
 
     def _vault_instance(self) -> ArchiveVault:
@@ -243,6 +249,21 @@ class ArchiveMemoryProvider(MemoryProvider):
         except Exception as exc:
             logger.debug("archive pre-compress checkpoint failed: %s", exc)
             return ""
+
+    def on_session_end(self, messages: list[dict[str, Any]]) -> None:
+        """Cheap trigger: enqueue background Librarian ingest for contentful sessions."""
+        if self._agent_context not in ("primary", ""):
+            return
+        try:
+            from archive import librarian
+
+            librarian.on_session_end_hook(
+                messages,
+                session_id=self._session_id,
+                hermes_home=self._hermes_home,
+            )
+        except Exception as exc:
+            logger.debug("archive on_session_end trigger failed: %s", exc)
 
     def shutdown(self) -> None:
         with contextlib.suppress(Exception):

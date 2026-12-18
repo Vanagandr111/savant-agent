@@ -185,7 +185,27 @@ export const en: Translations = {
     archUpToDate: 'up to date',
     archStale: 'stale',
     archMissing: 'missing',
-    logFilterPlaceholder: 'Filter LOG.md by core…'
+    logFilterPlaceholder: 'Filter LOG.md by core…',
+    librarianQueued: 'Queued…',
+    librarianRunning: 'Librarian running…',
+    librarianDone: 'Librarian done',
+    librarianFailed: 'Librarian failed',
+    librarianActive: 'Active jobs',
+    librarianLastIngest: 'Last ingest',
+    librarianLastLint: 'Last lint',
+    librarianNoJobs: 'No Librarian jobs yet.',
+    lintReport: 'Lint report',
+    lintIssues: 'issues',
+    lintBrokenLinks: 'Broken links',
+    lintOrphans: 'Orphans',
+    lintIndexDesync: 'INDEX desync',
+    lintDuplicates: 'Duplicates',
+    lintStaleArch: 'Stale ARCHITECTURE.md',
+    lintContradictions: 'Contradictions',
+    lintFixIndex: 'Sync INDEX.md',
+    lintUseLlm: 'LLM contradiction pass',
+    lintClean: 'No issues found.',
+    openNote: 'Open note'
   },
   simplifiedAgents: simplifiedAgentsCopy['en'],
   externalOpenFailed: enExternalOpenFailed,
@@ -3961,6 +3981,14 @@ export const en: Translations = {
         'archive-status': {
           syntax: '/archive status',
           description: 'Show Archive cores, architecture freshness, note and link counts'
+        },
+        'archive-ingest': {
+          syntax: '/archive ingest',
+          description: 'Compile this session into Archive knowledge cards with the Librarian'
+        },
+        'archive-lint': {
+          syntax: '/archive lint',
+          description: 'Run the Archive graph review: broken links, orphans, duplicates, stale architecture'
         },
         'archive-scan-force': {
           syntax: '/archive scan --force',

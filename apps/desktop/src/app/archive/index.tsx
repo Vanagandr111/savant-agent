@@ -281,7 +281,9 @@ export function ArchiveView() {
 
         {tab === 'sessions' && <ArchiveSessionsPanel core={filter.core} />}
 
-        {tab === 'audit' && <ArchiveAuditPanel cores={cores} onScanned={refresh} />}
+        {tab === 'audit' && (
+          <ArchiveAuditPanel cores={cores} focusCore={filter.core} onOpenPath={openPath} onScanned={refresh} />
+        )}
       </div>
     </PageSearchShell>
   )

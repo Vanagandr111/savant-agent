@@ -710,6 +710,24 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "trace": "disabled",         # "enabled" | "disabled" | "enabled_full"
         },
     },
+    # Native Archive Librarian (Stage 4): background LLM-Wiki ingest/lint.
+    "archive": {
+        "librarian": {
+            "enabled": True,
+            "review_every_turns": 6,
+            "ingest_min_user_turns": 3,
+            "ingest_min_tool_calls": 2,
+            "max_cards_per_ingest": 8,
+            "llm_lint_budget": 8,
+            "max_retries": 2,
+            "retry_delay_seconds": 0.25,
+            "aux_timeout_seconds": 120,
+            "lint_after_idle_minutes": 60,
+            "lint_min_interval_hours": 24,
+            "oversized_notes": 60,
+            "raw_max_bytes": 64000,
+        },
+    },
     # Auxiliary model config — provider/model per side task. provider "auto" = auto-detect;
     # empty model = provider's default aux model; all tasks fall back to
     # openrouter:google/gemini-3-flash-preview when the configured provider is unavailable.
@@ -783,6 +801,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),
         "monitor": _aux(60),   # important-mail 0-10 scorer; high-volume, small model fine
+        "archive_librarian": _aux(120),  # Archive ingest/file-back/lint aux wiki compiler
         # Post-turn self-improvement fork (save memory / patch skill). "auto" = main model replaying
         # the full conversation (warm cache); other models replay a compact digest (~3-5x cheaper).
         # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps

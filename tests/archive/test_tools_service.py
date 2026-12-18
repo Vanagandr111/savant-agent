@@ -14,6 +14,7 @@ ARCHIVE_TOOLS = (
     "archive_read",
     "archive_links",
     "archive_upsert_note",
+    "archive_file_back",
     "archive_generate_architecture",
 )
 
@@ -245,3 +246,40 @@ def test_archive_read_bounds_large_note(tmp_path):
     )
     assert tail["ok"] is True and tail["end_line"] == 6 + 450 and tail["truncated"] is False
     assert tail["content"].splitlines()[-1] == "line 450"
+
+
+def test_archive_file_back_and_secret_guard(tmp_path):
+    vault = ArchiveVault(tmp_path / "archive")
+    vault.init()
+    vault.ensure_core("demo", name="Demo", root=str(tmp_path / "demo"))
+    saved = service.archive_file_back(
+        "Parser Retry Policy",
+        "Retry parser failures at most twice, then surface the error.",
+        core="demo",
+        category="decisions",
+        tags=["retry"],
+        source_session="sess-42",
+        vault=vault,
+    )
+    assert saved["ok"] and saved["status"] == "created" and saved["surface"] == "file_back"
+    rel = saved["path"]
+    assert rel == "cores/demo/wiki/decisions/parser-retry-policy.md"
+    assert "Parser Retry Policy" in (vault.root / "cores/demo/INDEX.md").read_text(encoding="utf-8")
+    assert "action=create" in (vault.root / "cores/demo/LOG.md").read_text(encoding="utf-8")
+    assert service.archive_search("retry parser failures", core="demo", mode="fts", vault=vault)["count"] >= 1
+
+    blocked = service.archive_file_back(
+        "Leaked Key",
+        "Do not store sk-1234567890abcdefghijklmnop in a note.",
+        core="demo",
+        category="gotchas",
+        vault=vault,
+    )
+    assert blocked["ok"] is False and blocked["status"] == "secret_blocked" and blocked["findings"]
+    assert not (vault.root / "cores/demo/wiki/gotchas/leaked-key.md").exists()
+    assert "secret_blocked" in (vault.root / "_core/LOG.md").read_text(encoding="utf-8")
+    # The archive_file_back tool schema exposes the static native parameters.
+    entry = registry.get_entry("archive_file_back")
+    assert entry is not None
+    props = entry.schema["parameters"]["properties"]
+    assert {"title", "content", "core", "category", "links", "source_session"} <= set(props)

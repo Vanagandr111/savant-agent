@@ -85,6 +85,8 @@ const LOOP = prefix('loop', '/loop', '/loop ', 'automation')
 const BRANCH = prefix('branch', '/branch', '/branch ')
 const ARCHIVE_SCAN = instant('archive-scan', '/archive scan', '/archive scan')
 const ARCHIVE_STATUS = instant('archive-status', '/archive status', '/archive status')
+const ARCHIVE_INGEST = instant('archive-ingest', '/archive ingest', '/archive ingest', 'automation')
+const ARCHIVE_LINT = instant('archive-lint', '/archive lint', '/archive lint', 'automation')
 const ARCHIVE_SCAN_FORCE = instant(
   'archive-scan-force',
   '/archive scan --force',
@@ -196,7 +198,7 @@ function loopDrillChips(): CommandSuggestion[] {
 }
 
 function archiveDrillChips(): CommandSuggestion[] {
-  return [ARCHIVE_SCAN, ARCHIVE_STATUS, ARCHIVE_SCAN_FORCE]
+  return [ARCHIVE_SCAN, ARCHIVE_STATUS, ARCHIVE_INGEST, ARCHIVE_LINT, ARCHIVE_SCAN_FORCE]
 }
 
 function mainChips(state: CommandSuggestionState): CommandSuggestion[] {

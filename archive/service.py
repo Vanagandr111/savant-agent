@@ -8,12 +8,14 @@ from typing import Any, Optional
 
 from archive.arch_tool import generate_architecture
 from archive.resolve import resolve_active_core
+from archive.secrets import guard_secrets
 from archive.vault import (
     ArchiveVault,
     dump_frontmatter,
     note_rel_from_archive,
     parse_frontmatter,
     resolve_inside,
+    slugify,
     utc_now_iso,
     validate_slug,
 )
@@ -313,6 +315,8 @@ def archive_upsert_note(
     source_session: Optional[str] = None,
     reviewed: bool = False,
     force: bool = False,
+    commit: str = "",
+    status: str = "",
     *,
     hermes_home: Optional[str | Path] = None,
     vault: Optional[ArchiveVault] = None,
@@ -344,6 +348,23 @@ def archive_upsert_note(
     tag_list = _normalize_tags(tags)
     link_list = _normalize_links(links)
     instance = _vault(hermes_home, vault)
+    secret_check = guard_secrets(f"{title_text}\n{body_text}")
+    if not secret_check["ok"]:
+        instance.append_log(
+            "secret_blocked",
+            detail=(
+                f"surface=archive_upsert_note core={core_name} category={category_name} slug={slug_name} "
+                f"kinds={','.join(secret_check.get('kinds') or [])} title={title_text[:120]}"
+            ),
+            core=None,
+        )
+        return {
+            "ok": False,
+            "status": "secret_blocked",
+            "error": secret_check["error"],
+            "findings": secret_check.get("findings") or [],
+            "kinds": secret_check.get("kinds") or [],
+        }
     rel = _note_rel(core_name, category_name, slug_name)
     similar = _similar_existing(
         instance,
@@ -386,10 +407,12 @@ def archive_upsert_note(
         "links": link_list,
         "reviewed": bool(reviewed),
         "source_session": str(source_session or ""),
-        "commit": "",
+        "commit": str(commit or ""),
         "updated": utc_now_iso(),
         "auto_generated": False,
     }
+    if str(status or "").strip():
+        meta["status"] = str(status).strip()
     content = dump_frontmatter(meta) + body_for_note.rstrip() + "\n"
     if core_name != "_core" and not instance.core_exists(core_name):
         instance.ensure_core(core_name, name=core_name, root="", register=True)
@@ -418,6 +441,83 @@ def archive_upsert_note(
         "similar_existing": similar,
         "indexed": True,
     }
+
+
+def archive_file_back(
+    title: str,
+    content: str,
+    core: Optional[str] = None,
+    category: str = "concepts",
+    links: Any = None,
+    tags: Any = None,
+    source_session: Optional[str] = None,
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> dict[str, Any]:
+    """Pin a valuable answer/decision into the Archive via the validated upsert."""
+    title_text = str(title or "").strip()
+    body_text = str(content or "").strip()
+    if not title_text:
+        return {"ok": False, "error": "title must not be empty"}
+    if not body_text:
+        return {"ok": False, "error": "content must not be empty"}
+    category_name = str(category or "concepts").strip().lower()
+    if category_name not in UPSERT_CATEGORIES:
+        return {"ok": False, "error": "category must be one of: " + ", ".join(sorted(UPSERT_CATEGORIES))}
+    instance = _vault(hermes_home, vault)
+    core_name = str(core or "").strip()
+    if not core_name:
+        active = resolve_active_core(
+            session_id=source_session,
+            hermes_home=hermes_home,
+            vault=instance,
+        )
+        if active and active.get("slug"):
+            core_name = str(active["slug"])
+            if not instance.core_exists(core_name):
+                from archive.resolve import is_real_project
+
+                root = str(active.get("root") or "")
+                if root and is_real_project(root):
+                    instance.ensure_core(
+                        core_name,
+                        name=str(active.get("name") or core_name),
+                        root=root,
+                        project_id=str(active.get("project_id") or ""),
+                        register=True,
+                    )
+                else:
+                    return {
+                        "ok": False,
+                        "error": "active core is not onboarded yet; run /archive scan or pass core explicitly",
+                        "hint": active.get("hint") or "",
+                    }
+        elif category_name in GLOBAL_CORE_CATEGORIES:
+            core_name = "_core"
+        else:
+            return {"ok": False, "error": "core is required when no active Archive core is resolved"}
+    if core_name == "_core" and category_name not in GLOBAL_CORE_CATEGORIES:
+        return {"ok": False, "error": "_core only accepts categories: identity, patterns"}
+    slug_name = slugify(title_text)[:80].strip("_-") or "note"
+    if not NOTE_SLUG_RE.fullmatch(slug_name):
+        return {"ok": False, "error": "title does not produce a valid slug"}
+    result = archive_upsert_note(
+        core=core_name,
+        category=category_name,
+        slug=slug_name,
+        title=title_text,
+        body=body_text,
+        tags=tags,
+        links=links,
+        source_session=source_session,
+        reviewed=False,
+        force=False,
+        hermes_home=hermes_home,
+        vault=instance,
+    )
+    result["surface"] = "file_back"
+    return result
 
 
 def archive_links(

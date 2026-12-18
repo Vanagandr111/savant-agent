@@ -15,7 +15,10 @@ import {
   getArchiveAudit,
   getArchiveSessionDay,
   getArchiveSessionSubject,
-  getArchiveSessionsOverview
+  getArchiveSessionsOverview,
+  getLibrarianStatus,
+  postLibrarianIngest,
+  postLibrarianLint
 } from './api'
 
 describe('archive API client', () => {
@@ -40,6 +43,22 @@ describe('archive API client', () => {
     await getArchiveAudit()
     const auditCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
     expect(auditCall.path).toBe('/api/archive/audit')
+
+    await postLibrarianIngest({ core: 'alpha', source: 'ui' })
+    const ingestCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string; body: Record<string, unknown> }
+    expect(ingestCall.path).toBe('/api/archive/librarian/ingest')
+    expect(ingestCall.method).toBe('POST')
+    expect(ingestCall.body.core).toBe('alpha')
+
+    await postLibrarianLint({ core: 'alpha', fix_index: true, use_llm: true })
+    const lintCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string; body: Record<string, unknown> }
+    expect(lintCall.path).toBe('/api/archive/librarian/lint')
+    expect(lintCall.body.fix_index).toBe(true)
+    expect(lintCall.body.use_llm).toBe(true)
+
+    await getLibrarianStatus({ core: 'alpha' })
+    const statusCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
+    expect(statusCall.path).toContain('/api/archive/librarian/status?core=alpha')
   })
 })
 

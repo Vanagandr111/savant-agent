@@ -1429,3 +1429,58 @@
 .archive-graph-grid.archive-view-editor.is-rail-collapsed {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.archive-librarian-status {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.archive-lint-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  max-height: 340px;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.archive-lint-issue {
+  align-items: baseline;
+  border-left: 2px solid var(--ui-stroke-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 8px;
+}
+
+.archive-lint-issue.is-broken_link,
+.archive-lint-issue.is-contradiction {
+  border-left-color: var(--ui-accent-danger, #dc2626);
+}
+
+.archive-lint-issue.is-architecture_stale,
+.archive-lint-issue.is-architecture_missing,
+.archive-lint-issue.is-core_oversized {
+  border-left-color: var(--ui-accent-warning, #d97706);
+}
+
+.archive-link-btn {
+  background: transparent;
+  border: 0;
+  color: var(--ui-text-primary);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.archive-link-btn:hover {
+  color: var(--ui-accent-primary, #2563eb);
+}

@@ -984,7 +984,7 @@ def read_logs(instance: ArchiveVault, *, core: str = CORE_DIR, limit: int = 100)
         "path": rel,
         "lines": lines[-limit_value:],
         "total_lines": len(lines),
-        "stage": "stage4-stub",
+        "stage": "archive",
     }
 
 

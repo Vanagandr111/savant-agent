@@ -171,7 +171,27 @@ export const ruOverrides = {
     archUpToDate: 'актуален',
     archStale: 'устарел',
     archMissing: 'отсутствует',
-    logFilterPlaceholder: 'Фильтр LOG.md по ядру…'
+    logFilterPlaceholder: 'Фильтр LOG.md по ядру…',
+    librarianQueued: 'В очереди…',
+    librarianRunning: 'Библиотекарь работает…',
+    librarianDone: 'Библиотекарь завершил',
+    librarianFailed: 'Ошибка Библиотекаря',
+    librarianActive: 'Активные задачи',
+    librarianLastIngest: 'Последний ingest',
+    librarianLastLint: 'Последний lint',
+    librarianNoJobs: 'Задач Библиотекаря пока нет.',
+    lintReport: 'Отчёт Lint',
+    lintIssues: 'проблем',
+    lintBrokenLinks: 'Битые ссылки',
+    lintOrphans: 'Сироты',
+    lintIndexDesync: 'Рассинхрон INDEX',
+    lintDuplicates: 'Дубли',
+    lintStaleArch: 'Устаревший ARCHITECTURE.md',
+    lintContradictions: 'Противоречия',
+    lintFixIndex: 'Синхронизировать INDEX.md',
+    lintUseLlm: 'LLM-проверка противоречий',
+    lintClean: 'Проблем не найдено.',
+    openNote: 'Открыть заметку'
   },
   simplifiedAgents: simplifiedAgentsCopy['ru'],
   gatewayGroupOpen: {
@@ -3072,6 +3092,14 @@ export const ruOverrides = {
         'archive-status': {
           syntax: '/archive status',
           description: 'Показать субядра Архива, свежесть ARCHITECTURE.md, число заметок и связей'
+        },
+        'archive-ingest': {
+          syntax: '/archive ingest',
+          description: 'Скомпилировать сессию в карточки знаний Архива через Библиотекаря'
+        },
+        'archive-lint': {
+          syntax: '/archive lint',
+          description: 'Ревизия графа Архива: битые ссылки, сироты, дубли, устаревшая архитектура'
         },
         'archive-scan-force': {
           syntax: '/archive scan --force',

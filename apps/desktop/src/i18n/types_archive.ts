@@ -139,4 +139,24 @@ export interface ArchiveTranslations {
   archStale: string
   archMissing: string
   logFilterPlaceholder: string
+  librarianQueued: string
+  librarianRunning: string
+  librarianDone: string
+  librarianFailed: string
+  librarianActive: string
+  librarianLastIngest: string
+  librarianLastLint: string
+  librarianNoJobs: string
+  lintReport: string
+  lintIssues: string
+  lintBrokenLinks: string
+  lintOrphans: string
+  lintIndexDesync: string
+  lintDuplicates: string
+  lintStaleArch: string
+  lintContradictions: string
+  lintFixIndex: string
+  lintUseLlm: string
+  lintClean: string
+  openNote: string
 }

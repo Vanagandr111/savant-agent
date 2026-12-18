@@ -14,7 +14,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
-from archive import ops, session_overlay
+from archive import librarian, ops, session_overlay
 from archive.ops import ArchiveError
 from archive.resolve import resolve_active_core
 from hermes_cli.web_routers._common import destructive_profile, scoped_to_thread
@@ -72,6 +72,21 @@ class ScanBody(_Body):
     root_path: Optional[str] = None
     slug: Optional[str] = None
     force: bool = False
+
+
+class LibrarianIngestBody(_Body):
+    core: Optional[str] = None
+    session_id: Optional[str] = None
+    cwd: Optional[str] = None
+    source: str = "api"
+    use_raw: bool = True
+
+
+class LibrarianLintBody(_Body):
+    core: Optional[str] = None
+    all_cores: bool = False
+    fix_index: bool = False
+    use_llm: bool = False
 
 
 async def _run(profile: Optional[str], fn) -> Any:
@@ -415,5 +430,63 @@ async def api_archive_sessions(
 async def api_archive_audit(profile: Optional[str] = None):
     def _work():
         return session_overlay.build_audit()
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/archive/librarian/ingest")
+async def api_archive_librarian_ingest(
+    body: LibrarianIngestBody = Body(default_factory=LibrarianIngestBody),
+    profile: Optional[str] = None,
+):
+    """Queue a background Librarian ingest job; returns its job_id immediately."""
+
+    def _work():
+        runner = librarian.get_runner()
+        return runner.submit(
+            "ingest",
+            core=body.core,
+            session_id=body.session_id,
+            params={
+                "cwd": body.cwd,
+                "source": body.source or "api",
+                "use_raw": bool(body.use_raw),
+            },
+        )
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/archive/librarian/lint")
+async def api_archive_librarian_lint(
+    body: LibrarianLintBody = Body(default_factory=LibrarianLintBody),
+    profile: Optional[str] = None,
+):
+    """Queue a background Librarian lint job; returns its job_id immediately."""
+
+    def _work():
+        runner = librarian.get_runner()
+        return runner.submit(
+            "lint",
+            core=body.core,
+            params={
+                "all_cores": bool(body.all_cores),
+                "fix_index": bool(body.fix_index),
+                "use_llm": bool(body.use_llm),
+            },
+        )
+
+    return await _run(profile, _work)
+
+
+@router.get("/api/archive/librarian/status")
+async def api_archive_librarian_status(
+    core: Optional[str] = None,
+    profile: Optional[str] = None,
+):
+    """Current/last Librarian jobs, active progress, errors and the latest lint report."""
+
+    def _work():
+        return librarian.get_runner().status(core=core)
 
     return await _run(profile, _work)

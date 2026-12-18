@@ -274,6 +274,96 @@ export interface ArchiveAudit {
   }
 }
 
+export interface ArchiveLibrarianJob {
+  ok?: boolean
+  id?: string
+  job_id: string
+  kind: 'ingest' | 'fileback' | 'lint' | 'ensure_core'
+  status: 'queued' | 'running' | 'done' | 'error'
+  progress?: string
+  core?: string | null
+  session_id?: string | null
+  created_at?: string
+  updated_at?: string
+  started_at?: string | null
+  finished_at?: string | null
+  attempts?: number
+  error?: string | null
+  result?: Record<string, unknown> | null
+  deduplicated?: boolean
+}
+
+export interface ArchiveLintIssue {
+  type: string
+  path?: string
+  target?: string
+  other?: string
+  core?: string
+  reason?: string
+  message?: string
+  [key: string]: unknown
+}
+
+export interface ArchiveLintReport {
+  ok?: boolean
+  schema?: string
+  generated_at?: string
+  scope?: string
+  core?: string
+  cores?: Record<string, ArchiveLintReport>
+  issues?: ArchiveLintIssue[]
+  total_issues?: number
+  fixed_index?: boolean
+  llm_used?: boolean
+  report_path?: string
+}
+
+export interface ArchiveLibrarianStatus {
+  ok: boolean
+  jobs: ArchiveLibrarianJob[]
+  active: string[]
+  active_count: number
+  last_ingest?: ArchiveLibrarianJob | null
+  last_lint?: ArchiveLibrarianJob | null
+  last_report?: ArchiveLintReport | null
+}
+
+export function postLibrarianIngest(body: {
+  core?: string
+  session_id?: string
+  cwd?: string
+  source?: string
+  use_raw?: boolean
+} = {}): Promise<ArchiveLibrarianJob> {
+  return hermesApi<ArchiveLibrarianJob>({
+    ...scope(),
+    path: '/api/archive/librarian/ingest',
+    method: 'POST',
+    body
+  })
+}
+
+export function postLibrarianLint(body: {
+  core?: string
+  all_cores?: boolean
+  fix_index?: boolean
+  use_llm?: boolean
+} = {}): Promise<ArchiveLibrarianJob> {
+  return hermesApi<ArchiveLibrarianJob>({
+    ...scope(),
+    path: '/api/archive/librarian/lint',
+    method: 'POST',
+    body
+  })
+}
+
+export function getLibrarianStatus(params: { core?: string } = {}): Promise<ArchiveLibrarianStatus> {
+  return hermesApi<ArchiveLibrarianStatus>({
+    ...scope(),
+    path: `/api/archive/librarian/status${query({ core: params.core || '' })}`
+  })
+}
+
 export interface ArchiveLogs {
   ok: boolean
   core: string
