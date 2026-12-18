@@ -32,8 +32,8 @@ import { introFr } from './intro-fr'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const frOverrides = {
-  archive: {
-    title: 'Archive',
+  atlas: {
+    title: 'Atlas des connaissances',
     subtitle: 'Coffre de mémoire natif · _core + sous-cœurs · graphe FTS5',
     scan: 'Analyser le projet',
     scanPathPlaceholder: 'Racine du projet (ou laisser vide et indiquer un slug de cœur)',
@@ -72,10 +72,10 @@ export const frOverrides = {
     backlinks: 'Liens entrants',
     outlinks: 'Liens sortants',
     wikilinks: 'Insérer un wikilink',
-    emptyGraph: 'Aucune note dans les archives',
+    emptyGraph: 'Aucune note dans les atlass',
     emptyFilter: 'Aucun nœud ne correspond à ce filtre',
     emptyNote: 'Choisissez une note dans le graphe ou l’arbre — ou créez-en une.',
-    emptyTree: 'Les archives sont vides. Lancez une analyse de projet pour les amorcer.',
+    emptyTree: 'Les atlass sont vides. Lancez une analyse de projet pour les amorcer.',
     emptyTrash: 'La corbeille est vide.',
     virtualNote: 'Couche virtuelle en lecture seule issue de l’historique des sessions (state.db) — aucun fichier n’est créé dans le coffre',
     subjects: 'Sujets',
@@ -125,7 +125,7 @@ export const frOverrides = {
     preview: 'Aperçu',
     collapseTree: 'Réduire l’arbre',
     expandTree: 'Développer l’arbre',
-    graphLabel: 'Graphe mémoire des archives',
+    graphLabel: 'Graphe mémoire des atlass',
     filterLabel: 'Filtrer le graphe',
     filterPlaceholder: 'Filtrer les nœuds par titre, cœur, tag…',
     filterCountLabel: 'Nœuds correspondants',

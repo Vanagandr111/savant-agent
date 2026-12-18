@@ -70,7 +70,7 @@ const REGISTRY_CATALOG = registryCatalog(
     '/undo': null,
     '/loop': 'mixed',
     '/lcm': 'text',
-    '/archive': 'mixed'
+    '/atlas': 'mixed'
   },
   { '/tasks': '/agents', '/background': '/bg', '/q': '/queue' }
 )
@@ -94,11 +94,11 @@ describe('desktop slash command curation', () => {
     expect(desktopSlashCommandArgumentMode('/btw')).toBe('text')
     expect(resolveDesktopCommand('/lcm')?.surface).toEqual({ kind: 'exec' })
     expect(desktopSlashCommandArgumentMode('/lcm')).toBe('text')
-    expect(resolveDesktopCommand('/archive')?.surface).toEqual({ kind: 'exec' })
-    expect(desktopSlashCommandArgumentMode('/archive')).toBe('mixed')
-    expect(isDesktopSlashCommand('/archive', 'scan')).toBe(true)
-    expect(desktopSubcommandUnavailableMessage('/archive', 'scan')).toBeNull()
-    expect(desktopSlashUnavailableMessage('/archive')).toBeNull()
+    expect(resolveDesktopCommand('/atlas')?.surface).toEqual({ kind: 'exec' })
+    expect(desktopSlashCommandArgumentMode('/atlas')).toBe('mixed')
+    expect(isDesktopSlashCommand('/atlas', 'scan')).toBe(true)
+    expect(desktopSubcommandUnavailableMessage('/atlas', 'scan')).toBeNull()
+    expect(desktopSlashUnavailableMessage('/atlas')).toBeNull()
   })
 
   it('hands the /skills write-approval subcommands to the backend, keeping the hub mutations off the wire', () => {

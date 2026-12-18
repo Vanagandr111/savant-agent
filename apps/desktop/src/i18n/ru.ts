@@ -30,8 +30,8 @@ import { ruUpdateChannel } from './ru_update_channel'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const ruOverrides = {
-  archive: {
-    title: 'Архив',
+  atlas: {
+    title: 'Атлас знаний',
     subtitle: 'Нативная вечная память · _core + субядра · FTS5-граф',
     scan: 'Сканировать проект',
     scanPathPlaceholder: 'Путь к корню проекта (или оставьте пустым и укажите slug субядра)',
@@ -70,10 +70,10 @@ export const ruOverrides = {
     backlinks: 'Входящие ссылки',
     outlinks: 'Исходящие ссылки',
     wikilinks: 'Вставить wikilink',
-    emptyGraph: 'В Архиве ещё нет заметок',
+    emptyGraph: 'В Атласе ещё нет заметок',
     emptyFilter: 'Нет узлов по этому фильтру',
     emptyNote: 'Выберите заметку в графе или дереве — или создайте новую.',
-    emptyTree: 'Архив пуст. Запустите скан проекта, чтобы он появился.',
+    emptyTree: 'Атлас пуст. Запустите скан проекта, чтобы он появился.',
     emptyTrash: 'Корзина пуста.',
     virtualNote: 'Виртуальный слой из истории сессий (state.db) только для чтения — файлы в vault не создаются',
     subjects: 'Темы',
@@ -123,7 +123,7 @@ export const ruOverrides = {
     preview: 'Превью',
     collapseTree: 'Свернуть дерево',
     expandTree: 'Развернуть дерево',
-    graphLabel: 'Граф памяти Архива',
+    graphLabel: 'Граф памяти Атласа',
     filterLabel: 'Фильтр графа',
     filterPlaceholder: 'Фильтр узлов по заголовку, ядру, тегу…',
     filterCountLabel: 'Совпадений',
@@ -2721,7 +2721,7 @@ export const ruOverrides = {
       artifacts: 'Артефакты',
       cron: 'Запланированные задачи',
       inbox: 'Входящие',
-      archive: 'Архив'
+      atlas: 'Атлас знаний'
     },
     searchAria: 'Поиск сеансов',
     searchPlaceholder: 'Поиск сеансов…',
@@ -3094,33 +3094,33 @@ export const ruOverrides = {
         'loop-pause': { syntax: '/loop pause', description: 'Приостановить цикл' },
         'loop-resume': { syntax: '/loop resume', description: 'Возобновить цикл' },
         'loop-stop': { syntax: '/loop stop', description: 'Остановить цикл' },
-        'archive-scan': {
-          syntax: '/archive scan',
-          description: 'Онбордить текущий проект в локальный Архив (ARCHITECTURE.md и базовые карточки субядра)'
+        'atlas-scan': {
+          syntax: '/atlas scan',
+          description: 'Онбордить текущий проект в локальный Атлас (ARCHITECTURE.md и базовые карточки субядра)'
         },
-        'archive-status': {
-          syntax: '/archive status',
-          description: 'Показать субядра Архива, свежесть ARCHITECTURE.md, число заметок и связей'
+        'atlas-status': {
+          syntax: '/atlas status',
+          description: 'Показать субядра Атласа, свежесть ARCHITECTURE.md, число заметок и связей'
         },
-        'archive-ingest': {
-          syntax: '/archive ingest',
-          description: 'Скомпилировать сессию в карточки знаний Архива через Библиотекаря'
+        'atlas-ingest': {
+          syntax: '/atlas ingest',
+          description: 'Скомпилировать сессию в карточки знаний Атласа через Библиотекаря'
         },
-        'archive-lint': {
-          syntax: '/archive lint',
-          description: 'Ревизия графа Архива: битые ссылки, сироты, дубли, устаревшая архитектура'
+        'atlas-lint': {
+          syntax: '/atlas lint',
+          description: 'Ревизия графа Атласа: битые ссылки, сироты, дубли, устаревшая архитектура'
         },
-        'archive-evolve': {
-          syntax: '/archive evolve',
+        'atlas-evolve': {
+          syntax: '/atlas evolve',
           description: 'Безопасная эволюция графа и очередь рискованных изменений на подтверждение'
         },
-        'archive-pending': {
-          syntax: '/archive pending',
+        'atlas-pending': {
+          syntax: '/atlas pending',
           description: 'Просмотр и подтверждение/отклонение ожидающих предложений графа'
         },
-        'archive-scan-force': {
-          syntax: '/archive scan --force',
-          description: 'Пересканировать и обновить автокарточки Архива, не трогая reviewed-заметки'
+        'atlas-scan-force': {
+          syntax: '/atlas scan --force',
+          description: 'Пересканировать и обновить автокарточки Атласа, не трогая reviewed-заметки'
         }
       }
     }

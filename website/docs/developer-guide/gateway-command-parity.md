@@ -33,7 +33,7 @@ handler does; `client-local (cli_only)` commands are terminal/UI features of a c
 | `/agents` (/tasks) | refused | HermesCLI._handle_agents_command | delegation.pause | action: agents | slash.exec: refused | gateway-wide: lists every chat's running agents and the process's async jobs |
 | `/approvals` | control | HermesCLI._handle_approvals_command | slash.exec | slash.exec | slash.exec | per-session setting (gateway handler) |
 | `/approve` | control | messaging-only: unknown command | slash.exec | slash.exec | slash.exec | messaging-only |
-| `/archive` | control | HermesCLI._handle_archive_command | slash.exec | slash.exec | slash.exec |  |
+| `/atlas` | control | HermesCLI._handle_atlas_command | slash.exec | slash.exec | slash.exec |  |
 | `/autoprune` | control | HermesCLI._handle_autoprune_command | slash.exec | slash.exec | slash.exec |  |
 | `/backup` | refused | HermesCLI._cmd_backup | slash.exec: refused | action: backup | slash.exec: refused | client-local (cli_only) |
 | `/bg` | refused | HermesCLI._handle_background_command | prompt.background | action: background | slash.exec: refused |  |

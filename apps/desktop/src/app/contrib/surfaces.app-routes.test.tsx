@@ -26,7 +26,7 @@ vi.mock('@/store/session', () => ({
 }))
 vi.mock('../chat', () => ({ ChatView: () => <div data-testid="chat-view" /> }))
 vi.mock('../page-views', () => ({
-  ArchiveView: () => null,
+  AtlasView: () => null,
   ArtifactsView: () => null,
   CapabilitiesView: () => <div data-testid="capabilities-view" />,
   ConnectionsView: () => <div data-testid="connections-view" />,

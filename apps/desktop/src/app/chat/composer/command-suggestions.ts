@@ -31,7 +31,7 @@ export interface CommandSuggestionState {
 
 export type CommandSuggestionKind = 'instant' | 'prefix'
 export type CommandSuggestionTone = 'automation' | 'danger' | 'default'
-export type CommandSuggestionScope = 'archive' | 'goal' | 'loop' | 'main'
+export type CommandSuggestionScope = 'atlas' | 'goal' | 'loop' | 'main'
 export type CommandSuggestionPlacement = 'append' | 'lead'
 
 export interface CommandSuggestion {
@@ -83,16 +83,16 @@ const PLAN = prefix('plan', '/plan', '/plan ')
 const REVIEW = prefix('review', '/review', '/review ')
 const LOOP = prefix('loop', '/loop', '/loop ', 'automation')
 const BRANCH = prefix('branch', '/branch', '/branch ')
-const ARCHIVE_SCAN = instant('archive-scan', '/archive scan', '/archive scan')
-const ARCHIVE_STATUS = instant('archive-status', '/archive status', '/archive status')
-const ARCHIVE_INGEST = instant('archive-ingest', '/archive ingest', '/archive ingest', 'automation')
-const ARCHIVE_LINT = instant('archive-lint', '/archive lint', '/archive lint', 'automation')
-const ARCHIVE_EVOLVE = instant('archive-evolve', '/archive evolve', '/archive evolve', 'automation')
-const ARCHIVE_PENDING = instant('archive-pending', '/archive pending', '/archive pending')
-const ARCHIVE_SCAN_FORCE = instant(
-  'archive-scan-force',
-  '/archive scan --force',
-  '/archive scan --force',
+const ATLAS_SCAN = instant('atlas-scan', '/atlas scan', '/atlas scan')
+const ATLAS_STATUS = instant('atlas-status', '/atlas status', '/atlas status')
+const ATLAS_INGEST = instant('atlas-ingest', '/atlas ingest', '/atlas ingest', 'automation')
+const ATLAS_LINT = instant('atlas-lint', '/atlas lint', '/atlas lint', 'automation')
+const ATLAS_EVOLVE = instant('atlas-evolve', '/atlas evolve', '/atlas evolve', 'automation')
+const ATLAS_PENDING = instant('atlas-pending', '/atlas pending', '/atlas pending')
+const ATLAS_SCAN_FORCE = instant(
+  'atlas-scan-force',
+  '/atlas scan --force',
+  '/atlas scan --force',
   'automation'
 )
 const PAUSE_OFF = instant('pause-off', '/pause off', '/pause off', 'danger', true)
@@ -139,13 +139,13 @@ const GOAL_CONTROL_WORDS = new Set([
   'wait'
 ])
 
-const DRILL_RE = /^\/(goal|loop|archive)\s/i
+const DRILL_RE = /^\/(goal|loop|atlas)\s/i
 
-/** The drill-down target of the draft text: `/goal …` / `/loop …` / `/archive …` (after the space). */
+/** The drill-down target of the draft text: `/goal …` / `/loop …` / `/atlas …` (after the space). */
 export function commandSuggestionDrill(text: string): CommandSuggestionScope {
   const match = DRILL_RE.exec(text.trimStart())
 
-  return match ? (match[1].toLowerCase() as 'archive' | 'goal' | 'loop') : 'main'
+  return match ? (match[1].toLowerCase() as 'atlas' | 'goal' | 'loop') : 'main'
 }
 
 const isGoalActive = (state: CommandSuggestionState): boolean =>
@@ -199,8 +199,8 @@ function loopDrillChips(): CommandSuggestion[] {
   )
 }
 
-function archiveDrillChips(): CommandSuggestion[] {
-  return [ARCHIVE_SCAN, ARCHIVE_STATUS, ARCHIVE_INGEST, ARCHIVE_LINT, ARCHIVE_EVOLVE, ARCHIVE_PENDING, ARCHIVE_SCAN_FORCE]
+function atlasDrillChips(): CommandSuggestion[] {
+  return [ATLAS_SCAN, ATLAS_STATUS, ATLAS_INGEST, ATLAS_LINT, ATLAS_EVOLVE, ATLAS_PENDING, ATLAS_SCAN_FORCE]
 }
 
 function mainChips(state: CommandSuggestionState): CommandSuggestion[] {
@@ -284,7 +284,7 @@ function mainChips(state: CommandSuggestionState): CommandSuggestion[] {
   }
 
   // Idle, draft or unread: start something.
-  return [PLAN, GOAL, REVIEW, BG, BTW, LOOP, COMPRESS, BRANCH, ARCHIVE_SCAN]
+  return [PLAN, GOAL, REVIEW, BG, BTW, LOOP, COMPRESS, BRANCH, ATLAS_SCAN]
 }
 
 /** Derive the bar's chips: drill-down first, then the state matrix. */
@@ -303,8 +303,8 @@ export function deriveCommandSuggestions(
     return { chips: loopDrillChips(), scope }
   }
 
-  if (scope === 'archive') {
-    return { chips: archiveDrillChips(), scope }
+  if (scope === 'atlas') {
+    return { chips: atlasDrillChips(), scope }
   }
 
   return { chips: mainChips(state), scope: 'main' }

@@ -24,13 +24,13 @@ export const INBOX_ROUTE = '/inbox'
 export const PROFILES_ROUTE = '/profiles'
 export const AGENTS_ROUTE = '/agents'
 export const STARMAP_ROUTE = '/starmap'
-export const ARCHIVE_ROUTE = '/archive'
+export const ATLAS_ROUTE = '/atlas'
 export const DESIGN_SYSTEM_ROUTE = '/design-system'
 
 export type AppView =
   | 'session-import'
   | 'agents'
-  | 'archive'
+  | 'atlas'
   | 'artifacts'
   | 'browser'
   | 'capabilities'
@@ -54,7 +54,7 @@ export type AppView =
 export type AppRouteId =
   | 'session-import'
   | 'agents'
-  | 'archive'
+  | 'atlas'
   | 'artifacts'
   | 'browser'
   | 'capabilities'
@@ -92,7 +92,7 @@ export const APP_ROUTES = [
   { id: 'profiles', path: PROFILES_ROUTE, view: 'profiles' },
   { id: 'agents', path: AGENTS_ROUTE, view: 'agents' },
   { id: 'starmap', path: STARMAP_ROUTE, view: 'starmap' },
-  { id: 'archive', path: ARCHIVE_ROUTE, view: 'archive' },
+  { id: 'atlas', path: ATLAS_ROUTE, view: 'atlas' },
   { id: 'design-system', path: DESIGN_SYSTEM_ROUTE, view: 'design-system' }
 ] as const satisfies readonly AppRoute[]
 

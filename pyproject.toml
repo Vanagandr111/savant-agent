@@ -753,8 +753,8 @@ include = [
   "pm.*",
   "persistence",
   "persistence.*",
-  "archive",
-  "archive.*",
+  "atlas",
+  "atlas.*",
   "session_rules",
   "session_rules.*",
   "tools",
@@ -774,7 +774,7 @@ include = [
 ]
 
 [tool.setuptools.package-data]
-archive = ["resources/*"]
+atlas = ["resources/*"]
 hermes_cli = [
   "observability/schemas/*.json",
   "data/*.json",

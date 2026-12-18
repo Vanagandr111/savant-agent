@@ -35,7 +35,7 @@ describe('deriveCommandSuggestions — main matrix', () => {
         'loop',
         'compress',
         'branch',
-        'archive-scan'
+        'atlas-scan'
       ])
     }
 
@@ -48,7 +48,7 @@ describe('deriveCommandSuggestions — main matrix', () => {
       'loop',
       'compress',
       'branch',
-      'archive-scan'
+      'atlas-scan'
     ])
   })
 
@@ -277,24 +277,24 @@ describe('deriveCommandSuggestions — drill-down', () => {
     ])
   })
 
-  it('/archive… switches the bar to archive subcommands', () => {
-    expect(commandSuggestionDrill('/archive scan')).toBe('archive')
-    expect(commandSuggestionDrill('/archive ')).toBe('archive')
-    expect(commandSuggestionDrill('/archive')).toBe('main')
-    expect(commandSuggestionDrill('/archives')).toBe('main')
-    expect(commandSuggestionDrill('/plan archive')).toBe('main')
+  it('/atlas… switches the bar to atlas subcommands', () => {
+    expect(commandSuggestionDrill('/atlas scan')).toBe('atlas')
+    expect(commandSuggestionDrill('/atlas ')).toBe('atlas')
+    expect(commandSuggestionDrill('/atlas')).toBe('main')
+    expect(commandSuggestionDrill('/atlass')).toBe('main')
+    expect(commandSuggestionDrill('/plan atlas')).toBe('main')
 
-    const model = deriveCommandSuggestions({ dot: 'idle' }, '/archive ')
+    const model = deriveCommandSuggestions({ dot: 'idle' }, '/atlas ')
 
-    expect(model.scope).toBe('archive')
+    expect(model.scope).toBe('atlas')
     expect(model.chips.map(item => item.id)).toEqual([
-      'archive-scan',
-      'archive-status',
-      'archive-ingest',
-      'archive-lint',
-      'archive-evolve',
-      'archive-pending',
-      'archive-scan-force'
+      'atlas-scan',
+      'atlas-status',
+      'atlas-ingest',
+      'atlas-lint',
+      'atlas-evolve',
+      'atlas-pending',
+      'atlas-scan-force'
     ])
     expect(model.chips.map(item => item.kind)).toEqual([
       'instant',
@@ -306,23 +306,23 @@ describe('deriveCommandSuggestions — drill-down', () => {
       'instant'
     ])
     expect(model.chips.map(item => item.command)).toEqual([
-      '/archive scan',
-      '/archive status',
-      '/archive ingest',
-      '/archive lint',
-      '/archive evolve',
-      '/archive pending',
-      '/archive scan --force'
+      '/atlas scan',
+      '/atlas status',
+      '/atlas ingest',
+      '/atlas lint',
+      '/atlas evolve',
+      '/atlas pending',
+      '/atlas scan --force'
     ])
-    expect(deriveCommandSuggestions({ dot: 'idle' }, '/archive scan src').scope).toBe('archive')
+    expect(deriveCommandSuggestions({ dot: 'idle' }, '/atlas scan src').scope).toBe('atlas')
   })
 
-  it('idle exposes a one-tap /archive scan chip with a tooltip key', () => {
-    const scan = chip({ dot: 'idle' }, 'archive-scan')
+  it('idle exposes a one-tap /atlas scan chip with a tooltip key', () => {
+    const scan = chip({ dot: 'idle' }, 'atlas-scan')
 
     expect(scan.kind).toBe('instant')
-    expect(scan.command).toBe('/archive scan')
-    expect(scan.label).toBe('/archive scan')
+    expect(scan.command).toBe('/atlas scan')
+    expect(scan.label).toBe('/atlas scan')
   })
 
   it('the drill-down outranks the ESTOP row (typing a command wins)', () => {

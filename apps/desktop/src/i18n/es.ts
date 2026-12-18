@@ -32,8 +32,8 @@ import { introEs } from './intro-es'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const esOverrides = {
-  archive: {
-    title: 'Archivo',
+  atlas: {
+    title: 'Atlas de conocimiento',
     subtitle: 'Vault de memoria nativo · _core + subnúcleos · grafo FTS5',
     scan: 'Escanear proyecto',
     scanPathPlaceholder: 'Raíz del proyecto (o déjalo vacío y pon un slug de núcleo)',
@@ -72,12 +72,12 @@ export const esOverrides = {
     backlinks: 'Enlaces entrantes',
     outlinks: 'Enlaces salientes',
     wikilinks: 'Insertar wikilink',
-    emptyGraph: 'Aún no hay notas en el archivo',
+    emptyGraph: 'Aún no hay notas en el atlas',
     emptyFilter: 'Ningún nodo coincide con este filtro',
     emptyNote: 'Elige una nota en el grafo o el árbol, o crea una nueva.',
-    emptyTree: 'El archivo está vacío. Ejecuta un escaneo del proyecto para iniciarlo.',
+    emptyTree: 'El atlas está vacío. Ejecuta un escaneo del proyecto para iniciarlo.',
     emptyTrash: 'La papelera está vacía.',
-    virtualNote: 'Capa virtual de solo lectura del historial de sesiones (state.db) — no se crean archivos en el vault',
+    virtualNote: 'Capa virtual de solo lectura del historial de sesiones (state.db) — no se crean atlass en el vault',
     subjects: 'Temas',
     days: 'Diarios',
     recentSessions: 'Sesiones recientes',
@@ -125,7 +125,7 @@ export const esOverrides = {
     preview: 'Vista previa',
     collapseTree: 'Contraer árbol',
     expandTree: 'Expandir árbol',
-    graphLabel: 'Grafo de memoria del archivo',
+    graphLabel: 'Grafo de memoria del atlas',
     filterLabel: 'Filtrar grafo',
     filterPlaceholder: 'Filtrar nodos por título, núcleo, etiqueta…',
     filterCountLabel: 'Nodos coincidentes',

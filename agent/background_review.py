@@ -1355,10 +1355,10 @@ def _publish_review_summary(agent: Any, actions: list[str]) -> None:
             agent.background_review_callback(t("display.review.summary_callback", summary=summary))
 
 
-def _schedule_archive_librarian_ingest(agent: Any, messages_snapshot: list[dict], *, explicit: bool) -> Optional[dict[str, Any]]:
-    """Soft, config-gated Archive ingest after background review / explicit /refine."""
+def _schedule_atlas_librarian_ingest(agent: Any, messages_snapshot: list[dict], *, explicit: bool) -> Optional[dict[str, Any]]:
+    """Soft, config-gated Atlas ingest after background review / explicit /refine."""
     try:
-        from archive import librarian
+        from atlas import librarian
 
         return librarian.schedule_after_review(
             messages=list(messages_snapshot or []),
@@ -1366,7 +1366,7 @@ def _schedule_archive_librarian_ingest(agent: Any, messages_snapshot: list[dict]
             explicit=bool(explicit),
         )
     except Exception:
-        logger.debug("archive librarian ingest trigger skipped", exc_info=True)
+        logger.debug("atlas librarian ingest trigger skipped", exc_info=True)
         return None
 
 
@@ -1417,7 +1417,7 @@ def _run_review_in_thread(
         from tools.skills_tool import bind_turn_secret_capture
         with thread_scoped_silence(), bind_turn_secret_capture(_bg_review_skip_secret):
             _run_review_fork(agent, messages_snapshot, prompt, task_cfg, review_run, st, review_memory, explicit)
-        _schedule_archive_librarian_ingest(agent, messages_snapshot, explicit=explicit)
+        _schedule_atlas_librarian_ingest(agent, messages_snapshot, explicit=explicit)
         # A buggy/legacy tool response shape must NOT take down the whole review (the outer
         # except would discard every action the fork DID complete), so coerce to an empty list.
         try:

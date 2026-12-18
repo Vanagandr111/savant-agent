@@ -31,8 +31,8 @@ import { zhThemePicker } from './zh_theme_picker'
 import { zhUpdateChannel } from './zh_update_channel'
 
 export const zhOverrides = {
-  archive: {
-    title: '归档',
+  atlas: {
+    title: '知识图谱',
     subtitle: '原生记忆库 · _core + 子核心 · FTS5 图谱',
     scan: '扫描项目',
     scanPathPlaceholder: '项目根路径（留空则填写子核心 slug）',
@@ -71,10 +71,10 @@ export const zhOverrides = {
     backlinks: '入链',
     outlinks: '出链',
     wikilinks: '插入 wikilink',
-    emptyGraph: '归档中还没有笔记',
+    emptyGraph: '图谱中还没有笔记',
     emptyFilter: '没有符合该筛选的节点',
     emptyNote: '在图谱或目录中选择一条笔记，或新建一条。',
-    emptyTree: '归档为空。运行一次项目扫描来初始化。',
+    emptyTree: '图谱为空。运行一次项目扫描来初始化。',
     emptyTrash: '回收站是空的。',
     virtualNote: '来自会话历史（state.db）的只读虚拟层 — 不会在库中创建文件',
     subjects: '主题',
@@ -124,7 +124,7 @@ export const zhOverrides = {
     preview: '预览',
     collapseTree: '折叠目录',
     expandTree: '展开目录',
-    graphLabel: '归档记忆图谱',
+    graphLabel: '图谱记忆图谱',
     filterLabel: '筛选图谱',
     filterPlaceholder: '按标题、核心、标签筛选节点…',
     filterCountLabel: '匹配节点',

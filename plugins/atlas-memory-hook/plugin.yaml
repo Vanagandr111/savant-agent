@@ -1,0 +1,6 @@
+name: atlas-memory-hook
+version: 1.0.0
+description: "Optional pre_llm_call fallback that injects Atlas context only when the active memory.provider is not atlas (no double injection)."
+author: "Savant / Hermes Atlas"
+provides_hooks:
+  - pre_llm_call

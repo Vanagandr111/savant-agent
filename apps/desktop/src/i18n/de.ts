@@ -32,8 +32,8 @@ import { introDe } from './intro-de'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const deOverrides = {
-  archive: {
-    title: 'Archiv',
+  atlas: {
+    title: 'Wissensatlas',
     subtitle: 'Natives Memory-Vault · _core + Sub-Cores · FTS5-Graph',
     scan: 'Projekt scannen',
     scanPathPlaceholder: 'Projektwurzel-Pfad (oder leer lassen und einen Core-Slug angeben)',
@@ -72,10 +72,10 @@ export const deOverrides = {
     backlinks: 'Backlinks',
     outlinks: 'Outlinks',
     wikilinks: 'Wikilink einfügen',
-    emptyGraph: 'Noch keine Archiv-Notizen',
+    emptyGraph: 'Noch keine Atlas-Notizen',
     emptyFilter: 'Keine Knoten passen zu diesem Filter',
     emptyNote: 'Wähle eine Notiz im Graph oder Baum – oder erstelle eine neue.',
-    emptyTree: 'Archiv ist leer. Starte einen Projekt-Scan, um es anzulegen.',
+    emptyTree: 'Atlas ist leer. Starte einen Projekt-Scan, um es anzulegen.',
     emptyTrash: 'Papierkorb ist leer.',
     virtualNote: 'Nur-Lese-Schicht aus dem Sitzungsverlauf (state.db) – es werden keine Dateien im Vault erstellt',
     subjects: 'Themen',
@@ -125,7 +125,7 @@ export const deOverrides = {
     preview: 'Vorschau',
     collapseTree: 'Baum einklappen',
     expandTree: 'Baum ausklappen',
-    graphLabel: 'Archiv-Gedächtnisgraph',
+    graphLabel: 'Atlas-Gedächtnisgraph',
     filterLabel: 'Graph filtern',
     filterPlaceholder: 'Knoten nach Titel, Core, Tag filtern…',
     filterCountLabel: 'Treffer',

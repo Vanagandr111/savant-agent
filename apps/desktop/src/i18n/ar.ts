@@ -16,8 +16,8 @@ import { portalComposerCopy } from './portal-composer-copy'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const arOverrides = {
-  archive: {
-    title: 'الأرشيف',
+  atlas: {
+    title: 'أطلس المعرفة',
     subtitle: 'خزانة ذاكرة أصلية · _core + الأنوية الفرعية · مخطط FTS5',
     scan: 'مسح المشروع',
     scanPathPlaceholder: 'جذر المشروع (أو اتركه فارغًا وحدّد معرّف النواة)',
@@ -56,10 +56,10 @@ export const arOverrides = {
     backlinks: 'الروابط الواردة',
     outlinks: 'الروابط الصادرة',
     wikilinks: 'إدراج wikilink',
-    emptyGraph: 'لا ملاحظات في الأرشيف بعد',
+    emptyGraph: 'لا ملاحظات في الأطلس بعد',
     emptyFilter: 'لا عُقد مطابقة لهذا المرشّح',
     emptyNote: 'اختر ملاحظة من المخطط أو الشجرة، أو أنشئ واحدة.',
-    emptyTree: 'الأرشيف فارغ. شغّل مسح المشروع لتهيئته.',
+    emptyTree: 'الأطلس فارغ. شغّل مسح المشروع لتهيئته.',
     emptyTrash: 'المهملات فارغة.',
     virtualNote: 'طبقة افتراضية للقراءة فقط من سجل الجلسات (state.db) — لا تُنشأ ملفات في الخزانة',
     subjects: 'الموضوعات',
@@ -109,7 +109,7 @@ export const arOverrides = {
     preview: 'معاينة',
     collapseTree: 'طيّ الشجرة',
     expandTree: 'توسيع الشجرة',
-    graphLabel: 'مخطط ذاكرة الأرشيف',
+    graphLabel: 'مخطط ذاكرة الأطلس',
     filterLabel: 'تصفية المخطط',
     filterPlaceholder: 'تصفية العُقد حسب العنوان أو النواة أو الوسم…',
     filterCountLabel: 'العُقد المطابقة',

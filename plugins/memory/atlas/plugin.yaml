@@ -1,0 +1,7 @@
+name: atlas
+version: 1.0.0
+description: "Built-in Atlas memory provider: KV-safe prefetch from the local _core + sub-core vault, with a best-effort raw compression checkpoint."
+author: "Savant / Hermes Atlas"
+license: MIT
+provides_hooks:
+  - post_llm_call

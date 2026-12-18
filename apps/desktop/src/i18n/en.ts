@@ -44,8 +44,8 @@ import { simplifiedAgentsCopy } from './simplified-agents'
 import type { Translations } from './types'
 
 export const en: Translations = {
-  archive: {
-    title: 'Archive',
+  atlas: {
+    title: 'Knowledge Atlas',
     subtitle: 'Native memory vault · _core + sub-cores · FTS5 graph',
     scan: 'Scan project',
     scanPathPlaceholder: 'Project root path (or leave empty with a core slug)',
@@ -84,10 +84,10 @@ export const en: Translations = {
     backlinks: 'Backlinks',
     outlinks: 'Outlinks',
     wikilinks: 'Insert wikilink',
-    emptyGraph: 'No Archive notes yet',
+    emptyGraph: 'No Atlas notes yet',
     emptyFilter: 'No nodes match this filter',
     emptyNote: 'Select a note in the graph or tree, or create a new one.',
-    emptyTree: 'Archive is empty. Run a project scan to onboard it.',
+    emptyTree: 'Atlas is empty. Run a project scan to onboard it.',
     emptyTrash: 'Trash is empty.',
     virtualNote: 'Read-only virtual layer from session history (state.db) — no files are created in the vault',
     subjects: 'Subjects',
@@ -137,7 +137,7 @@ export const en: Translations = {
     preview: 'Preview',
     collapseTree: 'Collapse tree',
     expandTree: 'Expand tree',
-    graphLabel: 'Archive memory graph',
+    graphLabel: 'Atlas memory graph',
     filterLabel: 'Filter graph',
     filterPlaceholder: 'Filter nodes by title, core, tag…',
     filterCountLabel: 'Matching nodes',
@@ -3550,7 +3550,7 @@ export const en: Translations = {
       artifacts: 'Artifacts',
       cron: 'Scheduled jobs',
       inbox: 'Inbox',
-      archive: 'Archive'
+      atlas: 'Knowledge Atlas'
     },
     searchAria: 'Search sessions',
     searchPlaceholder: 'Search sessions…',
@@ -3983,33 +3983,33 @@ export const en: Translations = {
         'loop-pause': { syntax: '/loop pause', description: 'Pause the loop' },
         'loop-resume': { syntax: '/loop resume', description: 'Resume the loop' },
         'loop-stop': { syntax: '/loop stop', description: 'Stop the loop' },
-        'archive-scan': {
-          syntax: '/archive scan',
-          description: 'Onboard the current project into the local Archive (ARCHITECTURE.md + core cards)'
+        'atlas-scan': {
+          syntax: '/atlas scan',
+          description: 'Onboard the current project into the local Atlas (ARCHITECTURE.md + core cards)'
         },
-        'archive-status': {
-          syntax: '/archive status',
-          description: 'Show Archive cores, architecture freshness, note and link counts'
+        'atlas-status': {
+          syntax: '/atlas status',
+          description: 'Show Atlas cores, architecture freshness, note and link counts'
         },
-        'archive-ingest': {
-          syntax: '/archive ingest',
-          description: 'Compile this session into Archive knowledge cards with the Librarian'
+        'atlas-ingest': {
+          syntax: '/atlas ingest',
+          description: 'Compile this session into Atlas knowledge cards with the Librarian'
         },
-        'archive-lint': {
-          syntax: '/archive lint',
-          description: 'Run the Archive graph review: broken links, orphans, duplicates, stale architecture'
+        'atlas-lint': {
+          syntax: '/atlas lint',
+          description: 'Run the Atlas graph review: broken links, orphans, duplicates, stale architecture'
         },
-        'archive-evolve': {
-          syntax: '/archive evolve',
+        'atlas-evolve': {
+          syntax: '/atlas evolve',
           description: 'Run safe graph evolution and queue risky changes as pending proposals'
         },
-        'archive-pending': {
-          syntax: '/archive pending',
+        'atlas-pending': {
+          syntax: '/atlas pending',
           description: 'Review and approve or reject pending graph proposals'
         },
-        'archive-scan-force': {
-          syntax: '/archive scan --force',
-          description: 'Re-scan and refresh auto-generated Archive cards, keeping reviewed notes untouched'
+        'atlas-scan-force': {
+          syntax: '/atlas scan --force',
+          description: 'Re-scan and refresh auto-generated Atlas cards, keeping reviewed notes untouched'
         }
       }
     }

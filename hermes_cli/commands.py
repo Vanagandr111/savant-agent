@@ -144,7 +144,7 @@ COMMAND_REGISTRY: list[CommandDef] = [
     CommandDef("journey", "Open the learning journey timeline",
                "Session", aliases=("learning", "memory-graph"), cli_only=True,
                args_hint="[list|delete <id>|edit <id>]", subcommands=("list", "delete", "edit")),
-    CommandDef("archive", "Local Archive memory: inspect cores or onboard a project into the vault",
+    CommandDef("atlas", "Local Knowledge Atlas memory: inspect cores or onboard a project into the vault",
                "Session",
                args_hint="status [slug] | scan [path|slug] [--force] | ingest | lint",
                subcommands=("status", "scan", "ingest", "lint"), argument_mode="mixed"),

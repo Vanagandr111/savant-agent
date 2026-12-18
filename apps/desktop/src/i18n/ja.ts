@@ -32,8 +32,8 @@ import { jaUpdateChannel } from './ja_update_channel'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const jaOverrides = {
-  archive: {
-    title: 'アーカイブ',
+  atlas: {
+    title: 'ナレッジアトラス',
     subtitle: 'ネイティブメモリーボールト · _core + サブコア · FTS5グラフ',
     scan: 'プロジェクトをスキャン',
     scanPathPlaceholder: 'プロジェクトのルートパス（空欄ならサブコアのスラッグを指定）',
@@ -72,10 +72,10 @@ export const jaOverrides = {
     backlinks: '被リンク',
     outlinks: '出リンク',
     wikilinks: 'ウィキリンクを挿入',
-    emptyGraph: 'アーカイブにノートがありません',
+    emptyGraph: 'アトラスにノートがありません',
     emptyFilter: 'このフィルターに一致するノードはありません',
     emptyNote: 'グラフかツリーからノートを選ぶか、新規作成してください。',
-    emptyTree: 'アーカイブは空です。プロジェクトをスキャンして初期化してください。',
+    emptyTree: 'アトラスは空です。プロジェクトをスキャンして初期化してください。',
     emptyTrash: 'ゴミ箱は空です。',
     virtualNote: 'セッション履歴（state.db）からの読み取り専用仮想レイヤー — ボルトにファイルは作られません',
     subjects: 'トピック',
@@ -125,7 +125,7 @@ export const jaOverrides = {
     preview: 'プレビュー',
     collapseTree: 'ツリーを折る',
     expandTree: 'ツリーを広げる',
-    graphLabel: 'アーカイブ記憶グラフ',
+    graphLabel: 'アトラス記憶グラフ',
     filterLabel: 'グラフを絞り込む',
     filterPlaceholder: 'タイトル・コア・タグでノードを絞り込む…',
     filterCountLabel: '一致ノード',

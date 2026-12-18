@@ -710,8 +710,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "trace": "disabled",         # "enabled" | "disabled" | "enabled_full"
         },
     },
-    # Native Archive Librarian (Stage 4): background LLM-Wiki ingest/lint.
-    "archive": {
+    # Native Atlas Librarian (Stage 4): background LLM-Wiki ingest/lint.
+    "atlas": {
         "librarian": {
             "enabled": True,
             "review_every_turns": 6,
@@ -802,7 +802,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),
         "monitor": _aux(60),   # important-mail 0-10 scorer; high-volume, small model fine
-        "archive_librarian": _aux(120),  # Archive ingest/file-back/lint aux wiki compiler
+        "atlas_librarian": _aux(120),  # Atlas ingest/file-back/lint aux wiki compiler
         # Post-turn self-improvement fork (save memory / patch skill). "auto" = main model replaying
         # the full conversation (warm cache); other models replay a compact digest (~3-5x cheaper).
         # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps

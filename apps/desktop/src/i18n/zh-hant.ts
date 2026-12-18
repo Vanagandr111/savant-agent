@@ -17,8 +17,8 @@ import { zhHantInbox } from './zh-hant_inbox'
 import { zhHantSettings } from './zh-hant_settings'
 
 export const zhHantOverrides = {
-  archive: {
-    title: '歸檔',
+  atlas: {
+    title: '知識圖譜',
     subtitle: '原生記憶庫 · _core + 子核心 · FTS5 圖譜',
     scan: '掃描專案',
     scanPathPlaceholder: '專案根路徑（留空則填寫子核心 slug）',
@@ -57,10 +57,10 @@ export const zhHantOverrides = {
     backlinks: '入站連結',
     outlinks: '出站連結',
     wikilinks: '插入 wikilink',
-    emptyGraph: '歸檔中還沒有筆記',
+    emptyGraph: '圖譜中還沒有筆記',
     emptyFilter: '沒有符合的節點',
     emptyNote: '在圖譜或目錄中選擇一則筆記，或新增一則。',
-    emptyTree: '歸檔是空的。執行一次專案掃描來初始化。',
+    emptyTree: '圖譜是空的。執行一次專案掃描來初始化。',
     emptyTrash: '資源回收筒是空的。',
     virtualNote: '來自工作階段歷史（state.db）的唯讀虛擬層 — 不會在庫中建立檔案',
     subjects: '主題',
@@ -110,7 +110,7 @@ export const zhHantOverrides = {
     preview: '預覽',
     collapseTree: '收合目錄',
     expandTree: '展開目錄',
-    graphLabel: '歸檔記憶圖譜',
+    graphLabel: '圖譜記憶圖譜',
     filterLabel: '篩選圖譜',
     filterPlaceholder: '依標題、核心、標籤篩選節點…',
     filterCountLabel: '符合節點',

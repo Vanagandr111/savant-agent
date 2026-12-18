@@ -18,7 +18,7 @@ export const MessagingView = lazyView(async () => (await import('./messaging')).
 export const ProfilesView = lazyView(async () => (await import('./profiles')).ProfilesView)
 export const SettingsView = lazyView(async () => (await import('./agent-settings/entry')).SettingsView)
 export const StarmapView = lazyView(async () => (await import('./starmap')).StarmapView)
-export const ArchiveView = lazyView(async () => (await import('./archive')).ArchiveView)
+export const AtlasView = lazyView(async () => (await import('./atlas')).AtlasView)
 export const WebhooksView = lazyView(async () => (await import('./webhooks')).WebhooksView)
 
 /** Each global rail destination's chunks (and the reads its page lays out from), keyed by rail area. */

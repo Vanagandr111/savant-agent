@@ -28,7 +28,7 @@ import { PortalSidebar } from '../chat/sidebar/portal/portal-sidebar'
 import { SplashCoveredRoutes } from '../discovery/splash-layer'
 import { type PageFrameKind, WorkspacePageFallback } from '../overlays/page-header-skeleton'
 import {
-  ArchiveView,
+  AtlasView,
   ArtifactsView,
   CapabilitiesView,
   ConnectionsView,
@@ -331,7 +331,7 @@ export const ChatRoutesSurface = memo(function ChatRoutesSurface({
       />
       <Route element={page(<InboxView />, 'page')} path="inbox" />
       <Route element={page(<DesignSystemView />, 'page')} path="design-system" />
-      <Route element={page(<ArchiveView />, 'page')} path="archive" />
+      <Route element={page(<AtlasView />, 'page')} path="atlas" />
       <Route element={null} path="agents" />
       <Route element={null} path="command-center" />
       <Route element={null} path="cron" />

@@ -194,20 +194,20 @@ class CLICommandsSessionToolsMixin:
         except Exception as exc:
             _cp(f"  {_t('journey.failed', error=exc)}")
 
-    def _handle_archive_command(self, cmd_original: str) -> None:
-        """Handle /archive [status|scan|ingest|lint] using the local Archive module."""
-        from archive.slash import run_archive_command
+    def _handle_atlas_command(self, cmd_original: str) -> None:
+        """Handle /atlas [status|scan|ingest|lint] using the local Atlas module."""
+        from atlas.slash import run_atlas_command
 
         cwd = os.getenv("TERMINAL_CWD", os.getcwd())
         session_id = getattr(self, "session_id", None)
         try:
-            text = run_archive_command(
+            text = run_atlas_command(
                 _command_arg(cmd_original),
                 session_id=session_id,
                 cwd=cwd,
             )
         except Exception as exc:
-            _cp(f"  Archive command failed: {exc}")
+            _cp(f"  Atlas command failed: {exc}")
             return
         for line in str(text).splitlines():
             _cp(f"  {line}")
