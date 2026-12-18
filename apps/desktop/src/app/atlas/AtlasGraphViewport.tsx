@@ -11,7 +11,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useI18n } from '@/i18n'
 
 import { type AtlasGraph } from '@/api/atlas'
-import { AtlasGraphCanvas } from './graph-canvas'
+import { AtlasCosmosCanvas } from './cosmos-canvas'
 import { type GraphFilter, type GraphNode } from './graph-model'
 
 export interface AtlasGraphViewportProps {
@@ -85,7 +85,7 @@ export function AtlasGraphViewport({
 
   return (
     <div className='atlas-graph-viewport' data-slot='atlas-graph-viewport'>
-      <AtlasGraphCanvas
+      <AtlasCosmosCanvas
         cores={cores}
         edges={edges}
         filter={filter}
