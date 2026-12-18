@@ -395,6 +395,16 @@ def _progress_tool_progress(sid, name, preview, kw):
         _emit("tool.progress", sid, tool_progress_payload(name, preview, kw))
 
 
+def _progress_tool_output(sid, name, preview, kw):
+    # Live console of a running terminal/execute_code call: a separate event so the progress line
+    # (and Telegram, which never consumes this type) stays compact. Same tool_progress display gate.
+    if _tool_progress_enabled(sid):
+        chunk = kw.get("log_chunk")
+        if chunk:
+            _emit("tool.output", sid, {"tool_id": str(kw.get("tool_call_id") or ""),
+                                       "name": str(name or ""), "chunk": str(chunk)})
+
+
 def _progress_output_risk(sid, name, preview, kw):
     # A risk badge on a tool row: tool chrome, so it follows display.tool_progress.
     metadata = kw.get("risk_metadata")
@@ -510,6 +520,7 @@ def _progress_subagent(sid: str, name: str, preview, kw, event_type):
 # emitted at all ("name" / "preview" / None).
 _PROGRESS_HANDLERS = {
     "tool.output_risk": (_progress_output_risk, "name"), "tool.progress": (_progress_tool_progress, "name"),
+    "tool.output": (_progress_tool_output, "name"),
     "reasoning.available": (_progress_reasoning, "preview"),
     "moa.reference": (_progress_moa_reference, "name"),
     # Answer-only drops MoA content (references, progress/phase lines that land in the reasoning

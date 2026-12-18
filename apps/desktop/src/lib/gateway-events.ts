@@ -40,6 +40,7 @@ export const UNSCOPED_STREAM_EVENT_TYPES = new Set([
   'thinking.delta',
   'tool.complete',
   'tool.generating',
+  'tool.output',
   'tool.progress',
   'tool.start',
   'vault.code.expire',

@@ -510,6 +510,20 @@ class ToolProgressPayload(Payload):
 event("tool.progress", ToolProgressPayload, doc="Live progress of a running tool call (MCP notifications/progress).")
 
 
+class ToolOutputPayload(Payload):
+    """``tui_gateway.tool_progress._progress_tool_output`` — a chunk of a running terminal /
+    execute_code call's live stdout+stderr (coalesced to ~200 ms, capped at 500 lines / 64 KiB by
+    the relay), for the expandable mini-console under the tool row. Never carries the progress text
+    (that stays on ``tool.progress``), so platforms without a console are unaffected."""
+
+    tool_id: str
+    name: str
+    chunk: str
+
+
+event("tool.output", ToolOutputPayload, doc="Live stdout/stderr chunk of a running terminal / execute_code call.")
+
+
 class TodoUpdatedPayload(Payload):
     """``tool_progress._normalize_todo_state`` — full task snapshot."""
 

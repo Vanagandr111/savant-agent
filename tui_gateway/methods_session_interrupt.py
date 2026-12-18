@@ -123,6 +123,24 @@ def _(rid, params: dict) -> dict:
                 logger.debug("session.interrupt wake resume failed", exc_info=True)
 
 
+@method("session.cancel_tool")
+def _(rid, params: dict) -> dict:
+    """Stop ONE running tool call (the Stop button on a tool console in the chat).
+
+    Unlike ``session.interrupt`` this leaves the turn alone: the call's wait loop kills its process
+    tree, the tool returns a ``cancelled_by_user`` result (with the output tail) and the agent keeps
+    going with that result."""
+    from tools.context import cancel_tool_call
+
+    tool_call_id = _str_param(params, "tool_call_id")
+    if not tool_call_id:
+        return _err(rid, 5000, "tool_call_id is required")
+    applied = cancel_tool_call(tool_call_id, reason=_str_param(params, "reason") or "cancelled_by_user")
+    return _ok(rid, {"tool_call_id": tool_call_id,
+                     "status": "cancelled" if applied else "not_running",
+                     "applied": applied})
+
+
 def _apply_correction(rid, session: dict, verb: str, text: str, accepted_status: str) -> dict:
     """``agent.<verb>(text)``; on acceptance record it on the live turn (mid-turn resume rebuilds the bubble)
     and purge queued self-copies so post-turn drain cannot re-fire the old prompt."""

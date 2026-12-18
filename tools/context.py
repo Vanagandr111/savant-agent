@@ -494,17 +494,208 @@ def _reporter(callback, tool_name: str, tool_call_id: str) -> ProgressReporter:
 
 @contextlib.contextmanager
 def bound_tool_progress(callback, tool_name: str, tool_call_id: str) -> Generator[None, None, None]:
-    """Bind this call's relay for the block (no-op when the agent has no progress callback)."""
+    """Bind this call's relay for the block (no-op when the agent has no progress callback).
+
+    Besides the throttled ``tool.progress`` reporter this binds the live-output relay
+    (``report_tool_output`` -> ``tool.output`` events) and registers the call in the active-call
+    registry, so a user "stop this command" (``cancel_tool_call``) can target it by id."""
     token = _current.set(_reporter(callback, tool_name, tool_call_id or "") if callback else None)
+    relay = _OutputRelay(callback, tool_name, tool_call_id or "") if callback else None
+    token_out = _output.set(relay)
+    token_call = _call_id.set(tool_call_id or "")
+    register_active_call(tool_call_id or "", tool_name)
     try:
         yield
     finally:
+        if relay is not None:
+            relay.close()
+        unregister_active_call(tool_call_id or "")
+        _call_id.reset(token_call)
+        _output.reset(token_out)
         _current.reset(token)
 
 
 def current_tool_progress() -> Optional[ProgressReporter]:
     """The running call's reporter, or None outside a dispatched tool call."""
     return _current.get()
+
+
+# --- Live output stream (tool.output) -------------------------------------------------------------
+#
+# Foreground terminal commands and execute_code print while they run; the UI shows that as a small
+# console under the call. Chunks travel in their own event (never in ``tool.progress``'s message, so
+# Telegram and the progress line stay compact), coalesced to ~200 ms, and both the emitted chunk and
+# the buffer kept for "tail after cancel" are capped at 500 lines / 64 KiB — a looping script cannot
+# flood the socket or pin memory.
+
+TOOL_OUTPUT_EVENT = "tool.output"
+_OUTPUT_MIN_INTERVAL_S = 0.2
+_OUTPUT_MAX_BYTES = 64 * 1024
+_OUTPUT_MAX_LINES = 500
+
+
+class _OutputRelay:
+    """Per-call sink from the tool's drain thread to the progress callback (thread-safe)."""
+
+    def __init__(self, callback, tool_name: str, tool_call_id: str) -> None:
+        self._callback = callback
+        self._tool_name = tool_name
+        self._call_id = tool_call_id
+        self._lock = threading.Lock()
+        self._pending: list[str] = []
+        self._pending_bytes = 0
+        self._tail = ""
+        self._last_emit = 0.0
+        self._timer: Optional[threading.Timer] = None
+
+    def push(self, chunk: str) -> None:
+        if not chunk:
+            return
+        if "__HERMES_" in chunk:
+            # Control markers the shell wrapper prints around a command belong to the protocol,
+            # not the console.
+            chunk = "".join(line for line in chunk.splitlines(keepends=True) if "__HERMES_" not in line)
+            if not chunk:
+                return
+        with self._lock:
+            self._pending.append(chunk)
+            self._pending_bytes += len(chunk)
+            while self._pending and self._pending_bytes > _OUTPUT_MAX_BYTES:
+                self._pending_bytes -= len(self._pending.pop(0))
+            wait = self._last_emit + _OUTPUT_MIN_INTERVAL_S - time.monotonic()
+            if wait <= 0:
+                self._emit_locked()
+            elif self._timer is None:
+                self._timer = threading.Timer(wait, self._timer_fire)
+                self._timer.daemon = True
+                self._timer.start()
+
+    def _timer_fire(self) -> None:
+        with self._lock:
+            self._timer = None
+            self._emit_locked()
+
+    def _emit_locked(self) -> None:
+        text = "".join(self._pending)[-_OUTPUT_MAX_BYTES:]
+        self._pending.clear()
+        self._pending_bytes = 0
+        if not text:
+            return
+        lines = text.splitlines(keepends=True)
+        if len(lines) > _OUTPUT_MAX_LINES:
+            text = "".join(lines[-_OUTPUT_MAX_LINES:])
+        self._last_emit = time.monotonic()
+        self._tail = (self._tail + text)[-_OUTPUT_MAX_BYTES:]
+        try:
+            self._callback(TOOL_OUTPUT_EVENT, self._tool_name, None, None,
+                           tool_call_id=self._call_id, log_chunk=text)
+        except Exception:  # health: allow BLE001 -- a UI sink failing must never fail the tool call
+            logger.debug("tool.output callback failed for %s", self._tool_name, exc_info=True)
+
+    def tail(self, max_lines: int = 25) -> str:
+        with self._lock:
+            lines = self._tail.splitlines()
+        return "\n".join(lines[-max_lines:])
+
+    def close(self) -> None:
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._emit_locked()
+
+
+_output: contextvars.ContextVar[Optional[_OutputRelay]] = contextvars.ContextVar("tool_output_relay", default=None)
+
+
+def report_tool_output(chunk: str) -> None:
+    """Stream a chunk of live tool output (stdout/stderr) to the UI console of the running call."""
+    relay = _output.get()
+    if relay is not None and chunk:
+        relay.push(chunk)
+
+
+def current_tool_output_reporter() -> Optional[Callable[[str], None]]:
+    """The bound live-output sink for the running call (safe to call from a drain thread), or None."""
+    relay = _output.get()
+    return relay.push if relay is not None else None
+
+
+def current_tool_output_tail(max_lines: int = 25) -> str:
+    """Last ``max_lines`` lines of the running call's streamed output (used in a cancel result)."""
+    relay = _output.get()
+    return relay.tail(max_lines) if relay is not None else ""
+
+
+# --- Active calls + per-call user cancel (session.cancel_tool) ------------------------------------ #
+# One tool call runs on one worker thread; cancelling it must stop just that command and let the
+# turn continue. The registry knows which calls are live, and the cancel marks the id; the tool's
+# own wait loop (terminal drain / kernel await) polls ``is_call_cancelled`` and kills its media.
+
+_call_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("tool_call_id", default=None)
+_call_lock = threading.Lock()
+_active_calls: dict[str, dict] = {}
+_cancelled_calls: dict[str, str] = {}
+
+
+def current_tool_call_id() -> str:
+    return _call_id.get() or ""
+
+
+def register_active_call(call_id: str, tool_name: str) -> None:
+    if not call_id:
+        return
+    with _call_lock:
+        _active_calls[call_id] = {
+            "tool": tool_name,
+            "thread": threading.current_thread().ident,
+            "started": time.time(),
+        }
+        _cancelled_calls.pop(call_id, None)
+
+
+def unregister_active_call(call_id: str) -> None:
+    if not call_id:
+        return
+    with _call_lock:
+        _active_calls.pop(call_id, None)
+        _cancelled_calls.pop(call_id, None)
+
+
+def cancel_tool_call(call_id: str, reason: str = "cancelled_by_user") -> bool:
+    """Ask the running tool call ``call_id`` to stop. Returns False when no such call is live.
+
+    The tool's wait loop polls ``is_call_cancelled`` (terminal: every poll <= 200 ms; execute_code:
+    every 50 ms), kills its process tree and returns a ``cancelled_by_user`` result — the turn keeps
+    going with that result, unlike the whole-turn interrupt."""
+    if not call_id:
+        return False
+    with _call_lock:
+        if call_id not in _active_calls:
+            return False
+        _cancelled_calls[call_id] = reason or "cancelled_by_user"
+        return True
+
+
+def is_call_cancelled(call_id: Optional[str] = None) -> bool:
+    cid = call_id if call_id is not None else current_tool_call_id()
+    if not cid:
+        return False
+    with _call_lock:
+        return cid in _cancelled_calls
+
+
+def call_cancel_reason(call_id: Optional[str] = None) -> Optional[str]:
+    cid = call_id if call_id is not None else current_tool_call_id()
+    if not cid:
+        return None
+    with _call_lock:
+        return _cancelled_calls.get(cid)
+
+
+def active_tool_call_ids() -> list[str]:
+    with _call_lock:
+        return list(_active_calls)
 
 
 def tool_progress_payload(name: Optional[str], message: Optional[str], kwargs: dict) -> dict:

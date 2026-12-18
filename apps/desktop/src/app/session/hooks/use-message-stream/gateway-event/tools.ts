@@ -16,6 +16,7 @@ import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { isTerminalSubagentCompletion, pruneDelegateFallbackSubagents, upsertSubagent } from '@/store/subagents'
 import { restoreSessionTodosFromSnapshot } from '@/store/todos'
 import { setSessionDraftingTool } from '@/store/tool-drafting'
+import { appendToolOutput } from '@/store/tool-output'
 import { clearSessionToolProgress, clearToolProgress, setToolProgress } from '@/store/tool-progress'
 import { notifyWorkspaceChanged, toolChangedPath, toolMayMutateFiles } from '@/store/workspace-events'
 
@@ -96,6 +97,27 @@ export function handleToolProgressEvent({ deps, event, payload, sessionId }: Gat
       message: typeof payload?.message === 'string' && payload.message ? payload.message : null,
       percent: typeof payload?.percent === 'number' ? payload.percent : null
     })
+  }
+
+  return true
+}
+
+/** tool.output (live stdout/stderr chunk of a running terminal / execute_code call): feeds the
+ *  expandable mini-console under the row. Never a transcript mutation; the store keeps the ring. */
+export function handleToolOutputEvent({ event, payload, sessionId }: GatewayEventContext): boolean {
+  if (event.type !== 'tool.output') {
+    return false
+  }
+
+  if (!sessionId) {
+    return true
+  }
+
+  const toolId = typeof payload?.tool_id === 'string' ? payload.tool_id : ''
+  const chunk = typeof payload?.chunk === 'string' ? payload.chunk : ''
+
+  if (toolId && chunk) {
+    appendToolOutput(sessionId, toolId, chunk)
   }
 
   return true

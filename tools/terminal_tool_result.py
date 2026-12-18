@@ -290,6 +290,10 @@ def finalize_foreground_result(
         ("hint", failure_hint or None),
         ("sudo_auth_failed", True if sudo_auth_failed else None),
         ("sudo_cache_cleared", True if sudo_cache_cleared else None),
+        # "⏹ Stop" on a running command: the wait loop killed the tree and returned the collected
+        # output; these two fields tell the model and the row that the user — not a timeout — stopped it.
+        ("status", "cancelled_by_user" if result.get("cancelled_by_user") else None),
+        ("duration_seconds", result.get("cancelled_after") if result.get("cancelled_by_user") else None),
     ]
     for key, value in optional_fields:
         if value is not None:

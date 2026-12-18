@@ -3,8 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { __resetElapsedTimerRegistryForTests, useElapsedSeconds, useMeasuredDuration } from './activity-timer'
 
-function Probe({ active, since, timerKey }: { active: boolean; since?: number; timerKey?: string }) {
-  const elapsed = useElapsedSeconds(active, timerKey, since)
+function Probe({
+  active,
+  alwaysTick,
+  since,
+  timerKey
+}: {
+  active: boolean
+  alwaysTick?: boolean
+  since?: number
+  timerKey?: string
+}) {
+  const elapsed = useElapsedSeconds(active, timerKey, since, alwaysTick ? { alwaysTick: true } : undefined)
 
   return <span data-testid="elapsed">{elapsed}</span>
 }
@@ -87,6 +97,26 @@ describe('useElapsedSeconds', () => {
 
     vi.mocked(document.hasFocus).mockReturnValue(true)
     act(() => window.dispatchEvent(new Event('focus')))
+    expect(screen.getByTestId('elapsed').textContent).toBe('5')
+  })
+
+  it('keeps ticking without focus with alwaysTick (a running tool row) and freezes on finish', () => {
+    vi.mocked(document.hasFocus).mockReturnValue(false)
+
+    const { rerender } = render(<Probe active alwaysTick timerKey="tool:live" />)
+
+    act(() => {
+      vi.advanceTimersByTime(5_000)
+    })
+
+    expect(screen.getByTestId('elapsed').textContent).toBe('5')
+
+    rerender(<Probe active={false} alwaysTick timerKey="tool:live" />)
+
+    act(() => {
+      vi.advanceTimersByTime(4_000)
+    })
+
     expect(screen.getByTestId('elapsed').textContent).toBe('5')
   })
 })

@@ -94,6 +94,22 @@ describe('buildToolView terminal exit-code status', () => {
     )
   })
 
+  it('reads a user-cancelled call as cancelled — neutral, with the stop title', () => {
+    const view = buildToolView(
+      part({
+        args: { command: 'python -c "..."' },
+        isError: true,
+        result: { exit_code: 130, output: 'tick 0\ntick 1\n[Stopped by user after 5s]', status: 'cancelled_by_user' },
+        toolName: 'terminal'
+      }),
+      ''
+    )
+
+    expect(view.status).toBe('cancelled')
+    expect(view.title).toContain('Остановлено пользователем')
+    expect(view.detail).not.toContain('Tool returned an error')
+  })
+
   it('keeps the command and exit code for the terminal transcript', () => {
     const view = buildToolView(
       part({

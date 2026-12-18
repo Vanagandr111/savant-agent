@@ -652,6 +652,29 @@ method("session.interrupt", params=SessionInterruptParams, result=SessionInterru
        doc="Stop the running turn (and streaming TTS); retires the crash-recovery marker.")
 
 
+class CancelToolStatus(WireEnum):
+    cancelled = "cancelled"
+    not_running = "not_running"
+
+
+class SessionCancelToolParams(SessionParams):
+    #: The running tool call to stop (the mini-console's Stop button).
+    tool_call_id: str
+    reason: str | None = None
+
+
+class SessionCancelToolResult(Result):
+    tool_call_id: str
+    status: CancelToolStatus
+    applied: bool
+
+
+method("session.cancel_tool", params=SessionCancelToolParams, result=SessionCancelToolResult,
+       doc="Stop ONE running tool call (terminal / execute_code): the call's wait loop kills its "
+           "process tree, the tool returns a cancelled_by_user result (output tail + time) and the "
+           "turn keeps going. Unlike session.interrupt this never touches the turn itself.")
+
+
 class CorrectionStatus(WireEnum):
     queued = "queued"
     redirected = "redirected"

@@ -3319,6 +3319,24 @@
       }
     },
     {
+      "name": "session.cancel_tool",
+      "summary": "Stop ONE running tool call (terminal / execute_code): the call's wait loop kills its process tree, the tool returns a cancelled_by_user result (output tail + time) and the turn keeps going. Unlike session.interrupt this never touches the turn itself.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SessionCancelToolParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SessionCancelToolResult"
+        }
+      }
+    },
+    {
       "name": "session.close",
       "summary": "Tear down a live session (its stored row stays resumable).",
       "params": [
@@ -8158,6 +8176,14 @@
         ],
         "title": "BrowserProgressPayload",
         "type": "object"
+      },
+      "CancelToolStatus": {
+        "enum": [
+          "cancelled",
+          "not_running"
+        ],
+        "title": "CancelToolStatus",
+        "type": "string"
       },
       "CanonicalApprovalParams": {
         "additionalProperties": false,
@@ -39578,6 +39604,72 @@
         "title": "SessionBranchWholeResult",
         "type": "object"
       },
+      "SessionCancelToolParams": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "tool_call_id": {
+            "title": "Tool Call Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "session_id",
+          "tool_call_id"
+        ],
+        "title": "SessionCancelToolParams",
+        "type": "object"
+      },
+      "SessionCancelToolResult": {
+        "additionalProperties": false,
+        "properties": {
+          "tool_call_id": {
+            "title": "Tool Call Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CancelToolStatus"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tool_call_id",
+          "status",
+          "applied"
+        ],
+        "title": "SessionCancelToolResult",
+        "type": "object"
+      },
       "SessionCloseParams": {
         "additionalProperties": false,
         "properties": {
@@ -49196,6 +49288,31 @@
         "title": "ToolLabelKind",
         "type": "string"
       },
+      "ToolOutputPayload": {
+        "additionalProperties": false,
+        "description": "``tui_gateway.tool_progress._progress_tool_output`` \u2014 a chunk of a running terminal /\nexecute_code call's live stdout+stderr (coalesced to ~200 ms, capped at 500 lines / 64 KiB by\nthe relay), for the expandable mini-console under the tool row. Never carries the progress text\n(that stays on ``tool.progress``), so platforms without a console are unaffected.",
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "chunk": {
+            "title": "Chunk",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "name",
+          "chunk"
+        ],
+        "title": "ToolOutputPayload",
+        "type": "object"
+      },
       "ToolOutputRiskPayload": {
         "additionalProperties": false,
         "description": "``tool_progress._progress_output_risk``.",
@@ -55410,6 +55527,18 @@
           "name": "payload",
           "schema": {
             "$ref": "#/components/schemas/ToolGeneratingPayload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool.output",
+      "summary": "Live stdout/stderr chunk of a running terminal / execute_code call.",
+      "params": [
+        {
+          "name": "payload",
+          "schema": {
+            "$ref": "#/components/schemas/ToolOutputPayload"
           }
         }
       ]

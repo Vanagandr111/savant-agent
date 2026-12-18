@@ -899,6 +899,21 @@ def _start_gateway_early_environment_probe() -> None:
         logger.debug("early environment probe did not start", exc_info=True)
 
 
+def _start_gateway_models_catalog_sync() -> None:
+    """Re-check the disk model catalogs in the background at startup (idempotent; never raises).
+
+    The app restart drops straight onto whatever ``provider_models_cache.json`` held (1h TTL), so a
+    provider that just gained or lost models stayed invisible until the TTL expired. This fires the
+    conditional revalidation (ETag / ``If-None-Match``) now: an unchanged catalog restarts its TTL
+    in a tiny round trip, a changed one reloads through the normal merge path — always off the
+    request path, so boot timing is unaffected."""
+    try:
+        from hermes_cli.models import revalidate_provider_models_cache_async
+        revalidate_provider_models_cache_async()
+    except Exception:
+        logger.debug("early model catalog sync did not start", exc_info=True)
+
+
 def _start_gateway_own_process_env() -> None:
     """Settle process-wide env owned by the gateway before config, listener, or dashboard load.
 
@@ -964,6 +979,9 @@ async def _start_gateway_runtime(config: Optional[GatewayConfig] = None, replace
     # The first turn's prompt needs the host toolchain probe (five subprocess calls); start it now
     # so it runs beside the boot imports instead of serially inside the pre-READY warm-up.
     _start_gateway_early_environment_probe()
+    # Model catalogs: revalidate the disk-cached provider lists now (conditional GET, off the
+    # request path) so a restart shows the provider's current models instead of waiting out TTL.
+    _start_gateway_models_catalog_sync()
     profile_homes = (_multiplex_profile_homes(resolved_config)
                      if getattr(resolved_config, 'multiplex_profiles', False) else [])
     if profile_homes and not _launch_home_may_multiplex(resolved_config):

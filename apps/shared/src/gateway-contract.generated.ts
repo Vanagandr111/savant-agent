@@ -3901,6 +3901,18 @@ export interface SessionInterruptResult {
   turn_isolation?: boolean | null
 }
 export type InterruptStatus = 'interrupted' | 'not_interrupted'
+export interface SessionCancelToolParams {
+  session_id: string
+  profile?: string | null
+  tool_call_id: string
+  reason?: string | null
+}
+export interface SessionCancelToolResult {
+  tool_call_id: string
+  status: CancelToolStatus
+  applied: boolean
+}
+export type CancelToolStatus = 'cancelled' | 'not_running'
 export interface SessionCorrectionParams {
   session_id: string
   profile?: string | null
@@ -6490,6 +6502,12 @@ export interface ToolProgressPayload {
   percent?: number | null
   message?: string | null
 }
+/** ``tui_gateway.tool_progress._progress_tool_output`` — a chunk of a running terminal / execute_code call's live stdout+stderr (coalesced to ~200 ms, capped at 500 lines / 64 KiB by the relay), for the expandable mini-console under the tool row. Never carries the progress text (that stays on ``tool.progress``), so platforms without a console are unaffected. */
+export interface ToolOutputPayload {
+  tool_id: string
+  name: string
+  chunk: string
+}
 /** ``tool_progress._normalize_todo_state`` — full task snapshot. */
 export interface TodoUpdatedPayload {
   todos: unknown[]
@@ -7098,6 +7116,8 @@ export interface RpcMethods {
   'session.branch_stored': { params: SessionBranchStoredParams; result: SessionBranchStoredResult }
   /** session.branch of the whole history without echoing the copied transcript back. */
   'session.branch_whole': { params: SessionBranchWholeParams; result: SessionBranchWholeResult }
+  /** Stop ONE running tool call (terminal / execute_code): the call's wait loop kills its process tree, the tool returns a cancelled_by_user result (output tail + time) and the turn keeps going. Unlike session.interrupt this never touches the turn itself. */
+  'session.cancel_tool': { params: SessionCancelToolParams; result: SessionCancelToolResult }
   /** Tear down a live session (its stored row stays resumable). */
   'session.close': { params: SessionCloseParams; result: SessionCloseResult }
   /** Manual /compress of an idle session, optionally focused on a topic. */
@@ -7453,6 +7473,7 @@ export const RPC_METHODS = [
   'session.branch',
   'session.branch_stored',
   'session.branch_whole',
+  'session.cancel_tool',
   'session.close',
   'session.compress',
   'session.context_breakdown',
@@ -7924,6 +7945,8 @@ export interface BackendGatewayEventMap {
   'tool.complete': ToolCompletePayload
   /** The model is emitting a tool call's arguments. */
   'tool.generating': ToolGeneratingPayload
+  /** Live stdout/stderr chunk of a running terminal / execute_code call. */
+  'tool.output': ToolOutputPayload
   /** Tool output was classified as risky (prompt-injection / secret findings). */
   'tool.output_risk': ToolOutputRiskPayload
   /** Live progress of a running tool call (MCP notifications/progress). */
@@ -8015,6 +8038,7 @@ export const GATEWAY_EVENT_TYPES = [
   'todo.updated',
   'tool.complete',
   'tool.generating',
+  'tool.output',
   'tool.output_risk',
   'tool.progress',
   'tool.start',

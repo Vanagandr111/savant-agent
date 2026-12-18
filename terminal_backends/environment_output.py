@@ -54,6 +54,10 @@ class _BoundedOutputCollector:
                  scrubber: ExactValueStreamScrubber | None = None, trailing_markers: tuple[str, ...] = (),
                  watch: RawTextWatch | None = None):
         self.max_chars = max(1, int(max_chars))
+        # Optional live-output hook (a tool call's console relay): called with every raw chunk the
+        # drain thread appends, before the bounded window, so the UI can show the command's output
+        # while it still runs. None for internal callers (only the tool dispatch binds one).
+        self.on_chunk = None
         # The window and ``render`` cut raw text; a cut through a registered secret would leave a
         # fragment the result-time exact scrub no longer matches, so values are masked on the way in.
         self._scrubber = scrubber
@@ -268,6 +272,13 @@ class _BoundedOutputCollector:
     def _store_locked(self, text: str) -> None:
         if not text:
             return
+        report = getattr(self, "on_chunk", None)
+        if report is not None:
+            # Live console tap: the masked text the window sees, never the raw (unscrubbed) bytes.
+            try:
+                report(text)
+            except Exception:
+                pass
         text_len = len(text)
         # Spill tee activates at the first overflow, then mirrors every chunk.
         if self._spill_path is not None and (
