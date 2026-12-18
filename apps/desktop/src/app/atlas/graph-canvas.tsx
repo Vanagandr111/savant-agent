@@ -11,6 +11,7 @@
 
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -46,6 +47,8 @@ interface AtlasGraphCanvasProps {
   onFilterChange: (next: GraphFilter) => void
   onFocusCore: (core: string) => void
   onOpen: (node: GraphNode) => void
+  /** Single click: select the node and focus the inspector without leaving the graph. */
+  onSelectNode?: (node: GraphNode) => void
   /** Esc: drop the focus + filter and fit the map again. */
   onReset: () => void
 }
@@ -91,6 +94,7 @@ export function AtlasGraphCanvas({
   onFilterChange,
   onFocusCore,
   onOpen,
+  onSelectNode,
   onReset
 }: AtlasGraphCanvasProps) {
   const { t } = useI18n()
@@ -104,6 +108,9 @@ export function AtlasGraphCanvas({
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null)
   const [pinned, setPinned] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [showLabels, setShowLabels] = useState(true)
+  const [showEdges, setShowEdges] = useState(true)
 
   const view = useMemo(() => selectGraph(nodes, edges, filter), [nodes, edges, filter])
   const layout = useMemo<GraphLayout>(
@@ -199,11 +206,25 @@ export function AtlasGraphCanvas({
       nodes: view.nodes,
       positions: layout.positions,
       selectedId,
+      showEdges,
+      showLabels,
       size,
       transform
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, cores, transform, hoveredId, selectedId, size, themeTick, view.edges, copy.degree])
+  }, [
+    layout,
+    cores,
+    transform,
+    hoveredId,
+    selectedId,
+    showEdges,
+    showLabels,
+    size,
+    themeTick,
+    view.edges,
+    copy.degree
+  ])
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number): NodePosition | null => {
@@ -282,9 +303,35 @@ export function AtlasGraphCanvas({
       return
     }
     const hit = nodeAt(event.clientX, event.clientY)
+    if (!hit) {
+      return
+    }
+    if (onSelectNode) {
+      onSelectNode(hit)
+    } else if (!hit.unresolved && hit.path) {
+      onOpen(hit)
+    }
+  }
+
+  const handleDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    const hit = nodeAt(event.clientX, event.clientY)
     if (hit && !hit.unresolved && hit.path) {
       onOpen(hit)
     }
+  }
+
+  const zoomBy = (factor: number) => {
+    setTransform(previous => {
+      const nextScale = clampScale(previous.scale * factor)
+      const ratio = nextScale / previous.scale
+      const cx = (size.w || 1) / 2
+      const cy = (size.h || 1) / 2
+      return {
+        scale: nextScale,
+        tx: cx - (cx - previous.tx) * ratio,
+        ty: cy - (cy - previous.ty) * ratio
+      }
+    })
   }
 
   const handleWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
@@ -338,26 +385,65 @@ export function AtlasGraphCanvas({
 
   return (
     <div className='atlas-graph' data-slot='atlas-graph'>
-      <div className='atlas-graph-toolbar'>
-        <label className='atlas-graph-filter'>
-          <span className='atlas-sr-only'>{copy.filterLabel}</span>
+      <div className='atlas-graph-hud atlas-graph-hud-left'>
+        <div className='atlas-hud-panel atlas-hud-filter'>
+          <span aria-hidden className='atlas-hud-search'>
+            ⌕
+          </span>
           <input
             aria-label={copy.filterLabel}
-            className='atlas-input'
+            className='atlas-hud-input'
             onChange={event => onFilterChange({ ...filter, q: event.target.value })}
             placeholder={copy.filterPlaceholder}
             type='search'
             value={filter.q ?? ''}
           />
-          <span aria-label={copy.filterCountLabel} className='atlas-graph-count' role='status'>
+          <span aria-label={copy.filterCountLabel} className='atlas-hud-count' role='status'>
             {view.count}/{view.total}
           </span>
-        </label>
-        <div className='atlas-graph-tools'>
-          <Tip label={copy.fitHint} side='top'>
+        </div>
+        <div className='atlas-hud-chips'>
+          <button
+            aria-pressed={!focusCore}
+            className={cn('atlas-core-chip atlas-core-chip-all', !focusCore && 'is-active')}
+            onClick={() => onFocusCore('')}
+            type='button'
+          >
+            {copy.allCores}
+          </button>
+          {cores.map(core => (
+            <button
+              aria-pressed={focusCore === core.slug}
+              className={cn('atlas-core-chip', focusCore === core.slug && 'is-active')}
+              key={core.slug}
+              onClick={() => onFocusCore(focusCore === core.slug ? '' : core.slug)}
+              type='button'
+            >
+              <i style={{ background: core.color }} />
+              <span>{core.name}</span>
+              <em>{core.notes}</em>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className='atlas-graph-hud atlas-graph-hud-right'>
+        <div className='atlas-hud-panel atlas-hud-controls'>
+          <Tip label={copy.zoomIn} side='bottom'>
+            <button aria-label={copy.zoomIn} className='atlas-hud-btn' onClick={() => zoomBy(1.25)} type='button'>
+              +
+            </button>
+          </Tip>
+          <Tip label={copy.zoomOut} side='bottom'>
+            <button aria-label={copy.zoomOut} className='atlas-hud-btn' onClick={() => zoomBy(0.8)} type='button'>
+              −
+            </button>
+          </Tip>
+          <span className='atlas-hud-sep' />
+          <Tip label={copy.fitHint} side='bottom'>
             <button
               aria-label={copy.fit}
-              className='atlas-icon-btn'
+              className='atlas-hud-btn'
               onClick={() => {
                 setPinned(false)
                 fitTo(layout)
@@ -367,34 +453,44 @@ export function AtlasGraphCanvas({
               ⤢
             </button>
           </Tip>
-          <Tip label={pinned ? copy.unpinHint : copy.pinHint} side='top'>
+          <Tip label={pinned ? copy.unpinHint : copy.pinHint} side='bottom'>
             <button
               aria-label={pinned ? copy.unpin : copy.pin}
               aria-pressed={pinned}
-              className={cn('atlas-icon-btn', pinned && 'is-active')}
+              className={cn('atlas-hud-btn', pinned && 'is-active')}
               onClick={() => setPinned(value => !value)}
               type='button'
             >
               ⌖
             </button>
           </Tip>
-        </div>
-      </div>
-
-      <div className='atlas-graph-legend'>
-        {cores.map(core => (
           <button
-            aria-pressed={focusCore === core.slug}
-            className={cn('atlas-core-chip', focusCore === core.slug && 'is-active')}
-            key={core.slug}
-            onClick={() => onFocusCore(focusCore === core.slug ? '' : core.slug)}
+            aria-expanded={settingsOpen}
+            aria-label={copy.graphSettings}
+            className={cn('atlas-hud-btn', settingsOpen && 'is-active')}
+            onClick={() => setSettingsOpen(value => !value)}
             type='button'
           >
-            <i style={{ background: core.color }} />
-            <span>{core.name}</span>
-            <em>{core.notes}</em>
+            ⚙
           </button>
-        ))}
+          {settingsOpen && (
+            <div className='atlas-hud-popover' role='dialog'>
+              <label className='atlas-hud-check'>
+                <input checked={showLabels} onChange={event => setShowLabels(event.target.checked)} type='checkbox' />
+                <span>{copy.showLabels}</span>
+              </label>
+              <label className='atlas-hud-check'>
+                <input checked={showEdges} onChange={event => setShowEdges(event.target.checked)} type='checkbox' />
+                <span>{copy.showEdges}</span>
+              </label>
+            </div>
+          )}
+        </div>
+        <Tip label={copy.keysHint} side='bottom'>
+          <span aria-label={copy.graphHelp} className='atlas-hud-help' tabIndex={0}>
+            ?
+          </span>
+        </Tip>
       </div>
 
       <div
@@ -410,6 +506,7 @@ export function AtlasGraphCanvas({
           <canvas
             aria-label={copy.graphLabel}
             className='atlas-graph-canvas'
+            onDoubleClick={handleDoubleClick}
             onPointerDown={handlePointerDown}
             onPointerLeave={() => {
               setHoveredId(null)
@@ -436,8 +533,6 @@ export function AtlasGraphCanvas({
           </div>
         )}
       </div>
-
-      <p className='atlas-graph-hint'>{copy.keysHint}</p>
     </div>
   )
 }
@@ -452,12 +547,14 @@ interface DrawState {
   nodes: GraphNode[]
   positions: Map<string, NodePosition>
   selectedId: string | null
+  showEdges: boolean
+  showLabels: boolean
   size: Size
   transform: ViewTransform
 }
 
 function drawGraph(ctx: CanvasRenderingContext2D, state: DrawState): void {
-  const { cores, degreeLabel, dpr, edges, hubs, hoveredId, nodes, positions, selectedId, size, transform } = state
+  const { cores, degreeLabel, dpr, edges, hubs, hoveredId, nodes, positions, selectedId, showEdges, showLabels, size, transform } = state
   const styles = getComputedStyle(ctx.canvas)
   const read = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback
 
@@ -495,6 +592,9 @@ function drawGraph(ctx: CanvasRenderingContext2D, state: DrawState): void {
   // Edges: solid inside a core, dashed across cores, dotted when unresolved.
   ctx.lineCap = 'round'
   for (const edge of edges) {
+    if (!showEdges) {
+      break
+    }
     const from = positions.get(edge.source)
     const to = positions.get(edge.target)
     if (!from || !to) {
@@ -560,6 +660,9 @@ function drawGraph(ctx: CanvasRenderingContext2D, state: DrawState): void {
   // Labels — density comes from `labelForNode`, never from a fixed list.
   ctx.textBaseline = 'middle'
   for (const [id, at] of positions) {
+    if (!showLabels) {
+      break
+    }
     const node = nodeById.get(id)
     if (!node) {
       continue
