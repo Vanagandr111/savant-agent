@@ -128,7 +128,7 @@ export interface HandoffFailResponse {
 }
 
 export type SidebarNavId =
-  'artifacts' | 'capabilities' | 'command-center' | 'cron' | 'inbox' | 'messaging' | 'new-session' | 'settings'
+  'archive' | 'artifacts' | 'capabilities' | 'command-center' | 'cron' | 'inbox' | 'messaging' | 'new-session' | 'settings'
 
 export interface SidebarNavItem extends Tiered {
   /** Built-in view id, or a contributed row's namespaced contribution id. */

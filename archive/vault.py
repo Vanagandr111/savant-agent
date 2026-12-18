@@ -25,6 +25,7 @@ from archive import ARCHIVE_SCHEMA_VERSION
 
 CORE_DIR = "_core"
 CORES_DIR = "cores"
+TRASH_DIR = ".trash"
 WIKI_SUBDIRS = ("entities", "decisions", "gotchas", "concepts")
 GA_DIRS = ("identity", "patterns")
 LOG_HEADER = "# Archive Log\n\n"
@@ -927,7 +928,10 @@ class ArchiveVault:
                     continue
                 if not path.is_file():
                     continue
-                found.append(path.relative_to(self.root).as_posix())
+                rel_posix = path.relative_to(self.root).as_posix()
+                if TRASH_DIR in PurePosixPath(rel_posix).parts:
+                    continue
+                found.append(rel_posix)
         return sorted(set(found))
 
     def rebuild_index(self) -> int:

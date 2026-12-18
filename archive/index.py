@@ -102,6 +102,7 @@ class ArchiveIndex:
                     title TEXT,
                     tags TEXT NOT NULL DEFAULT '[]',
                     reviewed INTEGER NOT NULL DEFAULT 0,
+                    auto_generated INTEGER NOT NULL DEFAULT 0,
                     mtime REAL NOT NULL,
                     hash TEXT NOT NULL,
                     note_id TEXT,
@@ -129,6 +130,10 @@ class ArchiveIndex:
                 );
                 """
             )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
+            if "auto_generated" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN auto_generated INTEGER NOT NULL DEFAULT 0")
+                conn.commit()
             self._conn = conn
         return self._conn
 
@@ -190,6 +195,7 @@ class ArchiveIndex:
             "title": title,
             "tags": _tags_list(meta.get("tags")),
             "reviewed": 1 if _reviewed_bool(meta.get("reviewed")) else 0,
+            "auto_generated": 1 if _reviewed_bool(meta.get("auto_generated")) else 0,
             "mtime": float(stat.st_mtime),
             "hash": sha256_bytes(data),
             "note_id": str(meta.get("id") or ""),
@@ -207,9 +213,9 @@ class ArchiveIndex:
         conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
         conn.execute(
             """
-            INSERT INTO notes(path, core, type, title, tags, reviewed, mtime, hash,
+            INSERT INTO notes(path, core, type, title, tags, reviewed, auto_generated, mtime, hash,
                               note_id, source_session, commit_sha, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rel,
@@ -218,6 +224,7 @@ class ArchiveIndex:
                 record["title"],
                 json.dumps(record["tags"], ensure_ascii=False),
                 record["reviewed"],
+                record.get("auto_generated", 0),
                 record["mtime"],
                 record["hash"],
                 record["note_id"],
@@ -261,6 +268,8 @@ class ArchiveIndex:
         """Incrementally index one ``.md`` note (remove if the file vanished)."""
         rel = note_rel_from_archive(rel)
         if not rel.endswith(".md"):
+            return False
+        if ".trash" in PurePosixPath(rel).parts:
             return False
         if rel in _SKIP_INDEX_FILES:
             return False
@@ -367,6 +376,73 @@ class ArchiveIndex:
         for row in link_rows:
             stats.setdefault(str(row["core"]), {"notes": 0, "links": 0})["links"] = int(row["n"] or 0)
         return stats
+
+    def all_note_meta(self, *, include_system: bool = False) -> list[dict[str, Any]]:
+        """Every indexed note's metadata (newest DB state) for graph/tree/completion."""
+        with self._lock:
+            conn = self._connect()
+            clauses = []
+            if not include_system:
+                clauses.append("path NOT LIKE '%/LOG.md' AND path NOT LIKE '%/SCHEMA.md'")
+            where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+            rows = conn.execute(
+                f"""
+                SELECT path, core, type, title, tags, reviewed, auto_generated, updated
+                FROM notes {where} ORDER BY path
+                """
+            ).fetchall()
+        return [
+            {
+                "path": row["path"],
+                "core": row["core"],
+                "type": row["type"],
+                "title": row["title"],
+                "tags": json.loads(row["tags"] or "[]"),
+                "reviewed": bool(row["reviewed"]),
+                "auto_generated": bool(row["auto_generated"]) if "auto_generated" in row.keys() else False,
+                "updated": row["updated"],
+            }
+            for row in rows
+        ]
+
+    def all_links(self) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT src_path, dst_raw, dst_path, unresolved FROM links ORDER BY src_path, dst_raw"
+            ).fetchall()
+        return [
+            {
+                "src_path": row["src_path"],
+                "dst_raw": row["dst_raw"],
+                "dst_path": row["dst_path"],
+                "unresolved": bool(row["unresolved"]),
+            }
+            for row in rows
+        ]
+
+    def note_meta(self, path: str) -> Optional[dict[str, Any]]:
+        rel = note_rel_from_archive(path)
+        with self._lock:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT path, core, type, title, tags, reviewed, auto_generated, hash, mtime, updated FROM notes WHERE path = ?",
+                (rel,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "path": row["path"],
+            "core": row["core"],
+            "type": row["type"],
+            "title": row["title"],
+            "tags": json.loads(row["tags"] or "[]"),
+            "reviewed": bool(row["reviewed"]),
+            "auto_generated": bool(row["auto_generated"]),
+            "hash": row["hash"],
+            "mtime": row["mtime"],
+            "updated": row["updated"],
+        }
 
     # -- link graph queries ------------------------------------------------
 

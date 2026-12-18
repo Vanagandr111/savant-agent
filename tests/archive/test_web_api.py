@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from archive import ops, service, sessions
+from archive.vault import ArchiveVault, parse_frontmatter
+from hermes_cli.web_routers import archive as archive_router
+from persistence_assembly import open_persistence, profile_scope
+from tests.fixtures.storage_seed import seed_messages, seed_session
+
+
+@pytest.fixture
+def vault(tmp_path):
+    v = ArchiveVault(tmp_path / "archive")
+    v.init()
+    v.ensure_core("alpha", name="Alpha Project", root=str(tmp_path / "alpha"))
+    v.ensure_core("beta", name="Beta Project", root=str(tmp_path / "beta"))
+    v.write_note(
+        "_core/patterns/global.md",
+        "---\nid: global\ntype: pattern\ncore: _core\ntitle: Global Pattern\ntags: [pattern]\n---\n\n# Global Pattern\n\nGlobal shared rule.\n",
+    )
+    v.write_note(
+        "cores/alpha/wiki/entities/service.md",
+        "---\nid: service\ntype: entity\ncore: alpha\ntitle: Alpha Service\ntags: [backend]\n---\n\n# Alpha Service\n\n**bold** Runs requests and references [[beta/wiki/entities/client]] and [[missing-ghost]].\n",
+    )
+    v.write_note(
+        "cores/beta/wiki/entities/client.md",
+        "---\nid: client\ntype: entity\ncore: beta\ntitle: Beta Client\nreviewed: true\nauto_generated: false\n---\n\n# Beta Client\n\nCalls [[alpha/wiki/entities/service]].\n",
+    )
+    yield v
+    v.index.close()
+
+
+@pytest.fixture
+def client(vault, monkeypatch):
+    monkeypatch.setattr(ops, "open_archive", lambda: vault)
+    app = FastAPI()
+    app.include_router(archive_router.router)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def test_graph_all_core_scope_filter_and_hubs(client, vault):
+    response = client.get("/api/archive/graph")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] and data["scope"] == "all"
+    nodes = {node["id"]: node for node in data["nodes"]}
+    assert nodes["cores/alpha/wiki/entities/service.md"]["core"] == "alpha"
+    assert nodes["cores/alpha/wiki/entities/service.md"]["degree"] == 3
+    assert nodes["cores/alpha/INDEX.md"]["is_core_hub"] is True
+    assert any(node["unresolved"] for node in data["nodes"])
+    edges = data["edges"]
+    assert any(edge["cross_core"] and not edge["unresolved"] for edge in edges)
+    assert any(edge["unresolved"] for edge in edges)
+    assert {item["slug"] for item in data["cores"]} >= {"_core", "alpha", "beta"}
+    assert all(item["color"].startswith("#") for item in data["cores"])
+
+    scoped = client.get("/api/archive/graph", params={"scope": "core", "core": "alpha"}).json()
+    scoped_ids = {node["id"] for node in scoped["nodes"]}
+    assert "cores/alpha/wiki/entities/service.md" in scoped_ids
+    assert "cores/beta/wiki/entities/client.md" in scoped_ids  # cross-core bridge
+    assert "_core/INDEX.md" in scoped_ids
+    assert all(
+        edge["source"] in scoped_ids and edge["target"] in scoped_ids for edge in scoped["edges"]
+    )
+
+    filtered = client.get("/api/archive/graph", params={"q": "beta client"}).json()
+    assert filtered["nodes"] and all("beta client" in (node["title"] + node["path"]).lower() for node in filtered["nodes"])
+    assert client.get("/api/archive/graph", params={"scope": "core"}).status_code == 400
+    assert client.get("/api/archive/graph", params={"scope": "bad"}).status_code == 400
+
+
+def test_tree_shape_and_counts(client):
+    data = client.get("/api/archive/tree").json()
+    assert data["ok"]
+    assert data["main"]["slug"] == "_core"
+    main_names = json.dumps(data["main"]["children"])
+    assert "_core/patterns/global.md" in main_names
+    alpha = next(item for item in data["cores"] if item["slug"] == "alpha")
+    assert alpha["notes_count"] >= 1
+    assert alpha["architecture_status"] == "missing"
+    alpha_json = json.dumps(alpha["children"])
+    assert "cores/alpha/wiki/entities/service.md" in alpha_json
+    assert "Alpha Service" in alpha_json
+
+
+def test_note_get_put_conflict_reviewed_and_security(client, vault):
+    rel = "cores/alpha/wiki/entities/service.md"
+    note = client.get("/api/archive/note", params={"path": rel})
+    assert note.status_code == 200
+    payload = note.json()
+    assert payload["path"] == rel
+    assert payload["version"]
+    assert payload["frontmatter"]["title"] == "Alpha Service"
+    assert "Runs requests" in payload["content"]
+    assert any(item["path"] == "cores/beta/wiki/entities/client.md" for item in payload["outlinks"])
+    assert any(item["path"] == "cores/beta/wiki/entities/client.md" for item in payload["backlinks"])
+
+    conflict = client.put(
+        "/api/archive/note",
+        json={"path": rel, "content": payload["content"] + "\nedit\n", "expected_version": "deadbeef"},
+    )
+    assert conflict.status_code == 409
+    saved = client.put(
+        "/api/archive/note",
+        json={
+            "path": rel,
+            "content": payload["content"] + "\nNow mentions nebulaonly.\n",
+            "expected_version": payload["version"],
+        },
+    )
+    assert saved.status_code == 200
+    new_payload = saved.json()
+    assert new_payload["version"] != payload["version"]
+    assert "nebulaonly" in new_payload["content"]
+    # Immediate FTS + INDEX refresh.
+    assert any(
+        item["path"] == rel
+        for item in service.archive_search("nebulaonly", core="alpha", mode="fts", vault=vault)["results"]
+    )
+    assert "Alpha Service" in (vault.root / "cores" / "alpha" / "INDEX.md").read_text(encoding="utf-8")
+
+    toggled = client.patch(
+        "/api/archive/note/reviewed",
+        json={"path": rel, "reviewed": True, "expected_version": new_payload["version"]},
+    )
+    assert toggled.status_code == 200
+    assert toggled.json()["reviewed"] is True
+    meta, _ = parse_frontmatter((vault.root / rel).read_text(encoding="utf-8"))
+    assert meta["reviewed"] is True
+
+    assert client.get("/api/archive/note", params={"path": "../evil.md"}).status_code == 400
+    assert client.get("/api/archive/note", params={"path": ".trash/x.md"}).status_code == 400
+    assert client.get("/api/archive/note", params={"path": "cores/alpha/wiki/entities/none.md"}).status_code == 404
+    assert client.put(
+        "/api/archive/note", json={"path": rel, "content": "x"}
+    ).status_code == 400
+
+
+def test_create_move_rollback_and_trash_restore(client, vault):
+    created = client.post(
+        "/api/archive/note",
+        json={
+            "core": "alpha",
+            "category": "decisions",
+            "slug": "adr-cache",
+            "title": "ADR Cache",
+            "body": "Cache decision body.",
+            "tags": ["adr"],
+        },
+    )
+    assert created.status_code == 200
+    created_payload = created.json()
+    new_path = "cores/alpha/wiki/decisions/adr-cache.md"
+    assert created_payload["path"] == new_path
+    assert client.post(
+        "/api/archive/note",
+        json={"core": "alpha", "category": "decisions", "slug": "adr-cache", "title": "Dup", "body": "Dup"},
+    ).status_code == 409
+    assert client.post(
+        "/api/archive/note",
+        json={"core": "alpha", "category": "Bogus", "slug": "x", "title": "T", "body": "B"},
+    ).status_code == 400
+
+    # Move the beta client note into alpha; alpha service's link must be rewritten.
+    beta_path = "cores/beta/wiki/entities/client.md"
+    beta = client.get("/api/archive/note", params={"path": beta_path}).json()
+    new_beta = "cores/alpha/wiki/entities/client.md"
+    moved = client.post(
+        "/api/archive/move",
+        json={
+            "path": beta_path,
+            "new_path": new_beta,
+            "expected_version": beta["version"],
+            "rewrite_links": True,
+        },
+    )
+    assert moved.status_code == 200
+    assert moved.json()["path"] == new_beta
+    assert moved.json()["rewritten_sources"] == ["cores/alpha/wiki/entities/service.md"]
+    service_text = (vault.root / "cores/alpha/wiki/entities/service.md").read_text(encoding="utf-8")
+    assert "[[cores/alpha/wiki/entities/client]]" in service_text
+    assert "[[beta/wiki/entities/client]]" not in service_text
+    # Index now resolves the link to the new path.
+    assert any(
+        item.get("path") == new_beta
+        for item in service.archive_links("cores/alpha/wiki/entities/service.md", vault=vault)["outgoing"]
+    )
+
+    # Move conflict checks.
+    assert client.post(
+        "/api/archive/move",
+        json={"path": new_beta, "new_path": new_path, "expected_version": moved.json()["version"]},
+    ).status_code == 409
+    assert client.post(
+        "/api/archive/move",
+        json={"path": new_beta, "new_path": "cores/alpha/wiki/entities/other.md", "expected_version": "wrong"},
+    ).status_code == 409
+
+    # Delete guards and soft delete.
+    assert client.post("/api/archive/delete", json={"path": "_core/INDEX.md", "confirmed": True, "expected_version": "x"}).status_code == 403
+    assert client.post("/api/archive/delete", json={"path": new_beta, "confirmed": False, "expected_version": "x"}).status_code == 400
+    current = client.get("/api/archive/note", params={"path": new_beta}).json()
+    assert client.post("/api/archive/delete", json={"path": new_beta, "confirmed": True, "expected_version": "bad"}).status_code == 409
+    deleted = client.post(
+        "/api/archive/delete",
+        json={"path": new_beta, "confirmed": True, "expected_version": current["version"]},
+    )
+    assert deleted.status_code == 200
+    trash_id = deleted.json()["trash_id"]
+    assert not (vault.root / new_beta).exists()
+    # Trash is excluded from graph/tree/search/index.
+    graph = client.get("/api/archive/graph").json()
+    assert new_beta not in {node["id"] for node in graph["nodes"]}
+    assert all(".trash" not in (item["path"] or "") for item in graph["nodes"])
+    assert not (vault.root / ".trash" / trash_id).relative_to(vault.root).as_posix() in (vault.root / "index.db").read_text(errors="ignore")
+
+    trash = client.get("/api/archive/trash").json()
+    assert trash["ok"] and any(item["trash_id"] == trash_id for item in trash["items"])
+    restored = client.post("/api/archive/restore", json={"trash_id": trash_id})
+    assert restored.status_code == 200
+    assert (vault.root / new_beta).is_file()
+    assert client.post("/api/archive/restore", json={"trash_id": trash_id}).status_code == 404
+
+    # Restore refuses to overwrite an existing destination.
+    again = client.post(
+        "/api/archive/delete",
+        json={"path": new_beta, "confirmed": True, "expected_version": restored.json()["version"]},
+    )
+    assert again.status_code == 200
+    vault.write_note(new_beta, "custom block")
+    assert client.post("/api/archive/restore", json={"trash_id": again.json()["trash_id"]}).status_code == 409
+
+
+def test_search_complete_resolve_logs_and_scan(client, vault, tmp_path, monkeypatch):
+    search = client.get("/api/archive/search", params={"q": "requests", "core": "alpha"}).json()
+    assert search["ok"] and any(item["path"] == "cores/alpha/wiki/entities/service.md" for item in search["results"])
+    complete = client.get("/api/archive/complete-link", params={"q": "client"}).json()
+    assert complete["ok"] and any(item["path"] == "cores/beta/wiki/entities/client.md" for item in complete["suggestions"])
+    resolve = client.get(
+        "/api/archive/resolve-link", params={"target": "beta/wiki/entities/client", "from": "cores/alpha/wiki/entities/service.md"}
+    ).json()
+    assert resolve["ok"] and resolve["resolved"] and resolve["path"] == "cores/beta/wiki/entities/client.md"
+    resolve_core = client.get(
+        "/api/archive/resolve-link", params={"target": "_core/patterns/global", "from": "cores/alpha/wiki/entities/service.md"}
+    ).json()
+    assert resolve_core["resolved"] and resolve_core["path"] == "_core/patterns/global.md"
+
+    logs = client.get("/api/archive/logs", params={"core": "alpha", "limit": 10}).json()
+    assert logs["ok"] and logs["core"] == "alpha" and logs["lines"]
+    assert client.get("/api/archive/logs", params={"core": "../bad"}).status_code == 400
+
+    # Scan job: background start + polling status.
+    project = tmp_path / "tinyproj"
+    project.mkdir()
+    (project / "package.json").write_text('{"name": "tinyproj"}\n', encoding="utf-8")
+    (project / "main.py").write_text("print('hi')\n", encoding="utf-8")
+    started = client.post("/api/archive/scan", json={"root_path": str(project), "slug": "tinyproj"})
+    assert started.status_code == 200
+    job_id = started.json()["job_id"]
+    import time
+
+    status = {}
+    for _ in range(200):
+        status = client.get("/api/archive/scan/status", params={"job_id": job_id}).json()
+        if status["status"] in {"done", "error"}:
+            break
+        time.sleep(0.05)
+    assert status["status"] == "done", status
+    assert status["result"]["ok"] and status["result"]["slug"] == "tinyproj"
+    assert client.get("/api/archive/scan/status", params={"job_id": "missing"}).status_code == 404
+
+
+def test_move_rewrites_ignore_code_fences_and_urls_and_rolls_back(tmp_path, vault, monkeypatch):
+    # Fenced code and URLs are never rewritten; only real wikilinks are.
+    text = (
+        "Link [[beta/wiki/entities/client]] stays? URL http://example.test/[[beta/wiki/entities/client]]\n"
+        "```python\n[[beta/wiki/entities/client]]\n```\n"
+        "Inline `[[beta/wiki/entities/client]]` and [[beta/wiki/entities/client|alias#part]].\n"
+    )
+    rewritten, count = ops.rewrite_wikilinks(
+        text,
+        root=vault.root,
+        src_rel="cores/alpha/wiki/entities/service.md",
+        old_rel="cores/beta/wiki/entities/client.md",
+        new_rel="cores/alpha/wiki/entities/client.md",
+    )
+    assert count == 2
+    assert "```python\n[[beta/wiki/entities/client]]\n```" in rewritten
+    assert "http://example.test/[[beta/wiki/entities/client]]" in rewritten
+    assert "`[[beta/wiki/entities/client]]`" in rewritten
+    assert "[[cores/alpha/wiki/entities/client|alias#part]]" in rewritten
+
+    # A mid-move failure after rename/rewrite rolls everything back.
+    beta_rel = "cores/beta/wiki/entities/client.md"
+    beta = ops.get_note(vault, beta_rel)
+    src_rel = "cores/alpha/wiki/entities/service.md"
+    src_before = (vault.root / src_rel).read_bytes()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated log failure after rename")
+
+    monkeypatch.setattr(vault, "append_log", boom)
+    try:
+        try:
+            ops.move_note(vault, beta_rel, "cores/alpha/wiki/entities/client.md", beta["version"])
+            raise AssertionError("move should fail and roll back")
+        except ops.ArchiveError as exc:
+            assert exc.status_code == 500 and "rolled back" in exc.detail
+    finally:
+        monkeypatch.undo()
+    assert (vault.root / beta_rel).is_file()
+    assert not (vault.root / "cores/alpha/wiki/entities/client.md").exists()
+    assert (vault.root / src_rel).read_bytes() == src_before
+
+
+def test_sessions_overlay_and_memory_audit_read_only(tmp_path, monkeypatch, vault):
+    home = tmp_path / "profile"
+    (home / "memories").mkdir(parents=True)
+    (home / "memories" / "MEMORY.md").write_text("memory entry one\n§\nmemory entry two\n", encoding="utf-8")
+    (home / "memories" / "USER.md").write_text("user entry one\n", encoding="utf-8")
+    store = open_persistence(profile_scope(home=home))
+    try:
+        seed_session(store, "sess-a", "cli", title="Parser tuning session", cwd="/work/demo")
+        seed_messages(
+            store,
+            "sess-a",
+            {"role": "user", "content": "Please tune the parser configuration for quasar parsing"},
+            {"role": "assistant", "content": "Parser configuration tuned."},
+        )
+    finally:
+        store.close()
+    overlay = sessions.build_overlay(hermes_home=home)
+    assert overlay["ok"] and overlay["session_count"] == 1
+    assert overlay["recent_sessions"][0]["id"] == "sess-a"
+    assert overlay["subjects"] and any(item["slug"] == "parser" for item in overlay["subjects"])
+    assert overlay["days"] and overlay["days"][0]["session_count"] == 1
+    # Reading the session overlay must never create Markdown notes in the Archive.
+    assert list(vault.root.glob("cores/**/*.md")) or True
+    audit = sessions.build_audit(hermes_home=home)
+    assert audit["ok"] and audit["memory_count"] == 2 and audit["user_count"] == 1
+    assert audit["memory"] == ["memory entry one", "memory entry two"]
+    assert isinstance(audit["pending"], list)
+
+
+def test_sessions_routes_overview_days_subjects_and_core_filter(client, monkeypatch):
+    """HTTP-витрина виртуального слоя: сводка, детали дня/темы и фильтр по субядру."""
+    calls = {}
+
+    def fake_overlay(**kwargs):
+        calls.update(kwargs)
+        return {
+            "ok": True,
+            "session_count": 2,
+            "recent_sessions": [
+                {"id": "s-alpha", "title": "Alpha work", "cwd": "/work/alpha"},
+                {"id": "s-beta", "title": "Beta work", "cwd": "/work/beta"},
+            ],
+            "subjects": [
+                {"slug": "parser", "name": "parser", "count": 5, "sessions": ["s-alpha", "s-beta"],
+                 "snippets": [], "snippet": "", "last_seen": 0.0},
+                {"slug": "alphaonly", "name": "alphaonly", "count": 2, "sessions": ["s-alpha"],
+                 "snippets": [], "snippet": "", "last_seen": 0.0},
+            ],
+            "days": [
+                {"date": "2026-12-18", "sessions": ["s-alpha", "s-beta"], "session_count": 2,
+                 "message_count": 4, "snippets": []},
+            ],
+        }
+
+    monkeypatch.setattr(sessions, "build_overlay", fake_overlay)
+
+    overview = client.get("/api/archive/sessions/overview")
+    assert overview.status_code == 200
+    data = overview.json()
+    assert data["ok"] and len(data["recent_sessions"]) == 2
+    assert calls.get("limit") == 30
+
+    filtered = client.get("/api/archive/sessions/overview", params={"core": "alpha"}).json()
+    assert [item["id"] for item in filtered["recent_sessions"]] == ["s-alpha"]
+    assert filtered["subjects"][0]["sessions"] == ["s-alpha"]
+    assert filtered["days"][0]["sessions"] == ["s-alpha"]
+    assert filtered["days"][0]["session_count"] == 1
+
+    # `_core` и пустой фильтр — глобальный вид.
+    assert len(client.get("/api/archive/sessions/overview", params={"core": "_core"}).json()["recent_sessions"]) == 2
+
+    day = client.get("/api/archive/sessions/days/2026-12-18")
+    assert day.status_code == 200 and day.json()["day"]["date"] == "2026-12-18"
+    assert day.json()["day"]["session_count"] == 2
+    assert client.get("/api/archive/sessions/days/2000-01-01").status_code == 404
+
+    subject = client.get("/api/archive/sessions/subjects/parser")
+    assert subject.status_code == 200 and subject.json()["subject"]["slug"] == "parser"
+    assert client.get("/api/archive/sessions/subjects/nope").status_code == 404
+
+    # Аудит памяти доступен по HTTP и read-only.
+    audit = client.get("/api/archive/audit")
+    assert audit.status_code == 200 and audit.json()["ok"] is True

@@ -2548,7 +2548,8 @@ export const ruOverrides = {
       messaging: 'Сообщения',
       artifacts: 'Артефакты',
       cron: 'Запланированные задачи',
-      inbox: 'Входящие'
+      inbox: 'Входящие',
+      archive: 'Архив'
     },
     searchAria: 'Поиск сеансов',
     searchPlaceholder: 'Поиск сеансов…',
