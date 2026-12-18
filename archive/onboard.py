@@ -273,6 +273,147 @@ def _project_unchanged(root: Path, vault: ArchiveVault, slug: str) -> bool:
     return seen == set(cached_files)
 
 
+def _git_head_value(root: Path) -> str:
+    try:
+        from archive.resolve import _git_head
+
+        return str(_git_head(root) or "")
+    except Exception:
+        return ""
+
+
+def _git_head_changed(root: Path, cache: dict[str, Any]) -> bool:
+    head = _git_head_value(root)
+    cached = str((cache or {}).get("commit") or "")
+    return bool(head and cached and cached != "unknown" and head != cached)
+
+
+def project_drift(
+    root: str | Path,
+    vault: ArchiveVault,
+    slug: str,
+) -> dict[str, Any]:
+    """Cheap (0-LLM) check: git HEAD or manifest/module hashes vs .scan_cache.json."""
+    root_path = Path(root).expanduser()
+    if not root_path.is_dir():
+        return {"changed": False, "reason": "root_missing"}
+    cache = vault.read_scan_cache(slug)
+    if not isinstance(cache, dict) or not cache:
+        return {"changed": True, "reason": "missing_scan_cache"}
+    recorded_root = str(cache.get("root") or "")
+    if recorded_root and os.path.normcase(os.path.abspath(recorded_root)) != os.path.normcase(os.path.abspath(str(root_path))):
+        return {"changed": True, "reason": "root_changed"}
+    head = _git_head_value(root_path)
+    cached_commit = str(cache.get("commit") or "")
+    if head and cached_commit and cached_commit != "unknown" and head != cached_commit:
+        return {"changed": True, "reason": "git_head", "head": head, "cached_commit": cached_commit}
+    if not _project_unchanged(root_path, vault, slug):
+        return {"changed": True, "reason": "files_changed", "head": head}
+    return {"changed": False, "reason": "unchanged", "head": head}
+
+
+def _archive_missing_module_cards(
+    vault: ArchiveVault,
+    core_slug: str,
+    current_module_rels: set[str],
+    *,
+    commit: str = "",
+) -> list[str]:
+    """Mark auto_generated module cards whose module vanished as status: archived."""
+    archived: list[str] = []
+    entities_dir = vault.root / "cores" / core_slug / "wiki" / "entities"
+    if not entities_dir.is_dir():
+        return archived
+    for path in sorted(entities_dir.glob("*.md")):
+        rel = path.relative_to(vault.root).as_posix()
+        if rel in current_module_rels:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        meta, body = parse_frontmatter(text)
+        if not _as_bool(meta.get("auto_generated")):
+            continue
+        tags = meta.get("tags")
+        if isinstance(tags, list) and "module" not in [str(tag) for tag in tags]:
+            continue
+        if _as_bool(meta.get("reviewed")):
+            continue
+        if str(meta.get("status") or "").strip().lower() == "archived":
+            continue
+        meta["status"] = "archived"
+        meta["updated"] = utc_now_iso()
+        if commit:
+            meta["commit"] = commit.lstrip("-").strip()
+        content = dump_frontmatter(meta) + body.rstrip() + "\n"
+        vault.write_note(rel, content, log_action="evolve-archive-card", log_detail=f"{rel} module disappeared")
+        archived.append(rel)
+    if archived:
+        vault.append_log(
+            "self_heal_archive",
+            f"slug={core_slug} archived={len(archived)} paths={','.join(archived[:8])}",
+            core=core_slug,
+            actor="librarian",
+        )
+    return archived
+
+
+def self_heal_project(
+    slug: str,
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> dict[str, Any]:
+    """Quietly refresh a project core when git HEAD/files drifted (0 LLM tokens)."""
+    instance = vault or ArchiveVault(hermes_home=hermes_home)
+    instance.init()
+    try:
+        core_slug = validate_slug(str(slug or "").strip())
+    except ValueError as exc:
+        return {"ok": False, "slug": str(slug), "changed": False, "error": str(exc)}
+    if core_slug == "_core":
+        return {"ok": True, "slug": "_core", "changed": False, "status": "skipped"}
+    row = instance.registry_rows().get(core_slug) or {}
+    root = str(row.get("root") or "")
+    if not root or not Path(root).expanduser().is_dir():
+        return {"ok": True, "slug": core_slug, "changed": False, "status": "skipped"}
+    drift = project_drift(root, instance, core_slug)
+    if not drift.get("changed"):
+        return {"ok": True, "slug": core_slug, "changed": False, "status": "up_to_date", "drift": drift}
+    result = scan_project(
+        root,
+        slug=core_slug,
+        force=False,
+        hermes_home=hermes_home,
+        vault=instance,
+    )
+    return {
+        **result,
+        "self_heal": True,
+        "changed": True,
+        "drift": drift,
+        "status": result.get("status") if result.get("ok") else "error",
+    }
+
+
+def self_heal_projects(
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> dict[str, dict[str, Any]]:
+    """Run self-heal for every registered project core with an existing root."""
+    instance = vault or ArchiveVault(hermes_home=hermes_home)
+    instance.init()
+    results: dict[str, dict[str, Any]] = {}
+    for slug, row in sorted(instance.registry_rows().items()):
+        root = str((row or {}).get("root") or "")
+        if not root or not Path(root).expanduser().is_dir():
+            continue
+        results[slug] = self_heal_project(slug, hermes_home=hermes_home, vault=instance)
+    return results
+
+
 def scan_project(
     root_path: Optional[str | Path] = None,
     *,
@@ -319,7 +460,12 @@ def scan_project(
     display_name = str(location.get("name") or (active or {}).get("name") or root.name or core_slug)
     project_id = str(location.get("project_id") or (active or {}).get("project_id") or "")
     core_existed = instance.core_exists(core_slug)
-    if not force and core_existed and _project_unchanged(root, instance, core_slug):
+    if (
+        not force
+        and core_existed
+        and _project_unchanged(root, instance, core_slug)
+        and not _git_head_changed(root, instance.read_scan_cache(core_slug) or {})
+    ):
         stats = instance.index.core_stats().get(core_slug, {})
         registry = instance.registry_rows().get(core_slug, {})
         return {
@@ -416,6 +562,9 @@ def scan_project(
     )
     record(status, rel)
 
+    current_module_rels = {
+        f"cores/{core_slug}/wiki/entities/{slugify(name)}.md" for name, _ in modules
+    }
     for name, module_files in modules:
         module_slug = slugify(name)
         sample = "\n".join(f"- `{path}`" for path in module_files[:12])
@@ -439,6 +588,9 @@ def scan_project(
         )
         record(status, rel)
 
+    archived_cards = _archive_missing_module_cards(
+        instance, core_slug, current_module_rels, commit=commit
+    )
     instance.refresh_core_index(
         core_slug,
         name=display_name,
@@ -478,6 +630,7 @@ def scan_project(
         "cards_updated": counts["updated"],
         "cards_unchanged": counts["unchanged"],
         "cards_skipped": counts["skipped"],
+        "cards_archived": archived_cards,
         "skipped_paths": skipped_paths,
         "notes_total": notes_total,
         "links_total": int(stats.get("links") or 0),

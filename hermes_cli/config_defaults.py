@@ -725,6 +725,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "lint_after_idle_minutes": 60,
             "lint_min_interval_hours": 24,
             "oversized_notes": 60,
+            "unused_auto_days": 7,
             "raw_max_bytes": 64000,
         },
     },

@@ -89,6 +89,11 @@ class LibrarianLintBody(_Body):
     use_llm: bool = False
 
 
+class LibrarianEvolveBody(_Body):
+    core: Optional[str] = None
+    use_llm: bool = False
+
+
 async def _run(profile: Optional[str], fn) -> Any:
     try:
         return await scoped_to_thread(profile or None, fn)
@@ -488,5 +493,89 @@ async def api_archive_librarian_status(
 
     def _work():
         return librarian.get_runner().status(core=core)
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/archive/librarian/evolve")
+async def api_archive_librarian_evolve(
+    body: LibrarianEvolveBody = Body(default_factory=LibrarianEvolveBody),
+    profile: Optional[str] = None,
+):
+    """Queue a background graph-evolution job (safe actions + pending proposals)."""
+
+    def _work():
+        runner = librarian.get_runner()
+        return runner.submit(
+            "evolve",
+            core=body.core,
+            params={"use_llm": bool(body.use_llm)},
+        )
+
+    return await _run(profile, _work)
+
+
+@router.get("/api/archive/librarian/pending")
+async def api_archive_librarian_pending(
+    include_all: bool = False,
+    core: Optional[str] = None,
+    profile: Optional[str] = None,
+):
+    """List pending risky graph proposals (_core/.pending_proposals.json)."""
+
+    def _work():
+        instance = ops.open_archive()
+        return librarian.list_pending(
+            include_all=bool(include_all),
+            core=core,
+            vault=instance,
+        )
+
+    return await _run(profile, _work)
+
+
+def _decide_pending_route(proposal_id: str, action: str, profile: Optional[str]) -> Any:
+    def _work():
+        instance = ops.open_archive()
+        result = librarian.decide_pending(proposal_id, action, vault=instance)
+        if not result.get("ok"):
+            detail = str(result.get("error") or result.get("status") or "proposal decision failed")
+            code = 404 if "not found" in detail.lower() else 400
+            raise ArchiveError(code, detail)
+        return result
+
+    return _work
+
+
+@router.post("/api/archive/librarian/pending/{proposal_id}/approve")
+async def api_archive_librarian_pending_approve(
+    proposal_id: str,
+    profile: Optional[str] = None,
+):
+    def _work():
+        instance = ops.open_archive()
+        result = librarian.decide_pending(proposal_id, "approve", vault=instance)
+        if not result.get("ok"):
+            detail = str(result.get("error") or result.get("status") or "proposal approval failed")
+            code = 404 if "not found" in detail.lower() else 400
+            raise ArchiveError(code, detail)
+        return result
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/archive/librarian/pending/{proposal_id}/reject")
+async def api_archive_librarian_pending_reject(
+    proposal_id: str,
+    profile: Optional[str] = None,
+):
+    def _work():
+        instance = ops.open_archive()
+        result = librarian.decide_pending(proposal_id, "reject", vault=instance)
+        if not result.get("ok"):
+            detail = str(result.get("error") or result.get("status") or "proposal rejection failed")
+            code = 404 if "not found" in detail.lower() else 400
+            raise ArchiveError(code, detail)
+        return result
 
     return await _run(profile, _work)

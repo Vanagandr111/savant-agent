@@ -292,14 +292,26 @@ describe('deriveCommandSuggestions — drill-down', () => {
       'archive-status',
       'archive-ingest',
       'archive-lint',
+      'archive-evolve',
+      'archive-pending',
       'archive-scan-force'
     ])
-    expect(model.chips.map(item => item.kind)).toEqual(['instant', 'instant', 'instant', 'instant', 'instant'])
+    expect(model.chips.map(item => item.kind)).toEqual([
+      'instant',
+      'instant',
+      'instant',
+      'instant',
+      'instant',
+      'instant',
+      'instant'
+    ])
     expect(model.chips.map(item => item.command)).toEqual([
       '/archive scan',
       '/archive status',
       '/archive ingest',
       '/archive lint',
+      '/archive evolve',
+      '/archive pending',
       '/archive scan --force'
     ])
     expect(deriveCommandSuggestions({ dot: 'idle' }, '/archive scan src').scope).toBe('archive')

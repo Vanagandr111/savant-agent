@@ -16,9 +16,12 @@ import {
   getArchiveSessionDay,
   getArchiveSessionSubject,
   getArchiveSessionsOverview,
+  getLibrarianPending,
   getLibrarianStatus,
+  postLibrarianEvolve,
   postLibrarianIngest,
-  postLibrarianLint
+  postLibrarianLint,
+  postPendingDecision
 } from './api'
 
 describe('archive API client', () => {
@@ -59,6 +62,22 @@ describe('archive API client', () => {
     await getLibrarianStatus({ core: 'alpha' })
     const statusCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
     expect(statusCall.path).toContain('/api/archive/librarian/status?core=alpha')
+
+    await postLibrarianEvolve({ core: 'alpha', use_llm: true })
+    const evolveCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string; body: Record<string, unknown> }
+    expect(evolveCall.path).toBe('/api/archive/librarian/evolve')
+    expect(evolveCall.method).toBe('POST')
+    expect(evolveCall.body.use_llm).toBe(true)
+
+    await getLibrarianPending({ include_all: true })
+    const pendingCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
+    expect(pendingCall.path).toContain('/api/archive/librarian/pending?')
+    expect(pendingCall.path).toContain('include_all=true')
+
+    await postPendingDecision('p_abc123', 'approve')
+    const approveCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string }
+    expect(approveCall.path).toBe('/api/archive/librarian/pending/p_abc123/approve')
+    expect(approveCall.method).toBe('POST')
   })
 })
 

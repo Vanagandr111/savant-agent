@@ -55,6 +55,7 @@ DEFAULT_LIBRARIAN_CONFIG: dict[str, Any] = {
     "lint_after_idle_minutes": 60,
     "lint_min_interval_hours": 24,
     "oversized_notes": 60,
+    "unused_auto_days": 7,
     "raw_max_bytes": 64000,
 }
 
@@ -628,6 +629,14 @@ def run_ingest(
         return {"ok": False, "status": "error", "error": target.get("error") or "no core", "hint": target.get("hint") or ""}
     slug = target["slug"]
     commit = ""
+    self_heal: dict[str, Any] = {}
+    if slug != "_core":
+        try:
+            from archive import onboard
+
+            self_heal = onboard.self_heal_project(slug, hermes_home=hermes_home, vault=instance)
+        except Exception as exc:
+            self_heal = {"ok": False, "error": str(exc)}
     try:
         root_for_commit = target.get("root") or (instance.registry_rows().get(slug) or {}).get("root") or ""
         if root_for_commit and Path(root_for_commit).is_dir():
@@ -873,6 +882,7 @@ def run_ingest(
         "total_written": total,
         "raw_files": len(raw_changed),
         "cards": processed,
+        "self_heal": self_heal,
     }
 
 
@@ -1116,6 +1126,24 @@ def run_lint(
         oversize_limit = int(config.get("oversized_notes") or 60)
         if len(notes) > oversize_limit:
             add("core_oversized", f"cores/{slug}/INDEX.md", core=slug, count=len(notes), limit=oversize_limit)
+        # 7. Long-unused auto cards (candidates for consolidation)
+        unused_days = max(0, int(config.get("unused_auto_days") or 7))
+        now_ts = time.time()
+        for note in notes:
+            if not note.get("auto_generated") or note.get("reviewed"):
+                continue
+            if int(note.get("access_count") or 0) > 0:
+                continue
+            mtime_val = float(note.get("mtime") or 0.0)
+            age_days = (now_ts - mtime_val) / 86400.0 if mtime_val > 0 else 0.0
+            if age_days >= unused_days:
+                add(
+                    "unused_auto_card",
+                    note["path"],
+                    title=note.get("title") or "",
+                    age_days=round(age_days, 1),
+                    message="auto-generated card has no recorded reads",
+                )
         # Optional LLM layer
         llm_error: Optional[str] = None
         if use_llm:
@@ -1256,7 +1284,7 @@ class LibrarianRunner:
         timeout: float = 60.0,
     ) -> dict[str, Any]:
         kind_name = str(kind or "").strip().lower()
-        if kind_name not in {"ingest", "fileback", "lint", "ensure_core"}:
+        if kind_name not in {"ingest", "fileback", "lint", "ensure_core", "evolve"}:
             return {"ok": False, "error": f"unknown librarian job: {kind}"}
         key = (kind_name, str(core or ""))
         with self._lock:
@@ -1335,6 +1363,8 @@ class LibrarianRunner:
                         )
                     elif kind == "lint":
                         result = run_lint(core=job.get("core"), **call_params)
+                    elif kind == "evolve":
+                        result = run_evolve(scope=job.get("core") or "all", **call_params)
                     elif kind == "ensure_core":
                         result = ensure_core_for_project(
                             call_params.pop("root_path", ""),
@@ -1419,6 +1449,70 @@ def get_runner(hermes_home: Optional[str | Path] = None) -> LibrarianRunner:
             runner = LibrarianRunner(hermes_home)
             _RUNNERS[key] = runner
         return runner
+
+
+# ---------------------------------------------------------------------------
+# Evolve / pending thin wrappers + background-review trigger
+# ---------------------------------------------------------------------------
+
+def run_evolve(scope: Optional[str] = "all", **kwargs: Any) -> dict[str, Any]:
+    from archive.evolve import run_evolve as _run_evolve
+
+    return _run_evolve(scope, **kwargs)
+
+
+def list_pending(*, include_all: bool = False, core: Optional[str] = None, hermes_home: Optional[str | Path] = None, vault: Optional[ArchiveVault] = None) -> dict[str, Any]:
+    from archive.evolve import list_pending as _list_pending
+
+    return _list_pending(_vault(hermes_home, vault), include_all=include_all, core=core)
+
+
+def decide_pending(proposal_id: str, action: str, *, hermes_home: Optional[str | Path] = None, vault: Optional[ArchiveVault] = None) -> dict[str, Any]:
+    from archive.evolve import decide_pending as _decide_pending
+
+    return _decide_pending(proposal_id, action, hermes_home=hermes_home, vault=vault)
+
+
+def approve_pending(proposal_id: str, *, hermes_home: Optional[str | Path] = None, vault: Optional[ArchiveVault] = None) -> dict[str, Any]:
+    return decide_pending(proposal_id, "approve", hermes_home=hermes_home, vault=vault)
+
+
+def reject_pending(proposal_id: str, *, hermes_home: Optional[str | Path] = None, vault: Optional[ArchiveVault] = None) -> dict[str, Any]:
+    return decide_pending(proposal_id, "reject", hermes_home=hermes_home, vault=vault)
+
+
+def schedule_after_review(
+    *,
+    messages: Optional[list[dict[str, Any]]] = None,
+    session_id: str = "",
+    explicit: bool = False,
+    hermes_home: Optional[str | Path] = None,
+    **_: Any,
+) -> Optional[dict[str, Any]]:
+    """Non-blocking background_review -> ingest hook (soft, config-gated)."""
+    try:
+        config = get_librarian_config(hermes_home)
+        if not config.get("enabled", True):
+            return None
+        if not messages:
+            return None
+        from archive.vault import archive_root
+
+        root = archive_root(hermes_home)
+        if not (root / "_core" / "INDEX.md").is_file() and not (root / "cores").is_dir():
+            return None
+        return get_runner(hermes_home).submit(
+            "ingest",
+            session_id=session_id or None,
+            params={
+                "messages": list(messages),
+                "source": "refine" if explicit else "background_review",
+                "respect_threshold": not explicit,
+            },
+        )
+    except Exception as exc:
+        logger.debug("librarian review trigger skipped: %s", exc)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1565,8 +1659,21 @@ def maybe_lint_on_idle(
         return None
     if not submit:
         return {"ok": True, "due": True}
+    self_heal: dict[str, Any] = {}
+    try:
+        from archive import onboard
+
+        self_heal = onboard.self_heal_projects(hermes_home=hermes_home)
+    except Exception as exc:
+        self_heal = {"error": str(exc)}
     _update_state(hermes_home, last_lint_requested_at=current)
-    return get_runner(hermes_home).submit("lint", params={"all_cores": True, "use_llm": False})
+    job = get_runner(hermes_home).submit("lint", params={"all_cores": True, "use_llm": False})
+    if isinstance(job, dict) and self_heal:
+        job["self_heal"] = {
+            slug: (item.get("status") if isinstance(item, dict) else None)
+            for slug, item in self_heal.items()
+        }
+    return job
 
 
 _WATCHDOGS: set[str] = set()

@@ -191,7 +191,16 @@ export const ruOverrides = {
     lintFixIndex: 'Синхронизировать INDEX.md',
     lintUseLlm: 'LLM-проверка противоречий',
     lintClean: 'Проблем не найдено.',
-    openNote: 'Открыть заметку'
+    openNote: 'Открыть заметку',
+    evolveButton: 'Эволюция графа',
+    evolveHint: 'Запустить безопасную эволюцию графа и очередь рискованных изменений на подтверждение',
+    pendingTitle: 'Ожидают подтверждения',
+    pendingEmpty: 'Ожидающих предложений нет.',
+    pendingApprove: 'Принять',
+    pendingReject: 'Отклонить',
+    pendingReason: 'Причина',
+    pendingTargets: 'Пути',
+    pendingPreview: 'Превью'
   },
   simplifiedAgents: simplifiedAgentsCopy['ru'],
   gatewayGroupOpen: {
@@ -3100,6 +3109,14 @@ export const ruOverrides = {
         'archive-lint': {
           syntax: '/archive lint',
           description: 'Ревизия графа Архива: битые ссылки, сироты, дубли, устаревшая архитектура'
+        },
+        'archive-evolve': {
+          syntax: '/archive evolve',
+          description: 'Безопасная эволюция графа и очередь рискованных изменений на подтверждение'
+        },
+        'archive-pending': {
+          syntax: '/archive pending',
+          description: 'Просмотр и подтверждение/отклонение ожидающих предложений графа'
         },
         'archive-scan-force': {
           syntax: '/archive scan --force',

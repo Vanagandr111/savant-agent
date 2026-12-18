@@ -769,6 +769,11 @@ class ArchiveVault:
             str(architecture_path) if architecture_path is not None else meta.get("architecture") or self.registry_rows().get(slug, {}).get("architecture") or ""
         )
         rows: list[tuple[str, str, str, str, str]] = []
+        access_map: dict[str, int] = {}
+        try:
+            access_map = self.index.access_counts()
+        except Exception:
+            access_map = {}
         for path in sorted(core.rglob("*.md")):
             rel_in_core = path.relative_to(core).as_posix()
             if rel_in_core in ("INDEX.md", "LOG.md"):
@@ -787,6 +792,8 @@ class ArchiveVault:
             reviewed = fm.get("reviewed")
             reviewed_text = "true" if (isinstance(reviewed, bool) and reviewed) or str(reviewed).lower() in ("true", "1", "yes") else "false"
             rows.append((rel_in_core, title, note_type, tags_text, reviewed_text))
+        # Soft usage tie-breaker: heavily read notes rise first; ties stay alphabetical.
+        rows.sort(key=lambda item: (-int(access_map.get(f"{CORES_DIR}/{slug}/{item[0]}", 0) or 0), item[0]))
         count = int(notes_count) if notes_count is not None else len(rows)
 
         def render(updated: str) -> str:

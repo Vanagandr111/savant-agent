@@ -318,6 +318,27 @@ export interface ArchiveLintReport {
   report_path?: string
 }
 
+export interface ArchivePendingProposal {
+  id: string
+  kind: string
+  core: string
+  target_paths: string[]
+  reason: string
+  preview_diff?: string
+  payload?: Record<string, unknown>
+  created_at?: string
+  status: 'pending' | 'approved' | 'rejected' | string
+  decided_at?: string
+}
+
+export interface ArchivePendingList {
+  ok: boolean
+  proposals: ArchivePendingProposal[]
+  count: number
+  pending_count?: number
+  path?: string
+}
+
 export interface ArchiveLibrarianStatus {
   ok: boolean
   jobs: ArchiveLibrarianJob[]
@@ -354,6 +375,33 @@ export function postLibrarianLint(body: {
     path: '/api/archive/librarian/lint',
     method: 'POST',
     body
+  })
+}
+
+export function postLibrarianEvolve(body: { core?: string; use_llm?: boolean } = {}): Promise<ArchiveLibrarianJob> {
+  return hermesApi<ArchiveLibrarianJob>({
+    ...scope(),
+    path: '/api/archive/librarian/evolve',
+    method: 'POST',
+    body
+  })
+}
+
+export function getLibrarianPending(params: { include_all?: boolean; core?: string } = {}): Promise<ArchivePendingList> {
+  return hermesApi<ArchivePendingList>({
+    ...scope(),
+    path: `/api/archive/librarian/pending${query({
+      include_all: params.include_all ? true : undefined,
+      core: params.core || ''
+    })}`
+  })
+}
+
+export function postPendingDecision(proposalId: string, action: 'approve' | 'reject'): Promise<Record<string, unknown>> {
+  return hermesApi<Record<string, unknown>>({
+    ...scope(),
+    path: `/api/archive/librarian/pending/${encodeURIComponent(proposalId)}/${action}`,
+    method: 'POST'
   })
 }
 

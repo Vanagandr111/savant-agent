@@ -64,6 +64,10 @@ def _relevant_notes(vault: ArchiveVault, query: str, slug: str) -> list[dict[str
             continue
         seen.add(path)
         notes.append(item)
+        try:
+            vault.index.touch_access(path)
+        except Exception:
+            pass
         if len(notes) >= PREFETCH_MAX_NOTES:
             break
     return notes

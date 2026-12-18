@@ -470,6 +470,8 @@ def get_note(instance: ArchiveVault, path: str) -> dict[str, Any]:
     meta, body = parse_frontmatter(text)
     instance.index.ensure_current()
     instance.index.update_note(rel)
+    with contextlib.suppress(Exception):
+        instance.index.touch_access(rel)
     outlinks = instance.index.outgoing_links(rel)
     incoming = instance.index.incoming_links(rel)
     meta_pairs = {m["path"]: m for m in instance.index.all_note_meta(include_system=True)}

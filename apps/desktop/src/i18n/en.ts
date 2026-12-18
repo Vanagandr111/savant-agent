@@ -205,7 +205,16 @@ export const en: Translations = {
     lintFixIndex: 'Sync INDEX.md',
     lintUseLlm: 'LLM contradiction pass',
     lintClean: 'No issues found.',
-    openNote: 'Open note'
+    openNote: 'Open note',
+    evolveButton: 'Evolve graph',
+    evolveHint: 'Run safe graph evolution and queue risky changes for approval',
+    pendingTitle: 'Pending approval',
+    pendingEmpty: 'No pending proposals.',
+    pendingApprove: 'Approve',
+    pendingReject: 'Reject',
+    pendingReason: 'Reason',
+    pendingTargets: 'Targets',
+    pendingPreview: 'Preview'
   },
   simplifiedAgents: simplifiedAgentsCopy['en'],
   externalOpenFailed: enExternalOpenFailed,
@@ -3989,6 +3998,14 @@ export const en: Translations = {
         'archive-lint': {
           syntax: '/archive lint',
           description: 'Run the Archive graph review: broken links, orphans, duplicates, stale architecture'
+        },
+        'archive-evolve': {
+          syntax: '/archive evolve',
+          description: 'Run safe graph evolution and queue risky changes as pending proposals'
+        },
+        'archive-pending': {
+          syntax: '/archive pending',
+          description: 'Review and approve or reject pending graph proposals'
         },
         'archive-scan-force': {
           syntax: '/archive scan --force',

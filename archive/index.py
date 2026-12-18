@@ -20,6 +20,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -108,7 +109,9 @@ class ArchiveIndex:
                     note_id TEXT,
                     source_session TEXT,
                     commit_sha TEXT,
-                    updated TEXT
+                    updated TEXT,
+                    access_count INTEGER NOT NULL DEFAULT 0,
+                    last_accessed_at REAL
                 );
                 CREATE TABLE IF NOT EXISTS links (
                     src_path TEXT NOT NULL,
@@ -134,6 +137,11 @@ class ArchiveIndex:
             if "auto_generated" not in columns:
                 conn.execute("ALTER TABLE notes ADD COLUMN auto_generated INTEGER NOT NULL DEFAULT 0")
                 conn.commit()
+            if "access_count" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
+            if "last_accessed_at" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN last_accessed_at REAL")
+            conn.commit()
             self._conn = conn
         return self._conn
 
@@ -208,14 +216,19 @@ class ArchiveIndex:
 
     def _upsert_record(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
         rel = record["path"]
+        old = conn.execute(
+            "SELECT access_count, last_accessed_at FROM notes WHERE path = ?", (rel,)
+        ).fetchone()
+        access_count = int(old["access_count"] or 0) if old is not None else 0
+        last_accessed = old["last_accessed_at"] if old is not None else None
         conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel,))
         conn.execute("DELETE FROM links WHERE src_path = ?", (rel,))
         conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
         conn.execute(
             """
             INSERT INTO notes(path, core, type, title, tags, reviewed, auto_generated, mtime, hash,
-                              note_id, source_session, commit_sha, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              note_id, source_session, commit_sha, updated, access_count, last_accessed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rel,
@@ -231,6 +244,8 @@ class ArchiveIndex:
                 record["source_session"],
                 record["commit_sha"],
                 record["updated"],
+                access_count,
+                last_accessed,
             ),
         )
         conn.execute(
@@ -387,7 +402,8 @@ class ArchiveIndex:
             where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
             rows = conn.execute(
                 f"""
-                SELECT path, core, type, title, tags, reviewed, auto_generated, updated
+                SELECT path, core, type, title, tags, reviewed, auto_generated, updated,
+                       access_count, last_accessed_at, mtime
                 FROM notes {where} ORDER BY path
                 """
             ).fetchall()
@@ -401,6 +417,9 @@ class ArchiveIndex:
                 "reviewed": bool(row["reviewed"]),
                 "auto_generated": bool(row["auto_generated"]) if "auto_generated" in row.keys() else False,
                 "updated": row["updated"],
+                "access_count": int(row["access_count"] or 0) if "access_count" in row.keys() else 0,
+                "last_accessed_at": row["last_accessed_at"] if "last_accessed_at" in row.keys() else None,
+                "mtime": float(row["mtime"] or 0.0) if "mtime" in row.keys() else 0.0,
             }
             for row in rows
         ]
@@ -443,6 +462,33 @@ class ArchiveIndex:
             "mtime": row["mtime"],
             "updated": row["updated"],
         }
+
+    # -- usage feedback ----------------------------------------------------
+
+    def touch_access(self, rel: str, *, when: Optional[float] = None) -> bool:
+        """Increment access_count and last_accessed_at for one indexed note."""
+        try:
+            rel = note_rel_from_archive(rel)
+            if ".trash" in PurePosixPath(rel).parts:
+                return False
+            stamp = time.time() if when is None else float(when)
+            with self._lock:
+                conn = self._connect()
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE notes SET access_count = COALESCE(access_count, 0) + 1, "
+                        "last_accessed_at = ? WHERE path = ?",
+                        (stamp, rel),
+                    )
+                    return cur.rowcount > 0
+        except Exception:
+            return False
+
+    def access_counts(self) -> dict[str, int]:
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute("SELECT path, access_count FROM notes").fetchall()
+        return {str(row["path"]): int(row["access_count"] or 0) for row in rows}
 
     # -- link graph queries ------------------------------------------------
 
@@ -532,7 +578,7 @@ class ArchiveIndex:
             rows = conn.execute(
                 f"""
                 SELECT notes.path, notes.core, notes.type, notes.title, notes.tags,
-                       notes.reviewed,
+                       notes.reviewed, notes.access_count,
                        snippet(notes_fts, -1, '', '', '…', 16) AS snip,
                        bm25(notes_fts) AS rank
                 FROM notes_fts
@@ -551,6 +597,8 @@ class ArchiveIndex:
                 boost = 1.0
             elif row["core"] == CORE_DIR:
                 boost = 0.5
+            access_count = int(row["access_count"] or 0) if "access_count" in row.keys() else 0
+            boost += min(0.35, access_count * 0.03)
             snippet = " ".join(str(row["snip"] or "").split())
             results.append(
                 {
@@ -560,6 +608,7 @@ class ArchiveIndex:
                     "title": row["title"],
                     "tags": json.loads(row["tags"] or "[]"),
                     "reviewed": bool(row["reviewed"]),
+                    "access_count": access_count,
                     "snippet": snippet[:240],
                     "reason": "fts",
                     "score": round(base + boost, 6),

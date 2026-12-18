@@ -159,4 +159,13 @@ export interface ArchiveTranslations {
   lintUseLlm: string
   lintClean: string
   openNote: string
+  evolveButton: string
+  evolveHint: string
+  pendingTitle: string
+  pendingEmpty: string
+  pendingApprove: string
+  pendingReject: string
+  pendingReason: string
+  pendingTargets: string
+  pendingPreview: string
 }

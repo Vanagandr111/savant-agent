@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from archive import librarian, ops, service, session_overlay
+from archive import evolve, librarian, ops, service, session_overlay
 from archive.vault import ArchiveVault, parse_frontmatter
 from hermes_cli.web_routers import archive as archive_router
 from persistence_assembly import open_persistence, profile_scope
@@ -513,9 +513,55 @@ def test_librarian_http_endpoints_queue_and_status(client, monkeypatch):
     assert submitted[-1]["kind"] == "lint" and submitted[-1]["params"]["fix_index"] is True
     assert submitted[-1]["params"]["use_llm"] is True
 
+    evolved = client.post("/api/archive/librarian/evolve", json={"core": "alpha", "use_llm": True})
+    assert evolved.status_code == 200 and evolved.json()["job_id"] == "job-evolve"
+    assert submitted[-1]["kind"] == "evolve" and submitted[-1]["params"]["use_llm"] is True
+
     status = client.get("/api/archive/librarian/status")
     assert status.status_code == 200
     data = status.json()
     assert data["ok"] and data["last_ingest"]["result"]["created"] == 1
     assert data["last_report"]["total_issues"] == 3
     assert client.get("/api/archive/librarian/status", params={"core": "alpha"}).status_code == 200
+
+
+def test_pending_proposals_http_list_approve_reject(client, vault):
+    approve_prop = evolve.propose(
+        vault,
+        "split_core",
+        "alpha",
+        ["cores/alpha/INDEX.md"],
+        "oversized core recommendation",
+        preview_diff="split core",
+        payload={"notes": 70},
+    )
+    reject_prop = evolve.propose(
+        vault,
+        "split_core",
+        "beta",
+        ["cores/beta/INDEX.md"],
+        "second recommendation",
+        preview_diff="keep as is",
+        payload={"notes": 65},
+    )
+    listing = client.get("/api/archive/librarian/pending")
+    assert listing.status_code == 200
+    data = listing.json()
+    assert data["ok"] and data["count"] == 2
+    ids = {item["id"] for item in data["proposals"]}
+    assert {approve_prop["id"], reject_prop["id"]} == ids
+
+    approved = client.post(f"/api/archive/librarian/pending/{approve_prop['id']}/approve")
+    assert approved.status_code == 200
+    assert approved.json()["ok"] and approved.json()["status"] == "approved"
+    rejected = client.post(f"/api/archive/librarian/pending/{reject_prop['id']}/reject")
+    assert rejected.status_code == 200
+    assert rejected.json()["ok"] and rejected.json()["status"] == "rejected"
+    assert client.get("/api/archive/librarian/pending").json()["count"] == 0
+    all_items = client.get("/api/archive/librarian/pending", params={"include_all": True}).json()
+    assert {item["id"]: item["status"] for item in all_items["proposals"]} == {
+        approve_prop["id"]: "approved",
+        reject_prop["id"]: "rejected",
+    }
+    missing = client.post("/api/archive/librarian/pending/p_missing/approve")
+    assert missing.status_code == 404

@@ -22,14 +22,18 @@ import {
   type ArchiveLintIssue,
   type ArchiveLintReport,
   type ArchiveLogs,
+  type ArchivePendingProposal,
   type ArchiveScanJob,
   getArchiveAudit,
   getArchiveLogs,
   getArchiveScanStatus,
+  getLibrarianPending,
   getLibrarianStatus,
   postArchiveScan,
+  postLibrarianEvolve,
   postLibrarianIngest,
-  postLibrarianLint
+  postLibrarianLint,
+  postPendingDecision
 } from './api'
 
 interface ArchiveAuditPanelProps {
@@ -157,6 +161,7 @@ export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: A
 
   // ── Librarian jobs/report ─────────────────────────────────────────────────
   const [libStatus, setLibStatus] = useState<ArchiveLibrarianStatus | null>(null)
+  const [pending, setPending] = useState<ArchivePendingProposal[]>([])
   const [libError, setLibError] = useState('')
   const [libBusy, setLibBusy] = useState('')
   const [fixIndex, setFixIndex] = useState(false)
@@ -171,13 +176,25 @@ export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: A
       .catch(reason => setLibError(`${copy.errorPrefix}: ${errorText(reason)}`))
   }, [copy.errorPrefix, focusCore])
 
+  const loadPending = useCallback(() => {
+    return getLibrarianPending({ core: focusCore || undefined })
+      .then(result => setPending(result.proposals || []))
+      .catch(reason => setLibError(`${copy.errorPrefix}: ${errorText(reason)}`))
+  }, [copy.errorPrefix, focusCore])
+
   useEffect(() => {
     void loadLibrarian()
-  }, [loadLibrarian])
+    void loadPending()
+  }, [loadLibrarian, loadPending])
 
   const libActive = [...(libStatus?.jobs || [])].some(
     item => item.status === 'queued' || item.status === 'running'
   )
+  useEffect(() => {
+    if (!libActive) {
+      void loadPending()
+    }
+  }, [libActive, loadPending])
   useEffect(() => {
     if (!libActive) {
       return
@@ -220,6 +237,38 @@ export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: A
       }
     } catch (reason) {
       setLibError(`${copy.errorPrefix}: ${errorText(reason)}`)
+    } finally {
+      setLibBusy('')
+    }
+  }
+
+  const triggerEvolve = async () => {
+    if (libBusy) return
+    setLibBusy('evolve')
+    setLibError('')
+    try {
+      const started = await postLibrarianEvolve({ core: focusCore || undefined, use_llm: useLlm })
+      if (started.ok) {
+        await loadLibrarian()
+      }
+    } catch (reason) {
+      setLibError(`${copy.errorPrefix}: ${errorText(reason)}`)
+    } finally {
+      setLibBusy('')
+    }
+  }
+
+  const decidePending = async (proposalId: string, action: 'approve' | 'reject') => {
+    if (libBusy) return
+    setLibBusy(`${action}:${proposalId}`)
+    setLibError('')
+    try {
+      await postPendingDecision(proposalId, action)
+      await Promise.all([loadPending(), loadLibrarian()])
+      onScanned?.()
+    } catch (reason) {
+      setLibError(`${copy.errorPrefix}: ${errorText(reason)}`)
+      await loadPending()
     } finally {
       setLibBusy('')
     }
@@ -362,6 +411,16 @@ export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: A
               {libBusy === 'lint' ? copy.librarianRunning : copy.lintButton}
             </button>
           </Tip>
+          <Tip label={copy.evolveHint} side='top'>
+            <button
+              className='archive-btn'
+              disabled={libBusy === 'evolve'}
+              onClick={() => void triggerEvolve()}
+              type='button'
+            >
+              {libBusy === 'evolve' ? copy.librarianRunning : copy.evolveButton}
+            </button>
+          </Tip>
           <label className='archive-check'>
             <input checked={fixIndex} onChange={event => setFixIndex(event.target.checked)} type='checkbox' />
             {copy.lintFixIndex}
@@ -434,6 +493,70 @@ export function ArchiveAuditPanel({ cores, focusCore, onScanned, onOpenPath }: A
           {report.report_path && <div className='archive-muted'>{report.report_path}</div>}
         </section>
       )}
+
+      {/* ── Pending approval proposals ── */}
+      <section className='archive-block' data-slot='archive-pending'>
+        <h3>
+          {copy.pendingTitle} <em>{pending.length}</em>
+        </h3>
+        {pending.length === 0 ? (
+          <div className='archive-muted'>{copy.pendingEmpty}</div>
+        ) : (
+          <ul className='archive-pending-list'>
+            {pending.map(proposal => (
+              <li className='archive-pending-item' key={proposal.id}>
+                <div className='archive-pending-head'>
+                  <strong>{proposal.kind}</strong>
+                  <span className='archive-chip'>{proposal.core}</span>
+                  <code>{proposal.id}</code>
+                </div>
+                <div>
+                  <span className='archive-muted'>{copy.pendingReason}: </span>
+                  {proposal.reason}
+                </div>
+                <div className='archive-pending-paths'>
+                  <span className='archive-muted'>{copy.pendingTargets}: </span>
+                  {(proposal.target_paths || []).map(path => (
+                    <button
+                      className='archive-link-btn'
+                      key={path}
+                      onClick={() => onOpenPath?.(path)}
+                      title={copy.openNote}
+                      type='button'
+                    >
+                      {path}
+                    </button>
+                  ))}
+                </div>
+                {proposal.preview_diff && (
+                  <pre className='archive-pending-preview'>
+                    <span className='archive-muted'>{copy.pendingPreview}: </span>
+                    {proposal.preview_diff}
+                  </pre>
+                )}
+                <div className='archive-pending-actions'>
+                  <button
+                    className='archive-btn is-small is-primary'
+                    disabled={libBusy === `approve:${proposal.id}`}
+                    onClick={() => void decidePending(proposal.id, 'approve')}
+                    type='button'
+                  >
+                    {copy.pendingApprove}
+                  </button>
+                  <button
+                    className='archive-btn is-small'
+                    disabled={libBusy === `reject:${proposal.id}`}
+                    onClick={() => void decidePending(proposal.id, 'reject')}
+                    type='button'
+                  >
+                    {copy.pendingReject}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {/* ── Operation log ── */}
       <section className='archive-block'>

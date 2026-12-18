@@ -18,7 +18,9 @@ HELP_TEXT = """Archive commands:
   /archive ingest [slug|session_id]   — Librarian ingest: compile session/raw into knowledge cards
   /archive lint [slug|--all] [--fix-index] [--llm] — graph review: broken links, orphans, duplicates, stale architecture
   /archive save <title>               — file back the last assistant answer into the active core
-  /archive fileback <title>           — alias for /archive save"""
+  /archive fileback <title>           — alias for /archive save
+  /archive evolve [slug|--all]        — safe graph evolution (self-heal, orphan links, cross-core patterns) + pending proposals
+  /archive pending [list | approve <id|all> | reject <id|all>] — review pending graph proposals"""
 
 STAGE4_MESSAGE = "Archive {subcommand} is available in Stage 4 (Librarian)."
 
@@ -388,6 +390,95 @@ def run_save_command(
     )
 
 
+def run_evolve_command(
+    tokens: list[str],
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> str:
+    scope = "all"
+    positionals: list[str] = []
+    for token in tokens:
+        if token == "--all":
+            scope = "all"
+        elif token.startswith("--"):
+            return f"Unknown option: {token}"
+        else:
+            positionals.append(token)
+    if len(positionals) > 1:
+        return "Usage: /archive evolve [slug|--all]"
+    if positionals:
+        try:
+            scope = validate_slug(positionals[0])
+        except ValueError as exc:
+            return f"Invalid core slug: {exc}"
+    result = librarian.run_evolve(scope, hermes_home=hermes_home, vault=vault)
+    if not result.get("ok"):
+        return f"Archive evolve failed: {result.get('error') or 'unknown error'}"
+    lines = [
+        f"Archive evolve: scope={result.get('scope')} linked={len(result.get('linked') or [])} "
+        f"promoted={len(result.get('promoted_patterns') or [])} "
+        f"proposals_new={len(result.get('proposals_created') or [])} pending={result.get('pending_count', 0)}"
+    ]
+    healed = [
+        f"{slug}:{item.get('status')}"
+        for slug, item in (result.get("self_heal") or {}).items()
+        if isinstance(item, dict) and item.get("changed")
+    ]
+    if healed:
+        lines.append(" self-heal: " + ", ".join(healed))
+    for item in (result.get("linked") or [])[:8]:
+        lines.append(f" - linked: {item.get('path')} -> {item.get('target')}")
+    for item in (result.get("promoted_patterns") or [])[:5]:
+        lines.append(f" - promoted: {item.get('path')}")
+    for proposal in (result.get("proposals_created") or [])[:8]:
+        lines.append(f" - proposal {proposal.get('id')}: {proposal.get('kind')} ({proposal.get('reason')})")
+    return "\n".join(lines)
+
+
+def run_pending_command(
+    tokens: list[str],
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[ArchiveVault] = None,
+) -> str:
+    args = [str(token) for token in tokens if str(token).strip()]
+    action = args[0].lower() if args else "list"
+    instance = _vault(hermes_home, vault)
+    if action == "list":
+        include_all = "--all" in args[1:]
+        data = librarian.list_pending(include_all=include_all, hermes_home=hermes_home, vault=instance)
+        proposals = data.get("proposals") or []
+        lines = [f"Archive pending: {len(proposals)}" + (" (all)" if include_all else " pending")]
+        if not proposals:
+            lines.append("No pending proposals.")
+        for item in proposals[:20]:
+            paths = ", ".join(str(p) for p in (item.get("target_paths") or [])[:4])
+            lines.append(
+                f" - {item.get('id')} [{item.get('status')}] {item.get('kind')} core={item.get('core')} "
+                f"targets={paths} reason={item.get('reason')}"
+            )
+        return "\n".join(lines)
+    if action not in {"approve", "reject"}:
+        return "Usage: /archive pending [list | approve <id|all> | reject <id|all>]"
+    if len(args) < 2:
+        return f"Usage: /archive pending {action} <id|all>"
+    target_id = args[1]
+    if target_id == "all":
+        data = librarian.decide_pending("all", action, hermes_home=hermes_home, vault=instance)
+        if not data.get("ok"):
+            return f"Archive pending {action} failed: {data.get('error') or 'unknown error'}"
+        results = data.get("results") or []
+        lines = [f"Archive pending {action}: count={len(results)}"]
+        for item in results:
+            lines.append(f" - {item.get('id')}: {'ok' if item.get('ok') else 'error: ' + str(item.get('error'))}")
+        return "\n".join(lines)
+    data = librarian.decide_pending(target_id, action, hermes_home=hermes_home, vault=instance)
+    if not data.get("ok"):
+        return f"Archive pending {action} failed: {data.get('error') or data.get('status') or 'unknown error'}"
+    return f"Archive pending {action}: {data.get('id')} -> {data.get('status')}"
+
+
 def run_archive_command(
     args: str = "",
     *,
@@ -455,4 +546,8 @@ def run_archive_command(
             hermes_home=hermes_home,
             vault=vault,
         )
+    if subcommand == "evolve":
+        return run_evolve_command(rest, hermes_home=hermes_home, vault=vault)
+    if subcommand == "pending":
+        return run_pending_command(rest, hermes_home=hermes_home, vault=vault)
     return f"Unknown /archive subcommand: {subcommand}\n{HELP_TEXT}"

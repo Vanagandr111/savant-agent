@@ -184,6 +184,11 @@ def archive_read(
         end = min(total, max(start, int(end_line)), start + MAX_READ_LINES - 1)
     selected = lines[start - 1 : end] if total else []
     truncated = end < total or start_line is None and total > MAX_READ_LINES
+    try:
+        instance.index.ensure_current()
+        instance.index.touch_access(rel)
+    except Exception:
+        pass
     return {
         "ok": True,
         "path": rel,

@@ -1484,3 +1484,41 @@
 .archive-link-btn:hover {
   color: var(--ui-accent-primary, #2563eb);
 }
+
+.archive-pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.archive-pending-item {
+  background: var(--ui-bg-elevated);
+  border: 1px solid var(--ui-stroke-tertiary);
+  border-radius: var(--archive-radius, 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+}
+
+.archive-pending-head,
+.archive-pending-actions,
+.archive-pending-paths {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.archive-pending-preview {
+  background: var(--ui-bg-secondary);
+  border-radius: 4px;
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+}
