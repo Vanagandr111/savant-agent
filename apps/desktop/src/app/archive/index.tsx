@@ -207,15 +207,17 @@ export function ArchiveView() {
               <button className='archive-btn' onClick={() => openPath('')} type='button'>
                 + {copy.newNote}
               </button>
-              <button
-                aria-pressed={railCollapsed}
-                className='archive-btn'
-                onClick={() => setRailCollapsed(value => !value)}
-                title={railCollapsed ? copy.expandTree : copy.collapseTree}
-                type='button'
-              >
-                {railCollapsed ? '»' : '«'} {copy.tree}
-              </button>
+              <Tip label={railCollapsed ? copy.expandTree : copy.collapseTree} side='top'>
+                <button
+                  aria-label={railCollapsed ? copy.expandTree : copy.collapseTree}
+                  aria-pressed={railCollapsed}
+                  className='archive-btn'
+                  onClick={() => setRailCollapsed(value => !value)}
+                  type='button'
+                >
+                  {railCollapsed ? '»' : '«'} {copy.tree}
+                </button>
+              </Tip>
             </div>
             <div
               className={`archive-graph-grid archive-view-${view} ${railCollapsed ? 'is-rail-collapsed' : ''}`}
@@ -225,15 +227,16 @@ export function ArchiveView() {
                   <div className='archive-rail-head'>
                     <span>{copy.tree}</span>
                     <em>{tree?.archive_root ?? ''}</em>
-                    <button
-                      aria-label={copy.newNote}
-                      className='archive-btn is-small'
-                      onClick={() => openPath('')}
-                      title={copy.newNote}
-                      type='button'
-                    >
-                      + {copy.newNote}
-                    </button>
+                    <Tip label={copy.newNote} side='top'>
+                      <button
+                        aria-label={copy.newNote}
+                        className='archive-btn is-small'
+                        onClick={() => openPath('')}
+                        type='button'
+                      >
+                        + {copy.newNote}
+                      </button>
+                    </Tip>
                   </div>
                   {loading && !tree && <div className='archive-panel-empty'>{copy.loading}</div>}
                   {tree && <ArchiveTree tree={tree} selectedPath={selectedPath} onOpen={openPath} />}

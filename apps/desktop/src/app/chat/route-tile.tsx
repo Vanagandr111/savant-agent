@@ -26,6 +26,7 @@ import { $portalShell, usePortalShell } from '@/store/shell-variant'
 import { connectionsCopy } from '../capabilities/connectors/redesign/connections-copy'
 import { RouteTileContext } from '../overlays/overlay-view'
 import {
+  ArchiveView,
   ArtifactsView,
   CapabilitiesView,
   ConnectionsView,
@@ -37,6 +38,7 @@ import {
 } from '../page-views'
 import {
   $routesVersion,
+  ARCHIVE_ROUTE,
   ARTIFACTS_ROUTE,
   CAPABILITIES_ROUTE,
   CONNECTIONS_ROUTE,
@@ -90,7 +92,8 @@ const BUILTIN_PAGES: Record<string, BuiltinPage> = {
     render: () => <SettingsView onClose={() => closeRouteTile(SETTINGS_ROUTE)} />,
     title: 'Settings',
     label: t => t.commandCenter.settings
-  }
+  },
+  [ARCHIVE_ROUTE]: { render: () => <ArchiveView />, title: 'Archive', label: t => t.sidebar.nav.archive }
 }
 
 /** Humanize a route path into a tab title: `/my-atlas` → `My Atlas`. */

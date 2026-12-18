@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from archive import ops, service, session_overlay, sessions
+from archive import librarian, ops, service, session_overlay
 from archive.vault import ArchiveVault, parse_frontmatter
 from hermes_cli.web_routers import archive as archive_router
 from persistence_assembly import open_persistence, profile_scope
@@ -337,14 +337,14 @@ def test_sessions_overlay_and_memory_audit_read_only(tmp_path, monkeypatch, vaul
         )
     finally:
         store.close()
-    overlay = sessions.build_overlay(hermes_home=home)
+    overlay = session_overlay.build_overlay(hermes_home=home)
     assert overlay["ok"] and overlay["session_count"] == 1
     assert overlay["recent_sessions"][0]["id"] == "sess-a"
     assert overlay["subjects"] and any(item["slug"] == "parser" for item in overlay["subjects"])
     assert overlay["days"] and overlay["days"][0]["session_count"] == 1
     # Reading the session overlay must never create Markdown notes in the Archive.
     assert list(vault.root.glob("cores/**/*.md")) or True
-    audit = sessions.build_audit(hermes_home=home)
+    audit = session_overlay.build_audit(hermes_home=home)
     assert audit["ok"] and audit["memory_count"] == 2 and audit["user_count"] == 1
     assert audit["memory"] == ["memory entry one", "memory entry two"]
     assert isinstance(audit["pending"], list)
@@ -478,3 +478,44 @@ def test_session_overlay_details_and_audit_integration(tmp_path, monkeypatch):
     assert integration["memory_provider"]
     assert isinstance(integration["active_cores"], list)
     assert {"cores_count", "notes_total", "links_total"} <= set(integration)
+
+
+def test_librarian_http_endpoints_queue_and_status(client, monkeypatch):
+    """POST ingest/lint return job_id immediately; status exposes jobs + last report."""
+    submitted: list[dict] = []
+
+    class FakeRunner:
+        def submit(self, kind, *, core=None, session_id=None, params=None, **kwargs):
+            submitted.append({"kind": kind, "core": core, "session_id": session_id, "params": params or {}})
+            return {"ok": True, "job_id": f"job-{kind}", "kind": kind, "status": "queued", "core": core}
+
+        def status(self, *, core=None):
+            return {
+                "ok": True,
+                "jobs": [{"job_id": "job-ingest", "kind": "ingest", "status": "done", "core": "alpha"}],
+                "active": [],
+                "active_count": 0,
+                "last_ingest": {"job_id": "job-ingest", "kind": "ingest", "status": "done", "result": {"created": 1, "updated": 2}},
+                "last_lint": None,
+                "last_report": {"total_issues": 3, "core": "alpha", "issues": [{"type": "broken_link", "path": "cores/alpha/wiki/entities/a.md"}]},
+            }
+
+    monkeypatch.setattr(librarian, "get_runner", lambda *_a, **_kw: FakeRunner())
+
+    ingest = client.post("/api/archive/librarian/ingest", json={"core": "alpha", "session_id": "sess-1"})
+    assert ingest.status_code == 200
+    body = ingest.json()
+    assert body["ok"] and body["job_id"] == "job-ingest" and body["status"] == "queued"
+    assert submitted[-1]["kind"] == "ingest" and submitted[-1]["core"] == "alpha" and submitted[-1]["session_id"] == "sess-1"
+
+    lint = client.post("/api/archive/librarian/lint", json={"core": "alpha", "fix_index": True, "use_llm": True})
+    assert lint.status_code == 200 and lint.json()["job_id"] == "job-lint"
+    assert submitted[-1]["kind"] == "lint" and submitted[-1]["params"]["fix_index"] is True
+    assert submitted[-1]["params"]["use_llm"] is True
+
+    status = client.get("/api/archive/librarian/status")
+    assert status.status_code == 200
+    data = status.json()
+    assert data["ok"] and data["last_ingest"]["result"]["created"] == 1
+    assert data["last_report"]["total_issues"] == 3
+    assert client.get("/api/archive/librarian/status", params={"core": "alpha"}).status_code == 200
