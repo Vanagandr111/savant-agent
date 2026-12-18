@@ -1,410 +1,399 @@
 /**
- * Native Archive workspace — local Obsidian-style memory graph, Markdown
- * editor, virtual session overlay, memory audit, librarian LOG viewer/trash
- * and project scan. Native Savant React/TS + CSS tokens.
+ * Native Archive workspace — Canvas link graph + Markdown editor, the virtual
+ * Sessions & days layer and the Audit & Librarian panel behind three
+ * sub-tabs, with a global search and the project-scan action in the header.
  *
- * Graph/editor/trash and session-overlay/audit interaction patterns adapt
- * brain-graph (MIT, PIR8-Software/hermes-brain-graph) and hermes-memory-wiki
- * (MIT, NousResearch); implementation and API are native to Savant.
+ * Graph/editor interaction patterns adapt brain-graph (MIT,
+ * PIR8-Software/hermes-brain-graph) and the session overlay / memory audit
+ * hermes-memory-wiki (MIT, NousResearch); the implementation and API are
+ * native to Savant.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Tip } from '@/components/ui/tooltip'
+import { useI18n } from '@/i18n'
+
+import { PageSearchShell } from '../page-search-shell'
 
 import {
   type ArchiveGraph,
-  type ArchiveNote,
-  type ArchiveScanJob,
+  type ArchiveSearchResult,
+  type ArchiveTrashItem,
   type ArchiveTree,
+  type ArchiveTreeItem,
   getArchiveGraph,
-  getArchiveNote,
-  getArchiveScanStatus,
+  getArchiveTrash,
   getArchiveTree,
-  startArchiveScan
-} from '@/api/archive'
-import { useI18n } from '@/i18n'
-
-import { ArchiveNoteEditor, ArchiveNewNoteForm } from './editor'
-import { archiveCopy } from './copy'
-import { ArchiveGraphView } from './graph'
-import {
-  ArchiveAuditPanel,
-  ArchiveLibrarianPanel,
-  ArchiveScanStatus,
-  ArchiveSessionsPanel,
-  ArchiveTrashPanel,
-  ArchiveTreePanel
-} from './panels'
+  postArchiveRestore,
+  searchArchiveNotes
+} from './api'
+import { ArchiveAuditPanel } from './audit-panel'
+import { ArchiveGraphCanvas } from './graph-canvas'
+import type { GraphFilter } from './graph-model'
+import { ArchiveNoteEditor } from './note-editor'
+import { ArchiveSessionsPanel } from './sessions-panel'
 import './archive.css'
 
-type RightTab = 'note' | 'new' | 'sessions' | 'memory' | 'librarian' | 'trash'
+type ArchiveTab = 'graph' | 'sessions' | 'audit'
 
-function errText(error: unknown): string {
+const SEARCH_DEBOUNCE_MS = 260
+
+function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 export function ArchiveView() {
-  const { locale } = useI18n()
-  const copy = useMemo(() => archiveCopy(locale), [locale])
+  const { t } = useI18n()
+  const copy = t.archive
+  const [tab, setTab] = useState<ArchiveTab>('graph')
   const [graph, setGraph] = useState<ArchiveGraph | null>(null)
   const [tree, setTree] = useState<ArchiveTree | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [focusCore, setFocusCore] = useState('')
-  const [query, setQuery] = useState('')
-  const [debouncedQuery, setDebouncedQuery] = useState('')
-  const [tab, setTab] = useState<RightTab>('note')
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
-  const [note, setNote] = useState<ArchiveNote | null>(null)
-  const [trashKey, setTrashKey] = useState(0)
-
-  const [scanOpen, setScanOpen] = useState(false)
-  const [scanPath, setScanPath] = useState('')
-  const [scanSlug, setScanSlug] = useState('')
-  const [scanForce, setScanForce] = useState(false)
-  const [scanJob, setScanJob] = useState<ArchiveScanJob | null>(null)
-  const [scanBusy, setScanBusy] = useState(false)
-  const scanTimer = useRef<number | null>(null)
+  const [filter, setFilter] = useState<GraphFilter>({})
+  const [search, setSearch] = useState('')
+  const [results, setResults] = useState<ArchiveSearchResult['results']>([])
+  const [searching, setSearching] = useState(false)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [view, setView] = useState<'graph' | 'split' | 'editor'>('split')
+  const [railCollapsed, setRailCollapsed] = useState(false)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 220)
-    return () => window.clearTimeout(timer)
-  }, [query])
-
-  const loadGraph = useCallback(() => {
-    const request = focusCore
-      ? getArchiveGraph({ scope: 'core', core: focusCore, q: debouncedQuery })
-      : getArchiveGraph({ scope: 'all', q: debouncedQuery })
-    return request
-      .then(result => {
-        setGraph(result)
-        setError('')
-      })
-      .catch(err => setError(`${copy.errorPrefix}: ${errText(err)}`))
-  }, [copy.errorPrefix, debouncedQuery, focusCore])
-
-  const loadTree = useCallback(() => {
-    return getArchiveTree()
-      .then(setTree)
-      .catch(err => setError(`${copy.errorPrefix}: ${errText(err)}`))
-  }, [copy.errorPrefix])
-
-  const refreshAll = useCallback(() => {
+    let cancelled = false
     setLoading(true)
-    Promise.all([loadGraph(), loadTree()]).finally(() => setLoading(false))
-  }, [loadGraph, loadTree])
+    setError('')
+    Promise.all([
+      getArchiveGraph({ scope: 'all' }).catch(reason => {
+        if (!cancelled) {
+          setError(`${copy.errorPrefix}: ${errorText(reason)}`)
+        }
+        return null
+      }),
+      getArchiveTree().catch(() => null)
+    ]).then(([nextGraph, nextTree]) => {
+      if (cancelled) {
+        return
+      }
+      if (nextGraph) {
+        setGraph(nextGraph)
+      }
+      if (nextTree) {
+        setTree(nextTree)
+      }
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [copy.errorPrefix, refreshKey])
 
+  // Global search: one debounced query against every note's index.
   useEffect(() => {
-    setLoading(true)
-    loadGraph().finally(() => setLoading(false))
-  }, [loadGraph])
-
-  useEffect(() => {
-    loadTree()
-  }, [loadTree])
-
-  useEffect(() => {
-    if (!selectedPath) {
-      setNote(null)
+    const needle = search.trim()
+    if (!needle) {
+      setResults([])
+      setSearching(false)
       return
     }
-    getArchiveNote(selectedPath)
-      .then(result => setNote(result))
-      .catch(err => {
-        setError(`${copy.errorPrefix}: ${errText(err)}`)
-        setSelectedPath(null)
-        setNote(null)
-      })
-  }, [copy.errorPrefix, selectedPath, trashKey])
-
-  useEffect(() => {
-    if (!scanJob || (scanJob.status !== 'running' && scanJob.status !== 'queued')) return
-    const jobId = scanJob.job_id
-    scanTimer.current = window.setInterval(() => {
-      getArchiveScanStatus(jobId)
-        .then(status => {
-          setScanJob(status)
-          if (status.status === 'done' || status.status === 'error') {
-            if (scanTimer.current) window.clearInterval(scanTimer.current)
-            scanTimer.current = null
-            if (status.status === 'done' && status.result?.ok) {
-              refreshAll()
-            } else if (status.status === 'error' || status.result?.error) {
-              setError(`${copy.errorPrefix}: ${status.error || status.result?.error || copy.scanError}`)
-            }
-          }
+    setSearching(true)
+    const timer = window.setTimeout(() => {
+      searchArchiveNotes(needle, { limit: 12 })
+        .then(result => {
+          setResults(result.results ?? [])
         })
-        .catch(err => {
-          if (scanTimer.current) window.clearInterval(scanTimer.current)
-          scanTimer.current = null
-          setScanJob(prev => (prev ? { ...prev, status: 'error', error: errText(err) } : prev))
-        })
-    }, 650)
-    return () => {
-      if (scanTimer.current) window.clearInterval(scanTimer.current)
-      scanTimer.current = null
-    }
-  }, [copy.errorPrefix, copy.scanError, refreshAll, scanJob])
+        .catch(() => setResults([]))
+        .finally(() => setSearching(false))
+    }, SEARCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [search])
 
-  useEffect(() => () => {
-    if (scanTimer.current) window.clearInterval(scanTimer.current)
+  const openPath = useCallback((path: string) => {
+    setSelectedPath(path || null)
+    setTab('graph')
   }, [])
 
-  const openPath = (path: string) => {
-    if (!path) {
-      setSelectedPath(null)
-      setNote(null)
-      if (tab === 'note') setTab('note')
-      return
+  const refresh = useCallback(() => setRefreshKey(value => value + 1), [])
+
+  const tabs = useMemo(
+    () => [
+      { id: 'graph', label: copy.modeGraph, meta: graph ? graph.nodes.length : null },
+      { id: 'sessions', label: copy.modeSessions },
+      { id: 'audit', label: copy.modeAudit }
+    ],
+    [copy.modeAudit, copy.modeGraph, copy.modeSessions, graph]
+  )
+
+  const cores = graph?.cores ?? []
+  const showSearchResults = Boolean(search.trim())
+
+  return (
+    <PageSearchShell
+      activeTab={tab}
+      className='archive-page'
+      onSearchChange={setSearch}
+      onTabChange={id => setTab(id as ArchiveTab)}
+      pageDescription={copy.subtitle}
+      pageTitle={copy.title}
+      searchPlaceholder={copy.searchPlaceholder}
+      searchTrailingAction={
+        <div className='archive-header-actions'>
+          <Tip label={copy.refresh} side='top'>
+            <Button aria-label={copy.refresh} onClick={refresh} size='icon-compact' variant='ghost'>
+              ↻
+            </Button>
+          </Tip>
+          <Tip label={copy.scan} side='top'>
+            <Button data-slot='archive-scan-button' onClick={() => setTab('audit')} size='sm' variant='outline'>
+              {copy.scan}
+            </Button>
+          </Tip>
+        </div>
+      }
+      searchValue={search}
+      tabs={tabs}
+    >
+      <div className='archive-body' data-slot='archive-view'>
+        {error && (
+          <div className='archive-error' role='alert'>
+            {error}
+          </div>
+        )}
+
+        {showSearchResults && (
+          <div className='archive-search-results' data-slot='archive-search-results'>
+            <div className='archive-search-head'>
+              <span>{copy.searchPlaceholder}</span>
+              {!searching && <em>{results.length}</em>}
+            </div>
+            {searching && <div className='archive-panel-empty'>{copy.loading}</div>}
+            {!searching && results.length === 0 && <div className='archive-panel-empty'>{copy.noEntries}</div>}
+            {!searching &&
+              results.map(result => (
+                <button className='archive-link-row' key={result.path} onClick={() => openPath(result.path)} type='button'>
+                  <span>{result.title || result.path}</span>
+                  <code>{result.path}</code>
+                  {result.snippet && <p>{result.snippet}</p>}
+                </button>
+              ))}
+          </div>
+        )}
+
+        {tab === 'graph' && (
+          <>
+            <div className='archive-center-bar' data-slot='archive-view-switch'>
+              <div className='archive-segmented' role='tablist' aria-label={copy.modeGraph}>
+                {(
+                  [
+                    ['graph', copy.viewGraph],
+                    ['split', copy.viewSplit],
+                    ['editor', copy.viewEditor]
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    aria-pressed={view === key}
+                    className={view === key ? 'is-active' : undefined}
+                    key={key}
+                    onClick={() => setView(key)}
+                    role='tab'
+                    type='button'
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button className='archive-btn' onClick={() => openPath('')} type='button'>
+                + {copy.newNote}
+              </button>
+              <button
+                aria-pressed={railCollapsed}
+                className='archive-btn'
+                onClick={() => setRailCollapsed(value => !value)}
+                title={railCollapsed ? copy.expandTree : copy.collapseTree}
+                type='button'
+              >
+                {railCollapsed ? '»' : '«'} {copy.tree}
+              </button>
+            </div>
+            <div
+              className={`archive-graph-grid archive-view-${view} ${railCollapsed ? 'is-rail-collapsed' : ''}`}
+            >
+              {!railCollapsed && (
+                <aside className='archive-tree-rail' data-slot='archive-tree'>
+                  <div className='archive-rail-head'>
+                    <span>{copy.tree}</span>
+                    <em>{tree?.archive_root ?? ''}</em>
+                    <button
+                      aria-label={copy.newNote}
+                      className='archive-btn is-small'
+                      onClick={() => openPath('')}
+                      title={copy.newNote}
+                      type='button'
+                    >
+                      + {copy.newNote}
+                    </button>
+                  </div>
+                  {loading && !tree && <div className='archive-panel-empty'>{copy.loading}</div>}
+                  {tree && <ArchiveTree tree={tree} selectedPath={selectedPath} onOpen={openPath} />}
+                  <ArchiveTrash onRestore={openPath} />
+                </aside>
+              )}
+
+              {view !== 'editor' && (
+                <div className='archive-canvas-pane'>
+                  {loading && !graph ? (
+                    <div className='archive-panel-empty'>{copy.loading}</div>
+                  ) : graph ? (
+                    <ArchiveGraphCanvas
+                      cores={graph.cores}
+                      edges={graph.edges}
+                      filter={filter}
+                      nodes={graph.nodes}
+                      onFocusCore={core => setFilter(previous => ({ ...previous, core }))}
+                      onFilterChange={setFilter}
+                      onOpen={node => openPath(node.path)}
+                      onReset={() => setFilter({})}
+                      selectedId={selectedPath}
+                    />
+                  ) : null}
+                </div>
+              )}
+
+              {view !== 'graph' && (
+                <section className='archive-editor-pane'>
+                  <ArchiveNoteEditor
+                    cores={cores}
+                    onFocusCore={core => setFilter(previous => ({ ...previous, core }))}
+                    onNoteChanged={refresh}
+                    onOpenPath={openPath}
+                    path={selectedPath}
+                  />
+                </section>
+              )}
+            </div>
+          </>
+        )}
+
+        {tab === 'sessions' && <ArchiveSessionsPanel core={filter.core} />}
+
+        {tab === 'audit' && <ArchiveAuditPanel cores={cores} onScanned={refresh} />}
+      </div>
+    </PageSearchShell>
+  )
+}
+
+/** Vault file tree: folders collapse, notes open in the editor. */
+function ArchiveTree({
+  tree,
+  selectedPath,
+  onOpen
+}: {
+  tree: ArchiveTree
+  selectedPath: string | null
+  onOpen: (path: string) => void
+}) {
+  const { t } = useI18n()
+  const copy = t.archive
+
+  const branch = (item: ArchiveTreeItem, depth: number): ReactNode => {
+    if (item.kind === 'folder') {
+      return (
+        <details className='archive-tree-folder' key={item.id} open={depth < 1}>
+          <summary>
+            <span>{item.name}</span>
+            <em>{item.notes_count}</em>
+          </summary>
+          <div className='archive-tree-children'>{(item.children ?? []).map(child => branch(child, depth + 1))}</div>
+        </details>
+      )
     }
-    setSelectedPath(path)
-    setTab('note')
+    return (
+      <button
+        aria-current={selectedPath === item.path}
+        className={selectedPath === item.path ? 'archive-tree-note is-active' : 'archive-tree-note'}
+        key={item.id}
+        onClick={() => onOpen(item.path)}
+        type='button'
+      >
+        <span>{item.title || item.name}</span>
+        {item.reviewed && <i className='archive-dot is-reviewed' aria-hidden />}
+        {item.auto_generated && <i className='archive-dot is-auto' aria-hidden />}
+      </button>
+    )
   }
 
-  const focusOnCore = (core: string) => {
-    setFocusCore(core)
-  }
-
-  const activeCoreSlug = graph?.active_core?.slug || tree?.cores[0]?.slug || ''
-  const selectedCore = focusCore || activeCoreSlug
-  const selectedCoreMeta = graph?.cores.find(item => item.slug === selectedCore)
-  const coreOptions = useMemo(() => {
-    const items = [{ slug: '', label: copy.allCores }]
-    if (graph) {
-      items.push(...graph.cores.map(item => ({ slug: item.slug, label: item.name })))
-    }
-    return items
-  }, [copy.allCores, graph])
-
-  const openScan = () => {
-    const root = selectedCoreMeta?.root || selectedCoreMeta?.architecture?.replace(/[\\/]ARCHITECTURE\.md$/, '') || ''
-    setScanPath(root)
-    setScanSlug(focusCore || '')
-    setScanForce(false)
-    setScanJob(null)
-    setScanOpen(true)
-  }
-
-  const runScan = () => {
-    if (scanBusy) return
-    if (!scanPath.trim() && !scanSlug.trim()) {
-      setError(`${copy.errorPrefix}: ${copy.scanPathPlaceholder}`)
-      return
-    }
-    setScanBusy(true)
-    setError('')
-    startArchiveScan({
-      root_path: scanPath.trim() || undefined,
-      slug: scanSlug.trim() || undefined,
-      force: scanForce
-    })
-      .then(job => setScanJob(job))
-      .catch(err => setError(`${copy.errorPrefix}: ${errText(err)}`))
-      .finally(() => setScanBusy(false))
-  }
-
-  const handleSaved = (saved: ArchiveNote) => {
-    setNote(saved)
-    if (saved.path && saved.path !== selectedPath) setSelectedPath(saved.path)
-    loadGraph()
-    loadTree()
-  }
-
-  const handleRestored = (path: string) => {
-    setTrashKey(value => value + 1)
-    loadGraph()
-    loadTree()
-    if (path) openPath(path)
+  const empty = (tree.main?.children ?? []).length === 0 && tree.cores.length === 0
+  if (empty) {
+    return <div className='archive-panel-empty'>{copy.emptyTree}</div>
   }
 
   return (
-    <section className='archive-page' data-slot='archive-view'>
-      <header className='archive-header'>
-        <div className='archive-heading'>
-          <h1>{copy.title}</h1>
-          <p>{copy.subtitle}</p>
-        </div>
-        <div className='archive-toolbar'>
-          <input
-            aria-label={copy.searchPlaceholder}
-            className='archive-input archive-search'
-            onChange={event => setQuery(event.target.value)}
-            placeholder={copy.searchPlaceholder}
-            value={query}
-          />
-          <select
-            aria-label={copy.cores}
-            className='archive-input archive-core-select'
-            onChange={event => setFocusCore(event.target.value)}
-            value={focusCore}
-          >
-            {coreOptions.map(item => (
-              <option key={item.slug || 'all'} value={item.slug}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <button className='archive-btn is-primary' data-slot='archive-scan-button' onClick={openScan} type='button'>
-            {copy.scan}
+    <div className='archive-tree'>
+      <details className='archive-tree-core' open>
+        <summary>
+          <span className='archive-core-dot' style={{ background: tree.main.color }} />
+          <span>{tree.main.name}</span>
+          <em>{tree.main.notes_count}</em>
+        </summary>
+        <div className='archive-tree-children'>{(tree.main.children ?? []).map(child => branch(child, 0))}</div>
+      </details>
+      {tree.cores.map(core => (
+        <details className='archive-tree-core' key={core.slug} open>
+          <summary>
+            <span className='archive-core-dot' style={{ background: core.color }} />
+            <span>{core.name}</span>
+            <em>{core.notes_count}</em>
+          </summary>
+          <div className='archive-tree-children'>{(core.children ?? []).map(child => branch(child, 0))}</div>
+        </details>
+      ))}
+    </div>
+  )
+}
+
+/** Trash: the vault's `.trash/`, restorable from the graph rail. */
+function ArchiveTrash({ onRestore }: { onRestore: (path: string) => void }) {
+  const { t } = useI18n()
+  const copy = t.archive
+  const [items, setItems] = useState<ArchiveTrashItem[] | null>(null)
+
+  const load = useCallback(() => {
+    getArchiveTrash()
+      .then(result => setItems(result.items ?? []))
+      .catch(() => setItems([]))
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const restore = (trashId: string) => {
+    postArchiveRestore(trashId)
+      .then(note => {
+        onRestore(note.path)
+        load()
+      })
+      .catch(() => undefined)
+  }
+
+  return (
+    <details className='archive-trash' data-slot='archive-trash'>
+      <summary>
+        <span>{copy.trash}</span>
+        <em>{items?.length ?? 0}</em>
+      </summary>
+      {items === null && <div className='archive-panel-empty'>{copy.loading}</div>}
+      {items?.length === 0 && <div className='archive-muted'>{copy.emptyTrash}</div>}
+      {items?.map(item => (
+        <div className='archive-trash-row' key={item.trash_id}>
+          <span>{item.title || item.path}</span>
+          <button className='archive-btn' onClick={() => restore(item.trash_id)} type='button'>
+            {copy.restore}
           </button>
-          <button className='archive-btn' onClick={refreshAll} title={copy.refresh} type='button'>
-            ↻
-          </button>
         </div>
-      </header>
-
-      {scanOpen && (
-        <div className='archive-scan-panel'>
-          <input
-            className='archive-input'
-            onChange={event => setScanPath(event.target.value)}
-            placeholder={copy.scanPathPlaceholder}
-            value={scanPath}
-          />
-          <input
-            className='archive-input archive-slug-input'
-            onChange={event => setScanSlug(event.target.value)}
-            placeholder={copy.slug}
-            value={scanSlug}
-          />
-          <label className='archive-check'>
-            <input checked={scanForce} onChange={event => setScanForce(event.target.checked)} type='checkbox' />
-            {copy.force}
-          </label>
-          <button className='archive-btn is-primary' disabled={scanBusy} onClick={runScan} type='button'>
-            {copy.scanStart}
-          </button>
-          <button className='archive-btn' onClick={() => setScanOpen(false)} type='button'>
-            {copy.scanCancel}
-          </button>
-          <ArchiveScanStatus copy={copy} job={scanJob} />
-        </div>
-      )}
-
-      {error && (
-        <div className='archive-error archive-banner' role='alert'>
-          {error}
-        </div>
-      )}
-
-      <div className='archive-layout'>
-        <aside className='archive-side archive-side-left'>
-          <div className='archive-side-head'>
-            <span>{copy.tree}</span>
-            <span className='archive-muted'>{tree?.archive_root || ''}</span>
-          </div>
-          <ArchiveTreePanel
-            copy={copy}
-            core={focusCore}
-            onFocusCore={focusCoreValue => focusOnCore(focusCoreValue === '_core' ? '' : focusCoreValue)}
-            onOpen={(path, core) => {
-              if (core) focusOnCore(core === '_core' ? '' : core)
-              openPath(path)
-            }}
-            selectedPath={selectedPath}
-            tree={tree}
-          />
-        </aside>
-
-        <main className='archive-main'>
-          {loading && !graph ? (
-            <div className='archive-panel-empty'>…</div>
-          ) : graph ? (
-            <ArchiveGraphView
-              copy={copy}
-              focusCore={focusCore}
-              graph={graph}
-              onFocusCore={core => focusOnCore(core)}
-              onSelect={(path, core) => {
-                if (core) focusOnCore(core)
-                openPath(path)
-              }}
-              selectedId={selectedPath}
-            />
-          ) : null}
-        </main>
-
-        <aside className='archive-side archive-side-right'>
-          <div className='archive-panel-tabs archive-right-tabs'>
-            <button
-              className={`archive-tab ${tab === 'note' ? 'is-active' : ''}`}
-              onClick={() => setTab('note')}
-              type='button'
-            >
-              {copy.note}
-            </button>
-            <button
-              className={`archive-tab ${tab === 'new' ? 'is-active' : ''}`}
-              onClick={() => setTab('new')}
-              type='button'
-            >
-              + {copy.newNote}
-            </button>
-            <button
-              className={`archive-tab ${tab === 'sessions' ? 'is-active' : ''}`}
-              onClick={() => setTab('sessions')}
-              type='button'
-            >
-              {copy.sessions}
-            </button>
-            <button
-              className={`archive-tab ${tab === 'memory' ? 'is-active' : ''}`}
-              onClick={() => setTab('memory')}
-              type='button'
-            >
-              {copy.memory}
-            </button>
-            <button
-              className={`archive-tab ${tab === 'librarian' ? 'is-active' : ''}`}
-              onClick={() => setTab('librarian')}
-              type='button'
-            >
-              {copy.librarian}
-            </button>
-            <button
-              className={`archive-tab ${tab === 'trash' ? 'is-active' : ''}`}
-              onClick={() => setTab('trash')}
-              type='button'
-            >
-              {copy.trash}
-            </button>
-          </div>
-          <div className='archive-side-body'>
-            {tab === 'note' && (
-              <ArchiveNoteEditor
-                copy={copy}
-                note={note}
-                onError={message => setError(message)}
-                onOpenPath={path => openPath(path)}
-                onSaved={handleSaved}
-              />
-            )}
-            {tab === 'new' && (
-              <ArchiveNewNoteForm
-                copy={copy}
-                cores={graph?.cores.map(item => item.slug) || ['_core']}
-                defaultCore={selectedCore || '_core'}
-                onCancel={() => setTab('note')}
-                onCreated={created => {
-                  handleSaved(created)
-                  setTab('note')
-                }}
-                onError={message => setError(message)}
-              />
-            )}
-            {tab === 'sessions' && <ArchiveSessionsPanel copy={copy} />}
-            {tab === 'memory' && <ArchiveAuditPanel copy={copy} />}
-            {tab === 'librarian' && <ArchiveLibrarianPanel copy={copy} core={selectedCore || '_core'} />}
-            {tab === 'trash' && (
-              <ArchiveTrashPanel
-                copy={copy}
-                onError={message => setError(message)}
-                onRestored={handleRestored}
-                refreshKey={trashKey}
-              />
-            )}
-          </div>
-        </aside>
-      </div>
-    </section>
+      ))}
+    </details>
   )
 }

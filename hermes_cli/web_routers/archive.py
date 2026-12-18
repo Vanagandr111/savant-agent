@@ -14,7 +14,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
-from archive import ops, sessions
+from archive import ops, session_overlay
 from archive.ops import ArchiveError
 from archive.resolve import resolve_active_core
 from hermes_cli.web_routers._common import destructive_profile, scoped_to_thread
@@ -343,39 +343,55 @@ async def api_archive_sessions_overview(
     subject_limit: int = 24,
     day_limit: int = 30,
     core: Optional[str] = None,
+    cwd: Optional[str] = None,
     profile: Optional[str] = None,
 ):
     """Сводка виртуального слоя: последние сессии, дни и темы (read-only)."""
 
     def _work():
-        data = sessions.build_overlay(
-            limit=limit, subject_limit=subject_limit, day_limit=day_limit
+        return session_overlay.build_overview(
+            limit=limit,
+            subject_limit=subject_limit,
+            day_limit=day_limit,
+            core=core,
+            cwd=cwd,
         )
-        return _filter_overlay_by_core(data, core) if core else data
 
     return await _run(profile, _work)
 
 
 @router.get("/api/archive/sessions/days/{date}")
-async def api_archive_sessions_day(date: str, profile: Optional[str] = None):
+async def api_archive_sessions_day(
+    date: str,
+    core: Optional[str] = None,
+    cwd: Optional[str] = None,
+    profile: Optional[str] = None,
+):
     def _work():
-        data = sessions.build_overlay(limit=200, subject_limit=100, day_limit=100)
-        for day in data.get("days", []):
-            if str(day.get("date")) == date:
-                return {"ok": True, "day": day}
-        raise ArchiveError(404, f"day not found: {date}")
+        try:
+            return session_overlay.get_day(date, core=core, cwd=cwd)
+        except ValueError as exc:
+            raise ArchiveError(400, str(exc)) from exc
+        except session_overlay.OverlayNotFound as exc:
+            raise ArchiveError(404, str(exc)) from exc
 
     return await _run(profile, _work)
 
 
 @router.get("/api/archive/sessions/subjects/{slug}")
-async def api_archive_sessions_subject(slug: str, profile: Optional[str] = None):
+async def api_archive_sessions_subject(
+    slug: str,
+    core: Optional[str] = None,
+    cwd: Optional[str] = None,
+    profile: Optional[str] = None,
+):
     def _work():
-        data = sessions.build_overlay(limit=200, subject_limit=100, day_limit=100)
-        for subject in data.get("subjects", []):
-            if str(subject.get("slug")) == slug:
-                return {"ok": True, "subject": subject}
-        raise ArchiveError(404, f"subject not found: {slug}")
+        try:
+            return session_overlay.get_subject(slug, core=core, cwd=cwd)
+        except ValueError as exc:
+            raise ArchiveError(400, str(exc)) from exc
+        except session_overlay.OverlayNotFound as exc:
+            raise ArchiveError(404, str(exc)) from exc
 
     return await _run(profile, _work)
 
@@ -388,7 +404,9 @@ async def api_archive_sessions(
     profile: Optional[str] = None,
 ):
     def _work():
-        return sessions.build_overlay(limit=limit, subject_limit=subject_limit, day_limit=day_limit)
+        return session_overlay.build_overview(
+            limit=limit, subject_limit=subject_limit, day_limit=day_limit
+        )
 
     return await _run(profile, _work)
 
@@ -396,6 +414,6 @@ async def api_archive_sessions(
 @router.get("/api/archive/audit")
 async def api_archive_audit(profile: Optional[str] = None):
     def _work():
-        return sessions.build_audit()
+        return session_overlay.build_audit()
 
     return await _run(profile, _work)

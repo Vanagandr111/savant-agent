@@ -158,6 +158,13 @@ export interface ArchiveSearchResult {
   }>
 }
 
+export interface ArchiveLinkSuggestion {
+  path: string
+  target: string
+  title: string
+  core: string
+}
+
 export interface ArchiveScanJob {
   ok: boolean
   job_id: string
@@ -205,7 +212,20 @@ export interface ArchiveSessionsOverlay {
     last_active: number
     preview: string
     message_count?: number
+    cwd?: string
   }>
+  filter?: { core: string | null; root: string }
+  info?: string
+}
+
+export interface ArchiveSessionDetail {
+  ok: boolean
+  date?: string
+  slug?: string
+  day?: ArchiveSessionsOverlay['days'][number]
+  subject?: ArchiveSessionsOverlay['subjects'][number]
+  session_ids: string[]
+  sessions?: ArchiveSessionsOverlay['recent_sessions']
 }
 
 export interface ArchiveAudit {
@@ -218,6 +238,21 @@ export interface ArchiveAudit {
   pending_count?: number
   memory_path?: string
   user_path?: string
+  integration?: {
+    memory_provider: string
+    vault_present: boolean
+    active_cores: Array<{
+      slug: string
+      name: string
+      root: string
+      notes: number
+      links: number
+      architecture?: string
+    }>
+    cores_count: number
+    notes_total: number
+    links_total: number
+  }
 }
 
 export interface ArchiveLogs {
@@ -377,7 +412,42 @@ export function getArchiveLogs(core = '_core', limit = 100): Promise<ArchiveLogs
 }
 
 export function getArchiveSessions(): Promise<ArchiveSessionsOverlay> {
-  return hermesApi<ArchiveSessionsOverlay>({ ...scope(), path: '/api/archive/sessions' })
+  return getArchiveSessionsOverview()
+}
+
+export function getArchiveSessionsOverview(
+  params: {
+    limit?: number
+    subject_limit?: number
+    day_limit?: number
+    core?: string
+    cwd?: string
+  } = {}
+): Promise<ArchiveSessionsOverlay> {
+  return hermesApi<ArchiveSessionsOverlay>({
+    ...scope(),
+    path: `/api/archive/sessions/overview${query(params)}`
+  })
+}
+
+export function getArchiveSessionDay(
+  date: string,
+  params: { core?: string; cwd?: string } = {}
+): Promise<ArchiveSessionDetail> {
+  return hermesApi<ArchiveSessionDetail>({
+    ...scope(),
+    path: `/api/archive/sessions/days/${encodeURIComponent(date)}${query(params)}`
+  })
+}
+
+export function getArchiveSessionSubject(
+  slug: string,
+  params: { core?: string; cwd?: string } = {}
+): Promise<ArchiveSessionDetail> {
+  return hermesApi<ArchiveSessionDetail>({
+    ...scope(),
+    path: `/api/archive/sessions/subjects/${encodeURIComponent(slug)}${query(params)}`
+  })
 }
 
 export function getArchiveAudit(): Promise<ArchiveAudit> {

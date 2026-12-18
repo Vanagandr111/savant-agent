@@ -104,6 +104,7 @@ import { buildSessionByAnyId, resolvePinnedSessions } from '../chat/sidebar/sess
 import { openSessionFromPicker, openSessionIntentFromModifiers } from '../open-session'
 import {
   AGENTS_ROUTE,
+  ARCHIVE_ROUTE,
   ARTIFACTS_ROUTE,
   CAPABILITIES_ROUTE,
   COMMAND_CENTER_ROUTE,
@@ -1039,10 +1040,17 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
           { action: 'nav.profiles', icon: Users, id: 'nav-profiles', label: t.profiles.title, run: go(PROFILES_ROUTE) },
           { action: 'nav.agents', icon: Cpu, id: 'nav-agents', label: t.agents.title, run: go(AGENTS_ROUTE) },
           {
+            icon: Archive,
+            id: 'nav-archive',
+            keywords: ['archive', 'vault', 'notes', 'graph', 'memory', 'заметки', 'архив'],
+            label: t.sidebar.nav.archive,
+            run: go(ARCHIVE_ROUTE)
+          },
+          {
             icon: Starmap,
             id: 'nav-starmap',
             keywords: ['star map', 'memory', 'memories', 'skills', 'graph', 'learning', 'constellation'],
-            label: t.starmap.title,
+            label: t.archive.legacyStarmap,
             run: go(STARMAP_ROUTE)
           }
         ]

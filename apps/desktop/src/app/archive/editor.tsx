@@ -1,22 +1,27 @@
 /**
- * Archive note editor + wikilink autocomplete + validated creation form.
- * Editor/wikilink UX patterns adapted from brain-graph (MIT,
- * PIR8-Software/hermes-brain-graph), native React/TS for Savant.
+ * Archive note editor: Markdown edit / split / preview, clickable [[wikilinks]],
+ * breadcrumb, reviewed toggle, autosave with dirty state and 409 conflict banner,
+ * wikilink autocomplete (arrows/Enter/Esc), rename/move with link rewrite,
+ * delete to trash, backlinks/outlinks, validated note creation.
+ *
+ * UX patterns adapted from brain-graph (MIT, PIR8-Software/hermes-brain-graph).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import {
+  type ArchiveLinkSuggestion,
   type ArchiveNote,
   completeArchiveLink,
   createArchiveNote,
   deleteArchiveNote,
+  getArchiveNote,
   moveArchiveNote,
+  resolveArchiveLink,
   saveArchiveNote,
   toggleArchiveReviewed
 } from '@/api/archive'
-
-import type { ArchiveCopy } from './copy'
+import type { ArchiveTranslations } from '@/i18n/types_archive'
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -28,6 +33,125 @@ function isConflict(error: unknown): boolean {
   return text.includes('409') || text.includes('conflict')
 }
 
+const WIKI_SOURCE = '\\[\\[([^\\[\\]|#]+)(?:#[^\\]|]+)?(?:\\|([^\\]]+))?\\]\\]'
+const INLINE_SOURCE = '(`[^`]+`|\\*\\*[^*]+\\*\\*|\\*[^*\\n]+\\*|\\[[^\\]]+\\]\\([^)]+\\))'
+const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
+
+function MarkdownPreview({
+  content,
+  onWikiClick,
+  copy
+}: {
+  content: string
+  onWikiClick: (target: string) => void
+  copy: ArchiveTranslations
+}) {
+  const lines = content.split(/\r?\n/)
+  const blocks: ReactNode[] = []
+  let i = 0
+  let key = 0
+
+  const renderInline = (text: string): ReactNode[] => {
+    const out: ReactNode[] = []
+    let cursor = 0
+    const regex = new RegExp(`${WIKI_SOURCE}|${INLINE_SOURCE}`, 'g')
+    let match: RegExpExecArray | null
+    while ((match = regex.exec(text)) !== null) {
+      if (match.index > cursor) out.push(text.slice(cursor, match.index))
+      if (match[1] !== undefined) {
+        const target = match[1].trim()
+        const alias = match[2] || target
+        out.push(
+          <button
+            className='archive-wikilink'
+            key={`w-${key++}`}
+            onClick={() => onWikiClick(target)}
+            title={`${copy.wikilinks}: ${target}`}
+            type='button'
+          >
+            {alias}
+          </button>
+        )
+      } else {
+        const token = match[0]
+        if (token.startsWith('`')) {
+          out.push(<code key={`c-${key++}`}>{token.slice(1, -1)}</code>)
+        } else if (token.startsWith('**')) {
+          out.push(<strong key={`b-${key++}`}>{token.slice(2, -2)}</strong>)
+        } else if (token.startsWith('*')) {
+          out.push(<em key={`i-${key++}`}>{token.slice(1, -1)}</em>)
+        } else {
+          const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)
+          if (link) {
+            out.push(
+              <a href={link[2]} key={`a-${key++}`} rel='noreferrer' target='_blank'>
+                {link[1]}
+              </a>
+            )
+          } else {
+            out.push(token)
+          }
+        }
+      }
+      cursor = match.index + match[0].length
+    }
+    if (cursor < text.length) out.push(text.slice(cursor))
+    return out
+  }
+
+  while (i < lines.length) {
+    const line = lines[i]
+    if (/^\s*```/.test(line)) {
+      const buf: string[] = []
+      i += 1
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        buf.push(lines[i])
+        i += 1
+      }
+      i += 1
+      blocks.push(
+        <pre className='archive-md-code' key={`pre-${key++}`}>
+          <code>{buf.join('\n')}</code>
+        </pre>
+      )
+      continue
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (heading) {
+      const Tag = HEADING_TAGS[Math.min(6, heading[1].length) - 1]
+      blocks.push(<Tag key={`h-${key++}`}>{renderInline(heading[2])}</Tag>)
+      i += 1
+      continue
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: ReactNode[] = []
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(<li key={`li-${key++}`}>{renderInline(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>)
+        i += 1
+      }
+      blocks.push(<ul key={`ul-${key++}`}>{items}</ul>)
+      continue
+    }
+    if (/^\s*>\s?/.test(line)) {
+      blocks.push(<blockquote key={`q-${key++}`}>{renderInline(line.replace(/^\s*>\s?/, ''))}</blockquote>)
+      i += 1
+      continue
+    }
+    if (line.trim() === '') {
+      i += 1
+      continue
+    }
+    blocks.push(<p key={`p-${key++}`}>{renderInline(line)}</p>)
+    i += 1
+  }
+
+  return (
+    <div className='archive-md-preview' data-slot='archive-preview'>
+      {blocks.length > 0 ? blocks : <div className='archive-muted'>{copy.noEntries}</div>}
+    </div>
+  )
+}
+
 export function ArchiveNoteEditor({
   note,
   copy,
@@ -36,7 +160,7 @@ export function ArchiveNoteEditor({
   onError
 }: {
   note: ArchiveNote | null
-  copy: ArchiveCopy
+  copy: ArchiveTranslations
   onSaved: (next: ArchiveNote) => void
   onOpenPath: (path: string) => void
   onError: (message: string) => void
@@ -48,11 +172,13 @@ export function ArchiveNoteEditor({
   const [rewriteLinks, setRewriteLinks] = useState(true)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [linkQuery, setLinkQuery] = useState<string | null>(null)
-  const [suggestions, setSuggestions] = useState<
-    Array<{ path: string; target: string; title: string; core: string }>
-  >([])
+  const [suggestions, setSuggestions] = useState<ArchiveLinkSuggestion[]>([])
+  const [activeSuggestion, setActiveSuggestion] = useState(0)
+  const [editorView, setEditorView] = useState<'edit' | 'split' | 'preview'>('split')
+  const [conflict, setConflict] = useState(false)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const statusTimer = useRef<number | null>(null)
+  const saveRef = useRef<(quiet?: boolean) => void>(() => {})
 
   useEffect(() => {
     setDraft(note?.content || '')
@@ -60,8 +186,9 @@ export function ArchiveNoteEditor({
     setConfirmDelete(false)
     setSuggestions([])
     setLinkQuery(null)
+    setActiveSuggestion(0)
     setStatus('')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setConflict(false)
   }, [note?.path, note?.version])
 
   useEffect(() => {
@@ -73,7 +200,10 @@ export function ArchiveNoteEditor({
     const timer = window.setTimeout(() => {
       completeArchiveLink(linkQuery, note?.core === '_core' ? undefined : note?.core)
         .then(result => {
-          if (!cancelled) setSuggestions((result.suggestions || []).slice(0, 10))
+          if (!cancelled) {
+            setSuggestions((result.suggestions || []).slice(0, 10))
+            setActiveSuggestion(0)
+          }
         })
         .catch(() => {
           if (!cancelled) setSuggestions([])
@@ -91,24 +221,68 @@ export function ArchiveNoteEditor({
 
   const dirty = Boolean(note && draft !== note.content)
 
-  const flash = (message: string) => {
+  const flash = useCallback((message: string) => {
     setStatus(message)
     if (statusTimer.current) window.clearTimeout(statusTimer.current)
     statusTimer.current = window.setTimeout(() => setStatus(''), 2400)
-  }
+  }, [])
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async (quiet = false) => {
     if (!note || saving) return
     setSaving(true)
-    setStatus(copy.saving)
+    if (!quiet) setStatus(copy.saving)
     try {
       const saved = await saveArchiveNote(note.path, draft, note.version)
+      setConflict(false)
       onSaved(saved)
       flash(copy.saved)
     } catch (error) {
-      const message = isConflict(error) ? copy.conflictHint : `${copy.errorPrefix}: ${errorText(error)}`
-      onError(message)
+      if (isConflict(error)) {
+        setConflict(true)
+        setStatus('')
+        return
+      }
+      onError(`${copy.errorPrefix}: ${errorText(error)}`)
       setStatus('')
+    } finally {
+      setSaving(false)
+    }
+  }, [copy.errorPrefix, copy.saving, copy.saved, draft, flash, note, onError, onSaved, saving])
+
+  saveRef.current = (quiet = true) => { void handleSave(quiet) }
+
+  useEffect(() => {
+    if (!note || !dirty || saving || conflict) return
+    const timer = window.setTimeout(() => {
+      saveRef.current(true)
+    }, 1600)
+    return () => window.clearTimeout(timer)
+  }, [conflict, dirty, draft, note?.path, saving])
+
+  const reloadNote = async () => {
+    if (!note) return
+    try {
+      const fresh = await getArchiveNote(note.path)
+      setConflict(false)
+      setDraft(fresh.content)
+      onSaved(fresh)
+      flash(copy.reload)
+    } catch (error) {
+      onError(`${copy.errorPrefix}: ${errorText(error)}`)
+    }
+  }
+
+  const overwriteNote = async () => {
+    if (!note) return
+    setSaving(true)
+    try {
+      const fresh = await getArchiveNote(note.path)
+      const saved = await saveArchiveNote(note.path, draft, fresh.version)
+      setConflict(false)
+      onSaved(saved)
+      flash(copy.overwrite)
+    } catch (error) {
+      onError(`${copy.errorPrefix}: ${errorText(error)}`)
     } finally {
       setSaving(false)
     }
@@ -156,79 +330,170 @@ export function ArchiveNoteEditor({
     const el = editorRef.current
     if (!el) return
     const head = draft.slice(0, el.selectionStart ?? draft.length)
-    const match = /\[\[([^\[\]\n|#]*)$/.exec(head)
+    const match = /\[\[([^[\]\n|#]*)$/.exec(head)
     setLinkQuery(match ? match[1] : null)
   }
 
-  const insertSuggestion = (suggestion: { target: string }) => {
+  const insertSuggestion = useCallback((suggestion: ArchiveLinkSuggestion) => {
     const el = editorRef.current
     const caret = el?.selectionStart ?? draft.length
     const head = draft.slice(0, caret)
     const tail = draft.slice(caret)
-    const match = /\[\[([^\[\]\n|#]*)$/.exec(head)
+    const match = /\[\[([^[\]\n|#]*)$/.exec(head)
     const start = match ? caret - match[0].length : caret
     const insert = `[[${suggestion.target}]]`
-    const next = draft.slice(0, start) + insert + tail
-    setDraft(next)
+    setDraft(draft.slice(0, start) + insert + tail)
     setSuggestions([])
     setLinkQuery(null)
+    setActiveSuggestion(0)
     window.setTimeout(() => {
       const nextCaret = start + insert.length
       editorRef.current?.focus()
       editorRef.current?.setSelectionRange(nextCaret, nextCaret)
     }, 0)
+  }, [draft])
+
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (linkQuery === null || suggestions.length === 0) return
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setActiveSuggestion(index => (index + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActiveSuggestion(index => (index - 1 + suggestions.length) % suggestions.length)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const item = suggestions[activeSuggestion] || suggestions[0]
+      if (item) insertSuggestion(item)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setSuggestions([])
+      setLinkQuery(null)
+    }
   }
+
+  const openWikiTarget = useCallback(async (target: string) => {
+    if (!note) return
+    try {
+      const result = await resolveArchiveLink(target, note.path)
+      if (result.resolved && result.path) onOpenPath(result.path)
+    } catch (error) {
+      onError(`${copy.errorPrefix}: ${errorText(error)}`)
+    }
+  }, [copy.errorPrefix, note, onError, onOpenPath])
+
+  const breadcrumbs = useMemo(() => {
+    if (!note) return []
+    return note.path.split('/').filter(Boolean)
+  }, [note])
 
   if (!note) {
     return <div className='archive-panel-empty'>{copy.emptyNote}</div>
   }
 
+  const textPane = (
+    <div className='archive-editor-field'>
+      <textarea
+        aria-label={copy.bodyField}
+        className='archive-textarea'
+        onChange={event => {
+          setDraft(event.target.value)
+          window.setTimeout(updateLinkQuery, 0)
+        }}
+        onClick={updateLinkQuery}
+        onKeyDown={onEditorKeyDown}
+        onKeyUp={updateLinkQuery}
+        ref={editorRef}
+        spellCheck={false}
+        value={draft}
+      />
+      {linkQuery !== null && suggestions.length > 0 && (
+        <div className='archive-link-suggest' data-slot='archive-link-suggest'>
+          <div className='archive-link-suggest-label'>{copy.wikilinks}</div>
+          {suggestions.map((item, index) => (
+            <button
+              className={`archive-link-suggest-item ${index === activeSuggestion ? 'is-active' : ''}`}
+              key={item.path}
+              onMouseDown={event => event.preventDefault()}
+              onMouseEnter={() => setActiveSuggestion(index)}
+              onClick={() => insertSuggestion(item)}
+              type='button'
+            >
+              <span>{item.title || item.target}</span>
+              <code>{item.target}</code>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className='archive-editor' data-slot='archive-note-editor'>
       <div className='archive-note-head'>
-        <div className='archive-note-meta'>
-          <span className='archive-chip'>{note.core}</span>
-          <span className='archive-chip'>{note.category}</span>
-          {note.reviewed && <span className='archive-chip is-reviewed'>{copy.reviewed}</span>}
+        <nav aria-label={copy.note} className='archive-breadcrumbs'>
+          {breadcrumbs.map((part, index) => (
+            <span key={`${part}-${index}`}>
+              {index > 0 && <i>/</i>}
+              <span className={index === breadcrumbs.length - 1 ? 'is-current' : ''}>{part}</span>
+            </span>
+          ))}
+        </nav>
+        <div className='archive-note-head-row'>
+          <div className='archive-note-meta'>
+            <span className='archive-chip'>{note.core}</span>
+            <span className='archive-chip'>{note.category}</span>
+            {note.reviewed && <span className='archive-chip is-reviewed'>{copy.reviewed}</span>}
+            {dirty && <span className='archive-dirty' data-slot='archive-dirty'>● {copy.unsaved}</span>}
+          </div>
+          <div aria-label={copy.note} className='archive-view-switch' role='tablist'>
+            {(['edit', 'split', 'preview'] as const).map(mode => (
+              <button
+                aria-selected={editorView === mode}
+                className={`archive-btn ${editorView === mode ? 'is-primary' : ''}`}
+                key={mode}
+                onClick={() => setEditorView(mode)}
+                role='tab'
+                type='button'
+              >
+                {mode === 'edit' ? copy.edit : mode === 'split' ? copy.split : copy.preview}
+              </button>
+            ))}
+          </div>
         </div>
         <div className='archive-note-title'>{note.title || note.path}</div>
-        <code className='archive-note-path'>{note.path}</code>
       </div>
-      <div className='archive-editor-body'>
-        <div className='archive-editor-field'>
-          <textarea
-            aria-label={copy.bodyField}
-            className='archive-textarea'
-            onChange={event => {
-              setDraft(event.target.value)
-              window.setTimeout(updateLinkQuery, 0)
-            }}
-            onKeyUp={updateLinkQuery}
-            onClick={updateLinkQuery}
-            ref={editorRef}
-            spellCheck={false}
-            value={draft}
-          />
-          {linkQuery !== null && suggestions.length > 0 && (
-            <div className='archive-link-suggest' data-slot='archive-link-suggest'>
-              <div className='archive-link-suggest-label'>{copy.wikilinks}</div>
-              {suggestions.map(item => (
-                <button
-                  className='archive-link-suggest-item'
-                  key={item.path}
-                  onMouseDown={event => event.preventDefault()}
-                  onClick={() => insertSuggestion(item)}
-                  type='button'
-                >
-                  <span>{item.title || item.target}</span>
-                  <code>{item.target}</code>
-                </button>
-              ))}
-            </div>
-          )}
+
+      {conflict && (
+        <div className='archive-conflict-banner' role='alert'>
+          <div>
+            <strong>{copy.conflictTitle}</strong> — {copy.conflictHint}
+          </div>
+          <div className='archive-conflict-actions'>
+            <button className='archive-btn' onClick={reloadNote} type='button'>{copy.reload}</button>
+            <button className='archive-btn is-danger' onClick={overwriteNote} type='button'>{copy.overwrite}</button>
+          </div>
         </div>
+      )}
+
+      <div className='archive-editor-body'>
+        {editorView === 'edit' && textPane}
+        {editorView === 'split' && (
+          <div className='archive-editor-split'>
+            {textPane}
+            <MarkdownPreview content={draft} copy={copy} onWikiClick={openWikiTarget} />
+          </div>
+        )}
+        {editorView === 'preview' && (
+          <MarkdownPreview content={draft} copy={copy} onWikiClick={openWikiTarget} />
+        )}
         <div className='archive-editor-actions'>
-          <button className='archive-btn is-primary' disabled={saving || !dirty} onClick={handleSave} type='button'>
+          <button
+            className='archive-btn is-primary'
+            disabled={saving || !dirty}
+            onClick={() => void handleSave(false)}
+            type='button'
+          >
             {saving ? copy.saving : copy.save}
           </button>
           <button className='archive-btn' onClick={handleReviewed} type='button'>
@@ -312,7 +577,7 @@ export function ArchiveNewNoteForm({
   onCancel,
   onError
 }: {
-  copy: ArchiveCopy
+  copy: ArchiveTranslations
   cores: string[]
   defaultCore: string
   onCreated: (note: ArchiveNote) => void
@@ -353,7 +618,15 @@ export function ArchiveNewNoteForm({
     <div className='archive-new-note' data-slot='archive-new-note'>
       <div className='archive-editor-field'>
         <label className='archive-section-label'>{copy.core}</label>
-        <input className='archive-input' onChange={event => setCore(event.target.value)} value={core} />
+        <input
+          className='archive-input'
+          onChange={event => {
+            const next = event.target.value
+            setCore(next)
+            setCategory(next === '_core' ? 'patterns' : 'entities')
+          }}
+          value={core}
+        />
       </div>
       <div className='archive-editor-field'>
         <label className='archive-section-label'>{copy.category}</label>

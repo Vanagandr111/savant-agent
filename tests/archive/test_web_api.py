@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from archive import ops, service, sessions
+from archive import ops, service, session_overlay, sessions
 from archive.vault import ArchiveVault, parse_frontmatter
 from hermes_cli.web_routers import archive as archive_router
 from persistence_assembly import open_persistence, profile_scope
@@ -354,28 +354,59 @@ def test_sessions_routes_overview_days_subjects_and_core_filter(client, monkeypa
     """HTTP-витрина виртуального слоя: сводка, детали дня/темы и фильтр по субядру."""
     calls = {}
 
-    def fake_overlay(**kwargs):
+    def fake_overview(**kwargs):
         calls.update(kwargs)
+        all_sessions = [
+            {"id": "s-alpha", "title": "Alpha work", "cwd": "/work/alpha"},
+            {"id": "s-beta", "title": "Beta work", "cwd": "/work/beta"},
+        ]
+        recent = all_sessions
+        if kwargs.get("core") == "alpha":
+            recent = [s for s in all_sessions if s["id"] == "s-alpha"]
+        ids = {s["id"] for s in recent}
+        subjects = [
+            {"slug": "parser", "name": "parser", "count": 5, "sessions": ["s-alpha", "s-beta"],
+             "snippets": [], "snippet": "", "last_seen": 0.0},
+            {"slug": "alphaonly", "name": "alphaonly", "count": 2, "sessions": ["s-alpha"],
+             "snippets": [], "snippet": "", "last_seen": 0.0},
+        ]
+        if kwargs.get("core") == "alpha":
+            subjects = [
+                {**item, "sessions": [sid for sid in item["sessions"] if sid in ids]}
+                for item in subjects
+                if any(sid in ids for sid in item["sessions"])
+            ]
+        day_sessions = [sid for sid in ["s-alpha", "s-beta"] if sid in ids]
         return {
             "ok": True,
-            "session_count": 2,
-            "recent_sessions": [
-                {"id": "s-alpha", "title": "Alpha work", "cwd": "/work/alpha"},
-                {"id": "s-beta", "title": "Beta work", "cwd": "/work/beta"},
-            ],
-            "subjects": [
-                {"slug": "parser", "name": "parser", "count": 5, "sessions": ["s-alpha", "s-beta"],
-                 "snippets": [], "snippet": "", "last_seen": 0.0},
-                {"slug": "alphaonly", "name": "alphaonly", "count": 2, "sessions": ["s-alpha"],
-                 "snippets": [], "snippet": "", "last_seen": 0.0},
-            ],
+            "session_count": len(recent),
+            "recent_sessions": recent,
+            "subjects": subjects,
             "days": [
-                {"date": "2026-12-18", "sessions": ["s-alpha", "s-beta"], "session_count": 2,
+                {"date": "2026-12-18", "sessions": day_sessions, "session_count": len(day_sessions),
                  "message_count": 4, "snippets": []},
             ],
         }
 
-    monkeypatch.setattr(sessions, "build_overlay", fake_overlay)
+    def fake_detail(date=None, slug=None, **kwargs):
+        data = fake_overview(**kwargs)
+        if date is not None:
+            return {"ok": True, "date": date, "day": data["days"][0], "session_ids": data["days"][0]["sessions"]}
+        return {"ok": True, "slug": slug, "subject": data["subjects"][0], "session_ids": data["subjects"][0]["sessions"]}
+
+    def fake_day(date=None, **kwargs):
+        if date != "2026-12-18":
+            raise session_overlay.OverlayNotFound(date)
+        return fake_detail(date=date, **kwargs)
+
+    def fake_subject(slug=None, **kwargs):
+        if slug != "parser":
+            raise session_overlay.OverlayNotFound(slug)
+        return fake_detail(slug=slug, **kwargs)
+
+    monkeypatch.setattr(session_overlay, "build_overview", fake_overview)
+    monkeypatch.setattr(session_overlay, "get_day", fake_day)
+    monkeypatch.setattr(session_overlay, "get_subject", fake_subject)
 
     overview = client.get("/api/archive/sessions/overview")
     assert overview.status_code == 200
@@ -395,12 +426,55 @@ def test_sessions_routes_overview_days_subjects_and_core_filter(client, monkeypa
     day = client.get("/api/archive/sessions/days/2026-12-18")
     assert day.status_code == 200 and day.json()["day"]["date"] == "2026-12-18"
     assert day.json()["day"]["session_count"] == 2
+    assert day.json()["session_ids"] == ["s-alpha", "s-beta"]
     assert client.get("/api/archive/sessions/days/2000-01-01").status_code == 404
 
     subject = client.get("/api/archive/sessions/subjects/parser")
     assert subject.status_code == 200 and subject.json()["subject"]["slug"] == "parser"
+    assert subject.json()["session_ids"] == ["s-alpha", "s-beta"]
     assert client.get("/api/archive/sessions/subjects/nope").status_code == 404
 
     # Аудит памяти доступен по HTTP и read-only.
     audit = client.get("/api/archive/audit")
     assert audit.status_code == 200 and audit.json()["ok"] is True
+
+
+def test_session_overlay_details_and_audit_integration(tmp_path, monkeypatch):
+    """Реальные overview/day/subject (session_ids) и статус интеграции в audit."""
+    home = tmp_path / "profile"
+    (home / "memories").mkdir(parents=True)
+    (home / "memories" / "MEMORY.md").write_text("memory entry one\n§\nmemory entry two\n", encoding="utf-8")
+    (home / "memories" / "USER.md").write_text("user entry one\n", encoding="utf-8")
+    store = open_persistence(profile_scope(home=home))
+    try:
+        seed_session(store, "sess-a", "cli", title="Parser tuning session", cwd="/work/alpha")
+        seed_messages(
+            store,
+            "sess-a",
+            {"role": "user", "content": "Please tune the parser configuration for quasar parsing"},
+            {"role": "assistant", "content": "Parser configuration tuned."},
+        )
+        seed_session(store, "sess-b", "cli", title="Beta client work", cwd="/work/beta")
+        seed_messages(store, "sess-b", {"role": "user", "content": "Investigate the beta client retry loop"})
+    finally:
+        store.close()
+
+    overview = session_overlay.build_overview(hermes_home=home)
+    assert overview["ok"] and overview["session_count"] == 2
+    day = overview["days"][0]["date"]
+    day_detail = session_overlay.get_day(day, hermes_home=home)
+    assert set(day_detail["session_ids"]) == {"sess-a", "sess-b"}
+    assert session_overlay.get_subject("parser", hermes_home=home)["session_ids"] == ["sess-a"]
+    filtered = session_overlay.build_overview(hermes_home=home, cwd="/work/alpha")
+    assert [item["id"] for item in filtered["recent_sessions"]] == ["sess-a"]
+    assert filtered["session_count"] == 1
+    with pytest.raises(ValueError):
+        session_overlay.get_day("not-a-date", hermes_home=home)
+    with pytest.raises(session_overlay.OverlayNotFound):
+        session_overlay.get_subject("no-such-subject", hermes_home=home)
+
+    audit = session_overlay.build_audit(hermes_home=home)
+    integration = audit["integration"]
+    assert integration["memory_provider"]
+    assert isinstance(integration["active_cores"], list)
+    assert {"cores_count", "notes_total", "links_total"} <= set(integration)
