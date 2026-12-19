@@ -573,7 +573,7 @@ export function buildGalaxy(
 /** Fit the whole galaxy inside the canvas; camera target zoom is relative to this. */
 export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: number, height: number): number {
   const extent = Math.max(2.8, layout.maxExtent)
-  return Math.min(width / (extent * 2.35), height / (extent * 1.3))
+  return Math.min(width / (extent * 2.35), height / (extent * 1.3)) * 1.25
 }
 
 export function cameraTargetForOverview(): GalaxyCameraTarget {

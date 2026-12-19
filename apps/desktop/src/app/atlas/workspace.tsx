@@ -38,6 +38,7 @@ import {
   postAtlasScan
 } from '@/api/atlas'
 import { AtlasAuditPanel } from './audit-panel'
+import { buildWikiTitleMap } from './wiki-links'
 import { AtlasGraphViewport } from './AtlasGraphViewport'
 import { AtlasIcon, type AtlasIconName } from './icons'
 import { splitContent } from './note-markdown'
@@ -375,6 +376,7 @@ export function AtlasView() {
   }, [])
 
   const activeNotePath = isNoteTab(activeTab) ? activeTab : null
+  const wikiTitles = useMemo(() => buildWikiTitleMap(graph?.nodes ?? []), [graph?.nodes])
   const noteController = useAtlasNoteEditor({
     path: activeNotePath,
     onOpenPath: handleOpenPath,
@@ -868,7 +870,7 @@ export function AtlasView() {
 
             {activeNotePath && (
               <div className='atlas-pane atlas-pane-note'>
-                <AtlasNoteEditor controller={noteController} />
+                <AtlasNoteEditor controller={noteController} wikiTitles={wikiTitles} />
               </div>
             )}
           </div>

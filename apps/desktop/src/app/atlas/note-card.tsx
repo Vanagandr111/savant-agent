@@ -10,15 +10,25 @@ import { cn } from '@/lib/utils'
 
 import { parseMarkdown, tokenizeInline } from './note-markdown'
 import { useAtlasNoteEditor } from './use-note-editor'
+import { type WikiTitleMap, resolveWikiTitle } from './wiki-links'
 
 export interface AtlasNoteCardProps {
   path: string
   onClose: () => void
   onOpenTab: (path: string) => void
   onChanged?: () => void
+  wikiTitles?: WikiTitleMap
 }
 
-function CardInline({ text, onWiki }: { text: string; onWiki: (target: string) => void }) {
+function CardInline({
+  text,
+  onWiki,
+  wikiTitles
+}: {
+  text: string
+  onWiki: (target: string) => void
+  wikiTitles?: WikiTitleMap
+}) {
   const tokens = tokenizeInline(text)
   return (
     <>
@@ -34,9 +44,16 @@ function CardInline({ text, onWiki }: { text: string; onWiki: (target: string) =
           return <em key={key}>{token.text}</em>
         }
         if (token.kind === 'wikilink') {
+          const resolved = resolveWikiTitle(wikiTitles, token.target, token.label)
           return (
-            <button className='atlas-wikilink' key={key} onClick={() => onWiki(token.target)} type='button'>
-              {token.label}
+            <button
+              className='atlas-wikilink'
+              key={key}
+              onClick={() => onWiki(token.target)}
+              title={resolved.path}
+              type='button'
+            >
+              {resolved.title}
             </button>
           )
         }
@@ -53,7 +70,7 @@ function CardInline({ text, onWiki }: { text: string; onWiki: (target: string) =
   )
 }
 
-export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNoteCardProps) {
+export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles }: AtlasNoteCardProps) {
   const { t } = useI18n()
   const copy = t.atlas
   const controller = useAtlasNoteEditor({
@@ -176,7 +193,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                   const Tag = (`h${Math.min(5, Math.max(3, block.level))}` as unknown) as 'h3'
                   return (
                     <Tag key={key}>
-                      <CardInline onWiki={wiki} text={block.text} />
+                      <CardInline onWiki={wiki} text={block.text} wikiTitles={wikiTitles} />
                     </Tag>
                   )
                 }
@@ -193,7 +210,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                     <Tag key={key}>
                       {block.items.map((item, itemIndex) => (
                         <li key={`${key}-${itemIndex}`}>
-                          <CardInline onWiki={wiki} text={item} />
+                          <CardInline onWiki={wiki} text={item} wikiTitles={wikiTitles} />
                         </li>
                       ))}
                     </Tag>
@@ -202,7 +219,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                 if (block.kind === 'quote') {
                   return (
                     <blockquote key={key}>
-                      <CardInline onWiki={wiki} text={block.text} />
+                      <CardInline onWiki={wiki} text={block.text} wikiTitles={wikiTitles} />
                     </blockquote>
                   )
                 }
@@ -213,7 +230,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                         <tr>
                           {block.headers.map((cell, cellIndex) => (
                             <th key={`${key}-h-${cellIndex}`}>
-                              <CardInline onWiki={wiki} text={cell} />
+                              <CardInline onWiki={wiki} text={cell} wikiTitles={wikiTitles} />
                             </th>
                           ))}
                         </tr>
@@ -223,7 +240,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                           <tr key={`${key}-r-${rowIndex}`}>
                             {block.headers.map((_, cellIndex) => (
                               <td key={`${key}-r-${rowIndex}-${cellIndex}`}>
-                                <CardInline onWiki={wiki} text={row[cellIndex] ?? ''} />
+                                <CardInline onWiki={wiki} text={row[cellIndex] ?? ''} wikiTitles={wikiTitles} />
                               </td>
                             ))}
                           </tr>
@@ -234,7 +251,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
                 }
                 return (
                   <p key={key}>
-                    <CardInline onWiki={wiki} text={block.text} />
+                    <CardInline onWiki={wiki} text={block.text} wikiTitles={wikiTitles} />
                   </p>
                 )
               })

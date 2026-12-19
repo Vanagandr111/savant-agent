@@ -13,6 +13,7 @@ import { type AtlasGraph } from '@/api/atlas'
 import { AtlasCosmosCanvas } from './cosmos-canvas'
 import { type GraphNode } from './graph-model'
 import { AtlasNoteCard } from './note-card'
+import { buildWikiTitleMap } from './wiki-links'
 
 export interface AtlasGraphViewportProps {
   graph: AtlasGraph | null
@@ -62,6 +63,7 @@ export function AtlasGraphViewport({
     }
     return nodes.find(node => node.path === selectedPath)?.id ?? null
   }, [nodes, selectedPath])
+  const wikiTitles = useMemo(() => buildWikiTitleMap(nodes), [nodes])
 
   const handleSelectNode = useCallback(
     (node: GraphNode | null) => {
@@ -113,6 +115,7 @@ export function AtlasGraphViewport({
           onClose={() => onClearSelection?.()}
           onOpenTab={onOpenNote}
           path={selectedPath}
+          wikiTitles={wikiTitles}
         />
       )}
     </div>

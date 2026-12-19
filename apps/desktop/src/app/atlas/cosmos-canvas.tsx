@@ -47,6 +47,7 @@ import {
   type GalaxyCamera,
   type GalaxyCameraTarget,
   type GalaxyPlanet,
+  type GalaxyRing,
   type GalaxySystem,
   type ProjectedPoint,
   type Vec3
@@ -807,6 +808,29 @@ export function AtlasCosmosCanvas({
           const isHover = hoverSun === system.slug
           const sprite = system.isMain ? sprites?.warm : system.cool ? sprites?.cool : sprites?.warm
           drawGlow(sprite, point.x, point.y, radius * (system.isMain ? 4.4 : 3.8), (isHover ? 0.52 : 0.34) * dim)
+          // Soft stellar core behind the wireframe: bright centre fading to transparent.
+          {
+            const coreRadius = radius * (system.isMain ? 1.15 : 1.55)
+            const core = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, coreRadius)
+            if (system.isMain) {
+              core.addColorStop(0, `rgba(255, 249, 232, ${0.52 * dim})`)
+              core.addColorStop(0.3, `rgba(237, 234, 226, ${0.24 * dim})`)
+              core.addColorStop(0.65, `rgba(237, 234, 226, ${0.07 * dim})`)
+              core.addColorStop(1, 'rgba(237, 234, 226, 0)')
+            } else {
+              core.addColorStop(0, `rgba(255, 250, 238, ${(isHover ? 0.98 : 0.88) * dim})`)
+              core.addColorStop(0.24, rgba(system.tint, (isHover ? 0.78 : 0.64) * dim))
+              core.addColorStop(0.55, rgba(system.tint, 0.22 * dim))
+              core.addColorStop(1, rgba(system.tint, 0))
+            }
+            ctx.save()
+            ctx.globalCompositeOperation = 'lighter'
+            ctx.fillStyle = core
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, coreRadius, 0, TAU)
+            ctx.fill()
+            ctx.restore()
+          }
           const mesh = system.isMain ? GEODESIC_SPHERE : ICOSAHEDRON
           const spin = system.isMain ? now * 0.00011 : -now * 0.00016 + hashStringRuntime(system.slug) * 2
           const tilt = system.isMain ? 0.28 : 0.45
@@ -835,32 +859,32 @@ export function AtlasCosmosCanvas({
             ctx.lineTo(b.x, b.y)
           }
           ctx.stroke()
-          if (system.isMain) {
-            const inner = proj(system.x, system.y, system.z)
-            const grad = ctx.createRadialGradient(inner.x, inner.y, 0, inner.x, inner.y, radius * 1.1)
-            grad.addColorStop(0, `rgba(237, 234, 226, ${0.18 * dim})`)
-            grad.addColorStop(0.6, `rgba(237, 234, 226, ${0.05 * dim})`)
-            grad.addColorStop(1, 'rgba(237, 234, 226, 0)')
-            ctx.fillStyle = grad
-            ctx.beginPath()
-            ctx.arc(inner.x, inner.y, radius * 1.1, 0, TAU)
-            ctx.fill()
-          } else {
-            ctx.beginPath()
-            ctx.arc(point.x, point.y, radius * 0.34, 0, TAU)
-            ctx.fillStyle = rgba(system.tint, 0.9 * dim)
-            ctx.fill()
-          }
           ctx.restore()
 
           if (showNamesRef.current) {
+            const outerRing = system.rings.reduce<GalaxyRing | null>((outer, ring) => (!outer || ring.radius > outer.radius ? ring : outer), null)
+            let labelY = point.y + radius + 14
+            if (outerRing) {
+              let frontY = Number.NEGATIVE_INFINITY
+              for (let step = 0; step < 64; step += 1) {
+                const angle = (step / 64) * TAU
+                const local = localOrbitPoint(outerRing, angle, outerRing.radius)
+                const sample = proj(system.x + local.x, system.y + local.y, system.z + local.z)
+                if (sample.y > frontY) {
+                  frontY = sample.y
+                }
+              }
+              if (Number.isFinite(frontY)) {
+                labelY = Math.min(h - 8, frontY + 11)
+              }
+            }
             ctx.save()
             ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace'
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0.12em'
             ctx.textAlign = 'center'
             ctx.textBaseline = 'middle'
             ctx.fillStyle = `rgba(232, 228, 218, ${(isHover ? 0.9 : focusCore && system.slug !== focusCore ? 0.16 : 0.55) * dim})`
-            ctx.fillText(system.name.toUpperCase(), point.x, point.y + radius + 14)
+            ctx.fillText(system.name.toUpperCase(), point.x, labelY)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
             ctx.restore()
           }

@@ -41,10 +41,10 @@ void main() {
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
   float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.25 : 1.0;
-  vAlpha = aAlpha * (0.55 + 0.6 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.72 : 1.0);
+  vAlpha = aAlpha * (0.72 + 0.66 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.72 : 1.0);
   vCool = aCool;
-  float px = aSize * (0.8 + 0.4 * depthNorm) * 1.25;
-  gl_PointSize = clamp(px, 0.9, 2.4) * uDpr;
+  float px = aSize * (0.8 + 0.4 * depthNorm) * 1.18;
+  gl_PointSize = clamp(px, 0.9, 2.25) * uDpr;
 }
 `
 

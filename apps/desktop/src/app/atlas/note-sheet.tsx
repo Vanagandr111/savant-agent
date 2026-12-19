@@ -12,10 +12,19 @@ import { cn } from '@/lib/utils'
 import { type AtlasCoreMeta, type AtlasNote, postAtlasNote } from '@/api/atlas'
 import { type InlineToken, parseMarkdown, tokenizeInline } from './note-markdown'
 import { type AtlasNoteController } from './use-note-editor'
+import { type WikiTitleMap, resolveWikiTitle } from './wiki-links'
 
 export { parseMarkdown } from './note-markdown'
 
-function Inline({ text, onWikilink }: { text: string; onWikilink: (target: string) => void }) {
+function Inline({
+  text,
+  onWikilink,
+  wikiTitles
+}: {
+  text: string
+  onWikilink: (target: string) => void
+  wikiTitles?: WikiTitleMap
+}) {
   const tokens = tokenizeInline(text)
   return (
     <>
@@ -31,9 +40,16 @@ function Inline({ text, onWikilink }: { text: string; onWikilink: (target: strin
           return <em key={key}>{token.text}</em>
         }
         if (token.kind === 'wikilink') {
+          const resolved = resolveWikiTitle(wikiTitles, token.target, token.label)
           return (
-            <button className='atlas-wikilink' key={key} onClick={() => onWikilink(token.target)} type='button'>
-              {token.label}
+            <button
+              className='atlas-wikilink'
+              key={key}
+              onClick={() => onWikilink(token.target)}
+              title={resolved.path}
+              type='button'
+            >
+              {resolved.title}
             </button>
           )
         }
@@ -50,7 +66,13 @@ function Inline({ text, onWikilink }: { text: string; onWikilink: (target: strin
   )
 }
 
-export function AtlasNoteEditor({ controller }: { controller: AtlasNoteController }) {
+export function AtlasNoteEditor({
+  controller,
+  wikiTitles
+}: {
+  controller: AtlasNoteController
+  wikiTitles?: WikiTitleMap
+}) {
   const { t } = useI18n()
   const copy = t.atlas
   const note = controller.note
@@ -203,7 +225,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                   const Tag = (`h${Math.min(6, Math.max(1, block.level))}` as unknown) as 'h1'
                   return (
                     <Tag key={key}>
-                      <Inline onWikilink={openWiki} text={block.text} />
+                      <Inline onWikilink={openWiki} text={block.text} wikiTitles={wikiTitles} />
                     </Tag>
                   )
                 }
@@ -217,7 +239,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                 if (block.kind === 'list') {
                   const items = block.items.map((item, itemIndex) => (
                     <li key={`${key}-${itemIndex}`}>
-                      <Inline onWikilink={openWiki} text={item} />
+                      <Inline onWikilink={openWiki} text={item} wikiTitles={wikiTitles} />
                     </li>
                   ))
                   return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>
@@ -227,7 +249,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                     <blockquote key={key}>
                       {block.text.split('\n').map((line, lineIndex) => (
                         <p key={`${key}-${lineIndex}`}>
-                          <Inline onWikilink={openWiki} text={line} />
+                          <Inline onWikilink={openWiki} text={line} wikiTitles={wikiTitles} />
                         </p>
                       ))}
                     </blockquote>
@@ -241,7 +263,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                           <tr>
                             {block.headers.map((cell, cellIndex) => (
                               <th key={`${key}-h-${cellIndex}`}>
-                                <Inline onWikilink={openWiki} text={cell} />
+                                <Inline onWikilink={openWiki} text={cell} wikiTitles={wikiTitles} />
                               </th>
                             ))}
                           </tr>
@@ -251,7 +273,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                             <tr key={`${key}-r-${rowIndex}`}>
                               {block.headers.map((_, cellIndex) => (
                                 <td key={`${key}-r-${rowIndex}-${cellIndex}`}>
-                                  <Inline onWikilink={openWiki} text={row[cellIndex] ?? ''} />
+                                  <Inline onWikilink={openWiki} text={row[cellIndex] ?? ''} wikiTitles={wikiTitles} />
                                 </td>
                               ))}
                             </tr>
@@ -263,7 +285,7 @@ export function AtlasNoteEditor({ controller }: { controller: AtlasNoteControlle
                 }
                 return (
                   <p key={key}>
-                    <Inline onWikilink={openWiki} text={block.text} />
+                    <Inline onWikilink={openWiki} text={block.text} wikiTitles={wikiTitles} />
                   </p>
                 )
               })}
