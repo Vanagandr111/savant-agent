@@ -34,7 +34,8 @@ describe('cosmos-model', () => {
     expect(layout.orbits.length).toBeGreaterThanOrEqual(4)
     expect(layout.orbits.some(orbit => orbit.ambient)).toBe(true)
     expect(layout.planets).toHaveLength(0)
-    expect(layout.dust.length).toBeGreaterThan(1000)
+    expect(layout.dust.length).toBeGreaterThan(3000)
+    expect(layout.novas.length).toBeGreaterThan(0)
   })
 
   it('places notes on deterministic orbits around their core radius', () => {
@@ -45,8 +46,8 @@ describe('cosmos-model', () => {
     const orbit = layout.orbits.find(item => item.core === 'demo')
     expect(orbit).toBeTruthy()
     for (const planet of layout.planets) {
-      expect(Math.hypot(planet.x, planet.z)).toBeGreaterThan(orbit!.radius - 0.1)
-      expect(Math.hypot(planet.x, planet.z)).toBeLessThan(orbit!.radius + 0.1)
+      expect(Math.hypot(planet.x, planet.y, planet.z)).toBeGreaterThan(orbit!.radius - 0.2)
+      expect(Math.hypot(planet.x, planet.y, planet.z)).toBeLessThan(orbit!.radius + 0.2)
     }
     const second = buildCosmos(nodes, [edge('a', 'b')], cores)
     expect(second.planets.map(planet => [planet.node.id, planet.x, planet.z])).toEqual(

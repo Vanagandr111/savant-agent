@@ -28,7 +28,8 @@ import {
   COSMOS_DEFAULT_PITCH,
   COSMOS_MAX_ZOOM,
   COSMOS_MIN_ZOOM,
-  hashString,
+  mixHex,
+  orbitPoint,
   projectCosmosPoint,
   type CosmosCamera,
   type CosmosLayout
@@ -103,21 +104,25 @@ function buildBackground(width: number, height: number, dpr: number): HTMLCanvas
     return canvas
   }
   ctx.scale(dpr, dpr)
-  ctx.fillStyle = '#050506'
+  ctx.fillStyle = '#040506'
   ctx.fillRect(0, 0, width, height)
 
-  // Soft warm/cool nebula clouds, deterministic so the sky stays familiar.
+  // Soft layered warm/cool nebula smoke; darker corners, quiet blue-graphite
+  // undertone, champagne haze behind the orbital plane.
   const clouds: Array<[number, number, number, string, number]> = [
-    [0.28, 0.3, 0.42, '36, 30, 22', 0.34],
-    [0.74, 0.36, 0.38, '26, 29, 34', 0.28],
-    [0.55, 0.82, 0.5, '24, 20, 16', 0.3],
-    [0.12, 0.8, 0.32, '20, 24, 30', 0.22],
-    [0.9, 0.76, 0.3, '31, 24, 19', 0.25]
+    [0.24, 0.26, 0.46, '30, 26, 22', 0.32],
+    [0.78, 0.16, 0.3, '38, 33, 27', 0.36],
+    [0.9, 0.28, 0.22, '28, 24, 20', 0.28],
+    [0.72, 0.4, 0.36, '20, 23, 28', 0.25],
+    [0.5, 0.84, 0.48, '26, 22, 18', 0.3],
+    [0.12, 0.82, 0.3, '17, 21, 27', 0.26],
+    [0.88, 0.78, 0.28, '32, 26, 21', 0.25],
+    [0.42, 0.12, 0.32, '18, 20, 25', 0.22]
   ]
   for (const [cx, cy, radius, rgb, alpha] of clouds) {
     const grad = ctx.createRadialGradient(cx * width, cy * height, 0, cx * width, cy * height, radius * Math.max(width, height))
     grad.addColorStop(0, `rgba(${rgb}, ${alpha})`)
-    grad.addColorStop(0.55, `rgba(${rgb}, ${alpha * 0.4})`)
+    grad.addColorStop(0.5, `rgba(${rgb}, ${alpha * 0.38})`)
     grad.addColorStop(1, `rgba(${rgb}, 0)`)
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, width, height)
@@ -157,9 +162,36 @@ function buildBackground(width: number, height: number, dpr: number): HTMLCanvas
   // Gentle vignette: the dark rim draws the eye into the system.
   const vignette = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.28, width * 0.5, height * 0.5, Math.max(width, height) * 0.72)
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
-  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.58)')
+  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.6)')
   ctx.fillStyle = vignette
   ctx.fillRect(0, 0, width, height)
+
+  // Fine film grain: breaks sterile gradients and adds tactile depth.
+  const grain = document.createElement('canvas')
+  grain.width = 128
+  grain.height = 128
+  const gctx = grain.getContext('2d')
+  if (gctx) {
+    const image = gctx.createImageData(128, 128)
+    let gseed = 0x7f4a7c15
+    for (let index = 0; index < image.data.length; index += 4) {
+      gseed = (Math.imul(gseed, 1664525) + 1013904223) >>> 0
+      const value = gseed & 255
+      image.data[index] = value
+      image.data[index + 1] = value
+      image.data[index + 2] = value
+      image.data[index + 3] = 30
+    }
+    gctx.putImageData(image, 0, 0)
+    const pattern = ctx.createPattern(grain, 'repeat')
+    if (pattern) {
+      ctx.save()
+      ctx.globalAlpha = 0.42
+      ctx.fillStyle = pattern
+      ctx.fillRect(0, 0, width, height)
+      ctx.restore()
+    }
+  }
   return canvas
 }
 
@@ -331,8 +363,8 @@ export function AtlasCosmosCanvas({
       lastTimeRef.current = now
       const camera = cameraRef.current
       camera.cx = w * 0.5
-      camera.cy = h * 0.52
-      camera.base = Math.min(w / 14.2, h / 7.8)
+      camera.cy = h * 0.53
+      camera.base = Math.min(w / 12.4, h / 7.1)
       if (!pinnedRef.current && !dragRef.current && !reducedRef.current) {
         camera.yaw += dt * 0.032
       }
@@ -351,18 +383,19 @@ export function AtlasCosmosCanvas({
       const hoveredId = hoveredIdRef.current
       const proj = (x: number, y: number, z: number) => projectCosmosPoint(x, y, z, camera)
 
-      // Ambient dust belts, drawn before the solid bodies.
+      // Ambient dust belts, additive so dense channels glow like luminous rings.
       ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
       for (const dust of current.dust) {
         const point = proj(dust.x, dust.y, dust.z)
         if (point.x < -8 || point.y < -8 || point.x > w + 8 || point.y > h + 8) {
           continue
         }
-        const brightness = 0.7 + 0.3 * clamp((point.depth + 5) / 10, 0, 1)
+        const brightness = 0.55 + 0.45 * clamp((point.depth + 5) / 10, 0, 1)
         ctx.globalAlpha = dust.alpha * brightness
         ctx.fillStyle = dust.warm ? `rgb(${WARM_DUST})` : `rgb(${COOL_DUST})`
-        const dot = Math.max(0.55, dust.size * point.scale * 1.05)
-        if (dot < 1.1) {
+        const dot = Math.max(0.42, dust.size * point.scale * 0.98)
+        if (dot < 1.05) {
           ctx.fillRect(point.x, point.y, dot, dot)
         } else {
           ctx.beginPath()
@@ -372,14 +405,50 @@ export function AtlasCosmosCanvas({
       }
       ctx.restore()
 
+      // Subtle supernova beacons: slow breathing halo with a tiny cross flare.
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      for (const nova of current.novas) {
+        const point = proj(nova.x, nova.y, nova.z)
+        if (point.x < -30 || point.y < -30 || point.x > w + 30 || point.y > h + 30) {
+          continue
+        }
+        const pulse = 0.72 + 0.28 * Math.sin(now * 0.0011 + nova.phase)
+        const radius = nova.size * point.scale * 5.2
+        const rgb = nova.cool ? COOL_DUST : WARM_DUST
+        const halo = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius)
+        halo.addColorStop(0, `rgba(${rgb}, ${0.45 * pulse})`)
+        halo.addColorStop(0.35, `rgba(${rgb}, ${0.16 * pulse})`)
+        halo.addColorStop(1, `rgba(${rgb}, 0)`)
+        ctx.fillStyle = halo
+        ctx.beginPath()
+        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = `rgba(${rgb}, ${0.38 * pulse})`
+        ctx.lineWidth = 0.7
+        ctx.beginPath()
+        ctx.moveTo(point.x - radius, point.y)
+        ctx.lineTo(point.x + radius, point.y)
+        ctx.moveTo(point.x, point.y - radius * 0.8)
+        ctx.lineTo(point.x, point.y + radius * 0.8)
+        ctx.stroke()
+        ctx.fillStyle = `rgba(255, 248, 232, ${0.8 * pulse})`
+        ctx.beginPath()
+        ctx.arc(point.x, point.y, Math.max(0.8, nova.size * point.scale * 0.8), 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+
       // Orbit rings: hairline ellipses in 3D, coloured by core.
       const orbitSegments = 112
       for (const orbit of current.orbits) {
         const dimmed = Boolean(activeCore) && orbit.core !== activeCore
+        const orbitColor = mixHex(orbit.color, '#d8c289', orbit.ambient ? 1 : 0.64)
         ctx.beginPath()
         for (let step = 0; step <= orbitSegments; step += 1) {
           const angle = (step / orbitSegments) * Math.PI * 2
-          const point = proj(Math.cos(angle) * orbit.radius, 0, Math.sin(angle) * orbit.radius)
+          const sample = orbitPoint(orbit, angle, orbit.radius)
+          const point = proj(sample.x, sample.y, sample.z)
           if (step === 0) {
             ctx.moveTo(point.x, point.y)
           } else {
@@ -387,21 +456,34 @@ export function AtlasCosmosCanvas({
           }
         }
         ctx.lineJoin = 'round'
-        ctx.strokeStyle = rgba(orbit.color, dimmed ? 0.04 : 0.08)
-        ctx.lineWidth = 9
+        ctx.strokeStyle = rgba(orbitColor, dimmed ? 0.018 : 0.032)
+        ctx.lineWidth = 24
         ctx.stroke()
-        ctx.strokeStyle = rgba(orbit.color, dimmed ? 0.16 : 0.42)
-        ctx.lineWidth = dimmed ? 0.7 : 1.05
+        ctx.strokeStyle = rgba(orbitColor, dimmed ? 0.03 : 0.065)
+        ctx.lineWidth = 11
+        ctx.stroke()
+        ctx.strokeStyle = rgba(orbitColor, dimmed ? 0.1 : 0.28)
+        ctx.lineWidth = dimmed ? 0.65 : 0.85
         ctx.stroke()
         if (showLabelsRef.current && !orbit.ambient && orbit.core !== MAIN_CORE) {
           const labelAngle = -Math.PI * 0.62 + orbit.index * 0.35
-          const point = proj(Math.cos(labelAngle) * orbit.radius, 0, Math.sin(labelAngle) * orbit.radius)
+          const sample = orbitPoint(orbit, labelAngle, orbit.radius)
+          const point = proj(sample.x, sample.y, sample.z)
           ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif'
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
           const label = `${orbit.name.toUpperCase()} · ${orbit.notes}`
-          ctx.fillStyle = rgba(orbit.color, dimmed ? 0.34 : 0.82)
-          ctx.fillText(label, point.x, point.y - 10)
+          const width = ctx.measureText(label).width + 12
+          const bx = clamp(point.x - width / 2, 6, w - width - 6)
+          const by = clamp(point.y - 17, 6, h - 22)
+          ctx.fillStyle = 'rgba(6, 7, 9, 0.58)'
+          ctx.strokeStyle = rgba(orbitColor, 0.22)
+          ctx.lineWidth = 0.8
+          roundedRect(ctx, bx, by, width, 18, 5)
+          ctx.fill()
+          ctx.stroke()
+          ctx.fillStyle = rgba(orbitColor, dimmed ? 0.4 : 0.9)
+          ctx.fillText(label, bx + width / 2, by + 9.5)
         }
       }
 
@@ -421,11 +503,8 @@ export function AtlasCosmosCanvas({
         }
         const orbit = current.orbits.find(item => item.core === node.core)
         const angle = -Math.PI * 0.5
-        hubPositions.set(node.id, {
-          x: Math.cos(angle) * (orbit?.radius ?? 1.8),
-          y: 0,
-          z: Math.sin(angle) * (orbit?.radius ?? 1.8)
-        })
+        const anchor = orbit ? orbitPoint(orbit, angle, orbit.radius) : { x: Math.cos(angle) * 1.8, y: 0, z: Math.sin(angle) * 1.8 }
+        hubPositions.set(node.id, anchor)
       }
 
       const planetProjection = new Map<string, { x: number; y: number; depth: number; scale: number }>()
@@ -438,31 +517,68 @@ export function AtlasCosmosCanvas({
         planetProjection.set(id, proj(position.x, position.y, position.z))
       }
 
-      // Links — faint luminous threads, brighter around selection/hover.
+      // Links — draw a faint dark underlay first so the luminous threads stay
+      // readable over dust, then the additive champagne light path on top.
       if (showEdgesRef.current) {
+        const edgeDraws: Array<{
+          from: { x: number; y: number }
+          to: { x: number; y: number }
+          active: boolean
+          unresolved: boolean
+          cross: boolean
+        }> = []
         for (const edge of current.edges) {
           const from = planetProjection.get(edge.source)
           const to = planetProjection.get(edge.target)
           if (!from || !to) {
             continue
           }
-          const activeEdge =
-            edge.source === selected || edge.target === selected || edge.source === hoveredId || edge.target === hoveredId
+          edgeDraws.push({
+            from,
+            to,
+            active: edge.source === selected || edge.target === selected || edge.source === hoveredId || edge.target === hoveredId,
+            unresolved: Boolean(edge.unresolved),
+            cross: Boolean(edge.cross_core)
+          })
+        }
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        for (const draw of edgeDraws) {
           ctx.beginPath()
-          ctx.moveTo(from.x, from.y)
-          ctx.lineTo(to.x, to.y)
-          const alpha = activeEdge ? 0.68 : edge.unresolved ? 0.16 : edge.cross_core ? 0.24 : 0.16
-          ctx.strokeStyle = activeEdge ? `rgba(255, 243, 214, ${alpha})` : `rgba(${WARM_DUST}, ${alpha})`
-          ctx.lineWidth = activeEdge ? 1.25 : 0.85
-          ctx.setLineDash(edge.unresolved ? [2, 4] : edge.cross_core ? [5, 6] : [])
+          ctx.moveTo(draw.from.x, draw.from.y)
+          ctx.lineTo(draw.to.x, draw.to.y)
+          ctx.strokeStyle = `rgba(4, 5, 8, ${draw.active ? 0.55 : 0.42})`
+          ctx.lineWidth = draw.active ? 5.2 : 3.2
+          ctx.setLineDash(draw.unresolved ? [2, 4] : draw.cross ? [5, 6] : [])
           ctx.stroke()
         }
-        ctx.setLineDash([])
+        ctx.restore()
+
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        const hasFocus = Boolean(selected || hoveredId)
+        for (const draw of edgeDraws) {
+          ctx.beginPath()
+          ctx.moveTo(draw.from.x, draw.from.y)
+          ctx.lineTo(draw.to.x, draw.to.y)
+          const alpha = draw.active ? 0.98 : draw.unresolved ? 0.22 : hasFocus ? 0.14 : draw.cross ? 0.68 : 0.54
+          ctx.strokeStyle = draw.active ? `rgba(255, 246, 224, ${alpha})` : `rgba(${WARM_DUST}, ${alpha})`
+          ctx.lineWidth = draw.active ? 1.65 : 1.18
+          ctx.setLineDash(draw.unresolved ? [2, 4] : draw.cross ? [5, 6] : [])
+          ctx.stroke()
+          if (draw.active) {
+            ctx.strokeStyle = 'rgba(255, 236, 198, 0.18)'
+            ctx.lineWidth = 5
+            ctx.setLineDash([])
+            ctx.stroke()
+          }
+        }
+        ctx.restore()
       }
 
       // Central globe: a small grid-etched planet at the heart of the system.
       const centerPoint = proj(0, 0, 0)
-      const globeRadius = Math.max(22, Math.min(w, h) * 0.056) * clamp(camera.zoom, 0.75, 1.5)
+      const globeRadius = Math.max(19, Math.min(w, h) * 0.043) * clamp(camera.zoom, 0.75, 1.5)
       const globeGrad = ctx.createRadialGradient(
         centerPoint.x - globeRadius * 0.32,
         centerPoint.y - globeRadius * 0.34,
@@ -475,13 +591,13 @@ export function AtlasCosmosCanvas({
       globeGrad.addColorStop(0.38, '#c6b59b')
       globeGrad.addColorStop(0.76, '#6d6253')
       globeGrad.addColorStop(1, '#211c17')
-      const halo = ctx.createRadialGradient(centerPoint.x, centerPoint.y, globeRadius * 0.75, centerPoint.x, centerPoint.y, globeRadius * 2.6)
-      halo.addColorStop(0, 'rgba(241, 220, 184, 0.2)')
-      halo.addColorStop(0.5, 'rgba(218, 188, 143, 0.08)')
+      const halo = ctx.createRadialGradient(centerPoint.x, centerPoint.y, globeRadius * 0.75, centerPoint.x, centerPoint.y, globeRadius * 2.1)
+      halo.addColorStop(0, 'rgba(241, 220, 184, 0.16)')
+      halo.addColorStop(0.5, 'rgba(218, 188, 143, 0.06)')
       halo.addColorStop(1, 'rgba(218, 188, 143, 0)')
       ctx.fillStyle = halo
       ctx.beginPath()
-      ctx.arc(centerPoint.x, centerPoint.y, globeRadius * 2.6, 0, Math.PI * 2)
+      ctx.arc(centerPoint.x, centerPoint.y, globeRadius * 2.1, 0, Math.PI * 2)
       ctx.fill()
       ctx.beginPath()
       ctx.arc(centerPoint.x, centerPoint.y, globeRadius, 0, Math.PI * 2)
@@ -489,8 +605,8 @@ export function AtlasCosmosCanvas({
       ctx.fill()
       ctx.save()
       ctx.clip()
-      ctx.strokeStyle = 'rgba(45, 39, 31, 0.38)'
-      ctx.lineWidth = 0.8
+      ctx.strokeStyle = 'rgba(45, 39, 31, 0.17)'
+      ctx.lineWidth = 0.7
       for (let index = -2; index <= 2; index += 1) {
         const y = centerPoint.y + (index / 3) * globeRadius
         const half = Math.sqrt(Math.max(0, globeRadius * globeRadius - (y - centerPoint.y) ** 2))
@@ -507,8 +623,18 @@ export function AtlasCosmosCanvas({
       ctx.restore()
       ctx.beginPath()
       ctx.arc(centerPoint.x, centerPoint.y, globeRadius, 0, Math.PI * 2)
-      ctx.strokeStyle = 'rgba(255, 241, 214, 0.36)'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = 'rgba(255, 241, 214, 0.32)'
+      ctx.lineWidth = 0.9
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.ellipse(centerPoint.x, centerPoint.y + globeRadius * 0.08, globeRadius * 1.85, globeRadius * 0.46, -0.22, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(241, 222, 187, 0.3)'
+      ctx.lineWidth = 0.8
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.ellipse(centerPoint.x, centerPoint.y + globeRadius * 0.08, globeRadius * 2.25, globeRadius * 0.56, -0.22, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(241, 222, 187, 0.12)'
+      ctx.lineWidth = 0.6
       ctx.stroke()
       if (current.centerNode) {
         updateHits.push({ node: current.centerNode, x: centerPoint.x, y: centerPoint.y, radius: globeRadius + 4 })
@@ -521,15 +647,16 @@ export function AtlasCosmosCanvas({
         const isSelected = node.id === selected
         const isHovered = node.id === hoveredId
         const dimmed = Boolean(activeCore) && node.core !== activeCore
-        const radius = Math.max(1.7, planet.size * 0.9 * point.scale * (isSelected || isHovered ? 1.2 : 1))
+        const bodyColor = mixHex(planet.color, '#e7d6a3', 0.48)
+        const radius = Math.max(1.6, planet.size * 0.82 * point.scale * (isSelected || isHovered ? 1.22 : 1))
         if (!node.unresolved) {
-          const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius * 3.6)
-          glow.addColorStop(0, rgba(planet.color, dimmed ? 0.13 : 0.3))
-          glow.addColorStop(0.45, rgba(planet.color, dimmed ? 0.05 : 0.12))
-          glow.addColorStop(1, rgba(planet.color, 0))
+          const glow = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius * 3.9)
+          glow.addColorStop(0, rgba(bodyColor, dimmed ? 0.12 : 0.34))
+          glow.addColorStop(0.42, rgba(bodyColor, dimmed ? 0.04 : 0.12))
+          glow.addColorStop(1, rgba(bodyColor, 0))
           ctx.fillStyle = glow
           ctx.beginPath()
-          ctx.arc(point.x, point.y, radius * 3.6, 0, Math.PI * 2)
+          ctx.arc(point.x, point.y, radius * 3.9, 0, Math.PI * 2)
           ctx.fill()
         }
         if (node.unresolved) {
@@ -550,14 +677,14 @@ export function AtlasCosmosCanvas({
             radius * 1.08
           )
           sphere.addColorStop(0, 'rgba(255, 248, 232, 0.98)')
-          sphere.addColorStop(0.34, rgba(planet.color, 0.96))
-          sphere.addColorStop(1, rgba(planet.color, 0.42))
+          sphere.addColorStop(0.34, rgba(bodyColor, 0.96))
+          sphere.addColorStop(1, rgba(bodyColor, 0.42))
           ctx.beginPath()
           ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
           ctx.fillStyle = sphere
           ctx.fill()
-          ctx.strokeStyle = isSelected ? 'rgba(255, 246, 224, 0.95)' : rgba(planet.color, dimmed ? 0.4 : 0.8)
-          ctx.lineWidth = isSelected ? 2 : 0.8
+          ctx.strokeStyle = isSelected ? 'rgba(255, 246, 224, 0.95)' : rgba(bodyColor, dimmed ? 0.36 : 0.82)
+          ctx.lineWidth = isSelected ? 2 : 0.75
           ctx.stroke()
         }
         if (isSelected || isHovered) {
@@ -570,7 +697,7 @@ export function AtlasCosmosCanvas({
         if (node.reviewed && !node.unresolved) {
           ctx.beginPath()
           ctx.arc(point.x, point.y, radius + 2.4, 0, Math.PI * 2)
-          ctx.strokeStyle = rgba(planet.color, 0.58)
+          ctx.strokeStyle = rgba(bodyColor, 0.58)
           ctx.lineWidth = 0.7
           ctx.stroke()
         }
@@ -582,16 +709,67 @@ export function AtlasCosmosCanvas({
       if (showLabelsRef.current) {
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif'
+        ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif'
         const centerCore = cores.find(core => core.slug === MAIN_CORE)
         const centerName = centerCore?.name || 'Atlas'
-        ctx.fillStyle = 'rgba(235, 221, 197, 0.7)'
-        ctx.fillText(centerName, centerPoint.x, centerPoint.y + globeRadius + 16)
+        const centerWidth = ctx.measureText(centerName).width + 14
+        const cbx = clamp(centerPoint.x - centerWidth / 2, 6, w - centerWidth - 6)
+        const cby = clamp(centerPoint.y + globeRadius + 8, 6, h - 24)
+        ctx.fillStyle = 'rgba(6, 7, 9, 0.68)'
+        ctx.strokeStyle = 'rgba(236, 219, 187, 0.22)'
+        ctx.lineWidth = 0.8
+        roundedRect(ctx, cbx, cby, centerWidth, 19, 5)
+        ctx.fill()
+        ctx.stroke()
+        ctx.fillStyle = 'rgba(243, 232, 211, 0.9)'
+        ctx.fillText(centerName, centerPoint.x, cby + 10)
+      }
+
+      // Node labels: a compact, collision-aware layer for the most connected
+      // notes so the network stays readable without becoming a wall of text.
+      if (showLabelsRef.current) {
+        const occupied: Array<{ x: number; y: number; w: number; h: number }> = [
+          {
+            x: centerPoint.x - globeRadius * 2.1,
+            y: centerPoint.y - globeRadius * 2.1,
+            w: globeRadius * 4.2,
+            h: globeRadius * 4.2
+          }
+        ]
+        const candidates = [...projectedPlanets]
+          .filter(item => !item.planet.node.unresolved && item.planet.node.id !== selected && item.planet.node.id !== hoveredId)
+          .sort((a, b) => b.planet.node.degree - a.planet.node.degree)
+          .slice(0, 14)
+        ctx.font = '500 10.5px ui-sans-serif, system-ui, sans-serif'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        for (const { planet, point } of candidates) {
+          const label = (planet.node.title || planet.node.path || planet.node.id).slice(0, 28)
+          const textWidth = ctx.measureText(label).width
+          const boxW = textWidth + 14
+          const boxH = 19
+          const radius = Math.max(2, planet.size * 0.82 * point.scale)
+          const bx = clamp(point.x - boxW / 2, 6, w - boxW - 6)
+          const by = clamp(point.y + radius + 6, 6, h - boxH - 6)
+          if (occupied.some(rect => bx < rect.x + rect.w && bx + boxW > rect.x && by < rect.y + rect.h && by + boxH > rect.y)) {
+            continue
+          }
+          occupied.push({ x: bx, y: by, w: boxW, h: boxH })
+          ctx.fillStyle = 'rgba(5, 6, 8, 0.78)'
+          ctx.strokeStyle = 'rgba(236, 219, 187, 0.14)'
+          ctx.lineWidth = 0.7
+          roundedRect(ctx, bx, by, boxW, boxH, 4)
+          ctx.fill()
+          ctx.stroke()
+          ctx.fillStyle = 'rgba(246, 237, 219, 0.94)'
+          ctx.fillText(label, bx + 7, by + boxH / 2 + 0.5, boxW - 14)
+        }
+        ctx.textAlign = 'center'
       }
 
       // Labels for selected/hovered planets drawn at top for legibility.
       const focus = projectedPlanets.find(item => item.planet.node.id === (hoveredId ?? selected))
-      if (focus && showLabelsRef.current) {
+      if (focus) {
         const { planet, point } = focus
         const label = planet.node.title || planet.node.path || planet.node.id
         ctx.font = '500 12px ui-sans-serif, system-ui, sans-serif'

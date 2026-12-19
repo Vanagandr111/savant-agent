@@ -18,6 +18,17 @@ export interface CosmosOrbit {
   notes: number
   index: number
   ambient?: boolean
+  incl: number
+  asc: number
+}
+
+export interface CosmosNova {
+  x: number
+  y: number
+  z: number
+  size: number
+  phase: number
+  cool: boolean
 }
 
 export interface CosmosPlanet {
@@ -45,6 +56,7 @@ export interface CosmosLayout {
   orbits: CosmosOrbit[]
   planets: CosmosPlanet[]
   dust: CosmosDust[]
+  novas: CosmosNova[]
   centerNode: GraphNode | null
   edges: GraphEdge[]
   coreColor: Record<string, string>
@@ -70,7 +82,7 @@ export interface ProjectedPoint {
 
 export const COSMOS_MIN_ZOOM = 0.45
 export const COSMOS_MAX_ZOOM = 3.2
-export const COSMOS_DEFAULT_PITCH = 0.44
+export const COSMOS_DEFAULT_PITCH = 0.36
 export const COSMOS_FOCAL = 10.5
 
 const FALLBACK_COLORS = ['#e0b985', '#9fb6d8', '#d4a6c8', '#9fc7b4', '#d6c48f', '#b8a9df']
@@ -104,6 +116,44 @@ function colorFor(core: string, meta: Map<string, AtlasCoreMeta>, order: string[
   }
   const index = Math.max(0, order.indexOf(core))
   return FALLBACK_COLORS[index % FALLBACK_COLORS.length]!
+}
+
+/** Blend two hex colours; used to unify core hues into the warm star palette. */
+export function mixHex(from: string, to: string, amount: number): string {
+  const parse = (hex: string): [number, number, number] | null => {
+    const clean = hex.trim()
+    if (!clean.startsWith('#')) {
+      return null
+    }
+    const raw = clean.slice(1)
+    const full = raw.length === 3 ? raw.split('').map(char => char + char).join('') : raw.slice(0, 6)
+    const value = Number.parseInt(full, 16)
+    if (!Number.isFinite(value)) {
+      return null
+    }
+    return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+  }
+  const a = parse(from)
+  const b = parse(to)
+  if (!a || !b) {
+    return from
+  }
+  const k = Math.max(0, Math.min(1, amount))
+  const channel = (index: number) => Math.round(a[index]! + (b[index]! - a[index]!) * k)
+  return `#${[channel(0), channel(1), channel(2)].map(value => value.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** A point on a tilted orbit in world space. */
+export function orbitPoint(orbit: Pick<CosmosOrbit, 'incl' | 'asc'>, angle: number, radius: number, y = 0): { x: number; y: number; z: number } {
+  const x0 = Math.cos(angle) * radius
+  const z0 = Math.sin(angle) * radius
+  const ci = Math.cos(orbit.incl)
+  const si = Math.sin(orbit.incl)
+  const ca = Math.cos(orbit.asc)
+  const sa = Math.sin(orbit.asc)
+  const y1 = y * ci - z0 * si
+  const z1 = y * si + z0 * ci
+  return { x: x0 * ca + z1 * sa, y: y1, z: -x0 * sa + z1 * ca }
 }
 
 /** Compose the orbital layout for the current filtered graph slice. */
@@ -145,13 +195,19 @@ export function buildCosmos(nodes: readonly GraphNode[], edges: readonly GraphEd
     }
     const count = noteNodes.filter(node => node.core === slug).length
     const name = meta.get(slug)?.name || (slug === MAIN_CORE ? 'Main core' : slug)
+    const incl =
+      index === 0
+        ? 0.026
+        : (hashString(`incl:${slug}`) - 0.5) * 0.13 + (index % 2 === 0 ? 0.03 : -0.03)
     return {
       core: slug,
       name,
       color: colorFor(slug, meta, orderedSlugs),
       radius,
       notes: count,
-      index
+      index,
+      incl,
+      asc: hashString(`asc:${slug}`) * Math.PI * 2
     }
   })
 
@@ -167,19 +223,24 @@ export function buildCosmos(nodes: readonly GraphNode[], edges: readonly GraphEd
       color: colorFor(baseSlug, meta, [baseSlug]),
       radius: 1.55,
       notes: 0,
-      index: 0
+      index: 0,
+      incl: 0.026,
+      asc: 0
     })
     nextRadius = 2.35
   }
   while (orbits.length < 4) {
+    const index = orbits.length
     orbits.push({
-      core: `__ambient_${orbits.length}`,
+      core: `__ambient_${index}`,
       name: '',
       color: '#b9a98a',
       radius: nextRadius,
       notes: 0,
-      index: orbits.length,
-      ambient: true
+      index,
+      ambient: true,
+      incl: (hashString(`incl:ambient:${index}`) - 0.5) * 0.12,
+      asc: hashString(`asc:ambient:${index}`) * Math.PI * 2
     })
     nextRadius += 0.9
   }
@@ -198,17 +259,18 @@ export function buildCosmos(nodes: readonly GraphNode[], edges: readonly GraphEd
         orbit.index * 0.52 +
         (hashString(`angle:${node.id}`) - 0.5) * 0.16
       const radial = orbit.radius + (hashString(`r:${node.id}`) - 0.5) * 0.08
-      const y = (hashString(`y:${node.id}`) - 0.5) * (0.16 + orbit.index * 0.015)
+      const localY = (hashString(`y:${node.id}`) - 0.5) * (0.16 + orbit.index * 0.015)
       const size = node.unresolved
-        ? 2.3
-        : 3.1 + Math.min(5.6, Math.sqrt(Math.max(0, node.degree)) * 1.65) + (node.reviewed ? 0.5 : 0)
+        ? 2.2
+        : 2.7 + Math.min(5.8, Math.sqrt(Math.max(0, node.degree)) * 1.7) + (node.reviewed ? 0.6 : 0)
+      const position = orbitPoint(orbit, angle, radial, localY)
       planets.push({
         node,
         core: orbit.core,
         color: orbit.color,
-        x: Math.cos(angle) * radial,
-        y,
-        z: Math.sin(angle) * radial,
+        x: position.x,
+        y: position.y,
+        z: position.z,
         size,
         orbitIndex: orbit.index,
         angle
@@ -216,50 +278,86 @@ export function buildCosmos(nodes: readonly GraphNode[], edges: readonly GraphEd
     })
   }
 
-  // Ambient dust belts: richer around real cores, plus quiet outer belts so an
-  // empty vault still reads as a living system.
+  // Dust belts: several thousand fine warm specks concentrated into thin
+  // channels with organic clumps and a secondary belt, closer to a planetary
+  // ring system than an evenly dotted line.
   const dust: CosmosDust[] = []
   const rand = seeded(0x51a7c0de)
-  const belts = orbits.map(orbit => orbit.radius)
-  const totalDust = 2200
+  const totalDust = 7600
   for (let index = 0; index < totalDust; index += 1) {
-    const belt = belts[Math.floor(rand() * belts.length)]!
-    const spread = 0.035 + belt * 0.012
-    const radius = belt + (rand() - 0.5) * spread * 2
-    const angle = rand() * Math.PI * 2 + (index % 7) * GOLDEN
-    const thickness = 0.018 + radius * 0.018
+    const beltIndex = Math.min(orbits.length - 1, Math.floor(Math.pow(rand(), 1.55) * orbits.length))
+    const orbit = orbits[beltIndex]!
+    const belt = orbit.radius
+    const secondary = rand() < 0.36
+    const secondaryOffset = secondary ? (0.065 + rand() * 0.05) * (rand() < 0.5 ? -1 : 1) : 0
+    const spread = 0.026 + belt * 0.018 + (secondary ? 0.015 : 0)
+    const radial = Math.max(0.35, belt + secondaryOffset + (rand() - 0.5) * spread * 2)
+    const clumpCount = 2 + (beltIndex % 3)
+    const clumpPhase = hashString(`clump:${orbit.core}`) * Math.PI * 2
+    let angle = rand() * Math.PI * 2
+    if (rand() < 0.56) {
+      const clump = Math.floor(rand() * clumpCount)
+      const center = clumpPhase + (clump / clumpCount) * Math.PI * 2
+      angle = center + (rand() + rand() + rand() - 1.5) * 0.36
+    }
+    const thickness = 0.01 + radial * 0.012
+    const localY = (rand() - 0.5) * thickness * 2
+    const position = orbitPoint(orbit, angle, radial, localY)
     dust.push({
-      x: Math.cos(angle) * radius,
-      y: (rand() - 0.5) * thickness * 2,
-      z: Math.sin(angle) * radius,
-      size: 0.6 + rand() * 1.25,
-      alpha: 0.22 + rand() * 0.52,
-      warm: rand() > 0.12
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      size: 0.28 + Math.pow(rand(), 1.8) * 1.75,
+      alpha: 0.14 + rand() * 0.46,
+      warm: rand() > 0.045
     })
   }
-  // A sparse cloud of stray particles between the belts keeps the sky organic.
-  for (let index = 0; index < 90; index += 1) {
-    const radius = 1.1 + rand() * 5.0
+  // Sparse stray dust between belts keeps the disk organic and airy.
+  for (let index = 0; index < 180; index += 1) {
+    const orbit = orbits[Math.floor(rand() * orbits.length)]!
+    const radial = orbit.radius * (0.72 + rand() * 0.58)
     const angle = rand() * Math.PI * 2
+    const localY = (rand() - 0.5) * 0.48 * (radial / 5)
+    const position = orbitPoint(orbit, angle, radial, localY)
     dust.push({
-      x: Math.cos(angle) * radius,
-      y: (rand() - 0.5) * 1.5 * (radius / 5),
-      z: Math.sin(angle) * radius,
-      size: 0.4 + rand() * 0.85,
-      alpha: 0.08 + rand() * 0.2,
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      size: 0.35 + rand() * 0.85,
+      alpha: 0.06 + rand() * 0.16,
       warm: true
+    })
+  }
+
+  // A few subtle supernova beacons in the outer sea of the system.
+  const novas: CosmosNova[] = []
+  const novaRand = seeded(0x9e3779b9)
+  for (let index = 0; index < 4; index += 1) {
+    const angle = (index / 4) * Math.PI * 2 + novaRand() * 1.4
+    const orbit = orbits[(index + 1) % orbits.length]!
+    const radial = Math.max(3.4, orbit.radius + 0.6 + novaRand() * 1.2)
+    const position = orbitPoint(orbit, angle, radial, (novaRand() - 0.5) * 0.9)
+    novas.push({
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      size: 1.2 + novaRand() * 1.1,
+      phase: novaRand() * Math.PI * 2,
+      cool: novaRand() > 0.86
     })
   }
 
   const coreColor: Record<string, string> = {}
   for (const orbit of orbits) {
-    coreColor[orbit.core] = orbit.color
+    if (!orbit.ambient) {
+      coreColor[orbit.core] = orbit.color
+    }
   }
   if (centerNode) {
     coreColor[MAIN_CORE] = colorFor(MAIN_CORE, meta, orderedSlugs)
   }
 
-  return { orbits, planets, dust, centerNode, edges: [...edges], coreColor }
+  return { orbits, planets, dust, novas, centerNode, edges: [...edges], coreColor }
 }
 
 /** Project one 3D point through the tilted orbital camera. */
