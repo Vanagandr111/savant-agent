@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "commit": "c3c106fbc260fc74c3f65fcd988960928f204dc4",
+  "commit": "d42b92ce47f480bf50802e7e8686df9c53338afb",
   "branch": "dev",
-  "builtAt": "2026-12-19T15:48:30.000Z",
-  "dirty": false,
+  "builtAt": "2026-12-19T15:54:51.207Z",
+  "dirty": true,
   "source": "local",
   "commitDate": null,
   "baseVersion": null,
