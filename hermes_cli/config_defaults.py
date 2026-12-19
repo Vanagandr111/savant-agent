@@ -803,6 +803,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "curator": _aux(600),
         "monitor": _aux(60),   # important-mail 0-10 scorer; high-volume, small model fine
         "atlas_librarian": _aux(120),  # Atlas ingest/file-back/lint aux wiki compiler
+        "atlas_translator": _aux(120),  # Atlas EN/RU note translation with delta cache
         # Post-turn self-improvement fork (save memory / patch skill). "auto" = main model replaying
         # the full conversation (warm cache); other models replay a compact digest (~3-5x cheaper).
         # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps

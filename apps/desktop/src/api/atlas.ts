@@ -278,7 +278,7 @@ export interface AtlasLibrarianJob {
   ok?: boolean
   id?: string
   job_id: string
-  kind: 'ingest' | 'fileback' | 'lint' | 'ensure_core'
+  kind: 'ingest' | 'fileback' | 'lint' | 'ensure_core' | 'evolve'
   status: 'queued' | 'running' | 'done' | 'error'
   progress?: string
   core?: string | null
@@ -628,4 +628,86 @@ export function postAtlasScan(body: { root_path?: string; slug?: string; force?:
 
 export function getAtlasScanStatus(jobId: string): Promise<AtlasScanJob> {
   return hermesApi<AtlasScanJob>({ ...scope(), path: `/api/atlas/scan/status${query({ job_id: jobId })}` })
+}
+
+// ── Guide, translation and unseen counters ───────────────────────────────────
+
+export interface AtlasGuideFocus {
+  type: 'node' | 'core' | 'none'
+  path: string
+  core: string
+}
+
+export interface AtlasGuideReference {
+  path: string
+  title: string
+  core: string
+}
+
+export interface AtlasGuideResponse {
+  ok: boolean
+  query: string
+  answer: string
+  focus: AtlasGuideFocus
+  highlights: string[]
+  references: AtlasGuideReference[]
+  model_error?: string | null
+}
+
+export interface AtlasTranslationResponse {
+  ok: boolean
+  path: string
+  lang: string
+  translated: string
+  cached: boolean
+  stale: boolean
+  delta_blocks?: number
+  model_id?: string
+  file_hash?: string
+  updated_at?: string
+}
+
+export interface AtlasUnseen {
+  ok: boolean
+  count: number
+  pending: number
+  last_seen_at: number
+}
+
+export function postAtlasGuide(body: {
+  query: string
+  history?: Array<{ role: string; content: string }>
+  active_core?: string
+  active_path?: string
+}): Promise<AtlasGuideResponse> {
+  return hermesApi<AtlasGuideResponse>({ ...scope(), path: '/api/atlas/guide', method: 'POST', body })
+}
+
+export function getAtlasTranslation(path: string, lang: 'ru' | 'en'): Promise<AtlasTranslationResponse> {
+  return hermesApi<AtlasTranslationResponse>({ ...scope(), path: `/api/atlas/note/translate${query({ path, lang })}` })
+}
+
+export function postAtlasNoteTranslate(body: {
+  path: string
+  lang: 'ru' | 'en'
+  force?: boolean
+}): Promise<AtlasTranslationResponse> {
+  return hermesApi<AtlasTranslationResponse>({
+    ...scope(),
+    path: '/api/atlas/note/translate',
+    method: 'POST',
+    body
+  })
+}
+
+export function getAtlasUnseen(): Promise<AtlasUnseen> {
+  return hermesApi<AtlasUnseen>({ ...scope(), path: '/api/atlas/unseen' })
+}
+
+export function postAtlasMarkSeen(): Promise<{ ok: boolean; count: number; last_seen_at: number }> {
+  return hermesApi<{ ok: boolean; count: number; last_seen_at: number }>({
+    ...scope(),
+    path: '/api/atlas/mark-seen',
+    method: 'POST'
+  })
 }

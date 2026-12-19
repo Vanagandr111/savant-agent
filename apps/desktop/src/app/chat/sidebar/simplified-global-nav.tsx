@@ -64,6 +64,7 @@ import { routineNeedsAttention } from '../../routines/routine-model'
 import { useRoutinesCopy } from '../../routines/routines-copy'
 import { $openSheet } from '../../shell/shell-sheet'
 import type { SidebarNavItem } from '../../types'
+import { useAtlasUnseen } from './use-atlas-unseen'
 
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
 import { useIaNavigationMetrics } from './use-ia-navigation-metrics'
@@ -133,6 +134,7 @@ interface RailButtonProps {
   /** Something here needs the user (Routines: a failed or overdue routine), as a dot or count. */
   alert?: string
   count?: number
+  countMuted?: boolean
   label: string
   metric: IaAction
   onNavigate: () => void
@@ -150,6 +152,7 @@ function RailButton({
   children,
   collapsed,
   count,
+  countMuted,
   label,
   metric,
   onNavigate,
@@ -215,7 +218,11 @@ function RailButton({
       {alert ? (
         <span aria-hidden className="portal-nav-row-dot" data-slot="rail-alert" />
       ) : typeof count === 'number' && count > 0 ? (
-        <span aria-hidden className="portal-nav-row-count">
+        <span
+          aria-hidden
+          className={cn('portal-nav-row-count', countMuted && 'font-mono text-[10.5px] opacity-70')}
+          style={countMuted ? { background: 'transparent', color: 'var(--portal-text-tertiary)', borderRadius: 0 } : undefined}
+        >
           {count}
         </span>
       ) : null}
@@ -457,6 +464,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
   const pluginPages = useSimplifiedPluginPages()
   const navPrefs = useContributions(SIDEBAR_NAV_PREFS_AREA)
   const routinesAlert = useRoutinesAlert()
+  const atlasUnseen = useAtlasUnseen()
   useIaNavigationMetrics(view)
   // (the session list, the profile switcher), so a nav preference never moves or hides them, just as
   // Settings stays at the foot. The rest are classic's nav rows by the same ids, and plugin pages.
@@ -601,6 +609,8 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
         alert={item.area === 'cron' ? routinesAlert : undefined}
         area={item.area}
         collapsed={collapsed}
+        count={item.area === 'atlas' ? atlasUnseen : undefined}
+        countMuted={item.area === 'atlas'}
         key={item.id}
         label={item.label}
         metric={item.metric}

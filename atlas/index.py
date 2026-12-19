@@ -111,7 +111,14 @@ class AtlasIndex:
                     commit_sha TEXT,
                     updated TEXT,
                     access_count INTEGER NOT NULL DEFAULT 0,
-                    last_accessed_at REAL
+                    last_accessed_at REAL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    changed_by TEXT NOT NULL DEFAULT 'user',
+                    changed_at REAL NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS atlas_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS links (
                     src_path TEXT NOT NULL,
@@ -141,6 +148,12 @@ class AtlasIndex:
                 conn.execute("ALTER TABLE notes ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
             if "last_accessed_at" not in columns:
                 conn.execute("ALTER TABLE notes ADD COLUMN last_accessed_at REAL")
+            if "size_bytes" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0")
+            if "changed_by" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN changed_by TEXT NOT NULL DEFAULT 'user'")
+            if "changed_at" not in columns:
+                conn.execute("ALTER TABLE notes ADD COLUMN changed_at REAL NOT NULL DEFAULT 0")
             conn.commit()
             self._conn = conn
         return self._conn
@@ -210,25 +223,34 @@ class AtlasIndex:
             "source_session": str(meta.get("source_session") or ""),
             "commit_sha": str(meta.get("commit") or ""),
             "updated": str(meta.get("updated") or ""),
+            "size_bytes": len(body.encode("utf-8")),
             "body": body,
             "links": links,
         }
 
-    def _upsert_record(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
+    def _upsert_record(self, conn: sqlite3.Connection, record: dict[str, Any], *, actor: str = "user") -> None:
         rel = record["path"]
         old = conn.execute(
-            "SELECT access_count, last_accessed_at FROM notes WHERE path = ?", (rel,)
+            "SELECT hash, access_count, last_accessed_at, changed_by, changed_at FROM notes WHERE path = ?",
+            (rel,),
         ).fetchone()
         access_count = int(old["access_count"] or 0) if old is not None else 0
         last_accessed = old["last_accessed_at"] if old is not None else None
+        if old is not None and str(old["hash"] or "") == str(record["hash"] or ""):
+            changed_by = str(old["changed_by"] or "user")
+            changed_at = float(old["changed_at"] or 0)
+        else:
+            changed_by = "agent" if str(actor or "").lower() in {"agent", "librarian", "scan", "ingest", "evolve"} else "user"
+            changed_at = time.time()
         conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel,))
         conn.execute("DELETE FROM links WHERE src_path = ?", (rel,))
         conn.execute("DELETE FROM notes WHERE path = ?", (rel,))
         conn.execute(
             """
             INSERT INTO notes(path, core, type, title, tags, reviewed, auto_generated, mtime, hash,
-                              note_id, source_session, commit_sha, updated, access_count, last_accessed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              note_id, source_session, commit_sha, updated, access_count, last_accessed_at,
+                              size_bytes, changed_by, changed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rel,
@@ -246,6 +268,9 @@ class AtlasIndex:
                 record["updated"],
                 access_count,
                 last_accessed,
+                int(record.get("size_bytes") or 0),
+                changed_by,
+                changed_at,
             ),
         )
         conn.execute(
@@ -279,7 +304,7 @@ class AtlasIndex:
                 changed += 1
         return changed
 
-    def update_note(self, rel: str, *, force: bool = False) -> bool:
+    def update_note(self, rel: str, *, force: bool = False, actor: str = "user") -> bool:
         """Incrementally index one ``.md`` note (remove if the file vanished)."""
         rel = note_rel_from_atlas(rel)
         if not rel.endswith(".md"):
@@ -304,7 +329,7 @@ class AtlasIndex:
                 if existing is not None and existing["hash"] == record["hash"] and float(existing["mtime"]) == record["mtime"]:
                     return False
             with conn:
-                self._upsert_record(conn, record)
+                self._upsert_record(conn, record, actor=actor)
                 self._resolve_pending_links(conn)
             return True
 
@@ -358,8 +383,14 @@ class AtlasIndex:
                 for rel in files:
                     record = self._parse_note_file(rel)
                     if record is not None:
-                        self._upsert_record(conn, record)
+                        self._upsert_record(conn, record, actor="user")
                 self._resolve_pending_links(conn)
+            try:
+                from atlas import translator
+
+                translator.cleanup_orphans(self.vault)
+            except Exception:
+                pass
             return len(files)
 
     # -- graph/status counts ----------------------------------------------
@@ -403,7 +434,7 @@ class AtlasIndex:
             rows = conn.execute(
                 f"""
                 SELECT path, core, type, title, tags, reviewed, auto_generated, updated,
-                       access_count, last_accessed_at, mtime
+                       access_count, last_accessed_at, mtime, size_bytes, changed_by, changed_at
                 FROM notes {where} ORDER BY path
                 """
             ).fetchall()
@@ -420,6 +451,9 @@ class AtlasIndex:
                 "access_count": int(row["access_count"] or 0) if "access_count" in row.keys() else 0,
                 "last_accessed_at": row["last_accessed_at"] if "last_accessed_at" in row.keys() else None,
                 "mtime": float(row["mtime"] or 0.0) if "mtime" in row.keys() else 0.0,
+                "size_bytes": int(row["size_bytes"] or 0) if "size_bytes" in row.keys() else 0,
+                "changed_by": str(row["changed_by"] or "user") if "changed_by" in row.keys() else "user",
+                "changed_at": float(row["changed_at"] or 0.0) if "changed_at" in row.keys() else 0.0,
             }
             for row in rows
         ]
@@ -445,7 +479,7 @@ class AtlasIndex:
         with self._lock:
             conn = self._connect()
             row = conn.execute(
-                "SELECT path, core, type, title, tags, reviewed, auto_generated, hash, mtime, updated FROM notes WHERE path = ?",
+                "SELECT path, core, type, title, tags, reviewed, auto_generated, hash, mtime, updated, size_bytes FROM notes WHERE path = ?",
                 (rel,),
             ).fetchone()
         if row is None:
@@ -461,7 +495,42 @@ class AtlasIndex:
             "hash": row["hash"],
             "mtime": row["mtime"],
             "updated": row["updated"],
+            "size_bytes": int(row["size_bytes"] or 0) if "size_bytes" in row.keys() else 0,
         }
+
+    # -- unseen agent changes ----------------------------------------------
+
+    def last_seen_at(self) -> float:
+        with self._lock:
+            conn = self._connect()
+            row = conn.execute("SELECT value FROM atlas_meta WHERE key = 'last_seen_at'").fetchone()
+        try:
+            return float(row["value"]) if row is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    def mark_seen(self, when: Optional[float] = None) -> float:
+        stamp = time.time() if when is None else float(when)
+        with self._lock:
+            conn = self._connect()
+            with conn:
+                conn.execute(
+                    "INSERT INTO atlas_meta(key, value) VALUES('last_seen_at', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(stamp),),
+                )
+        return stamp
+
+    def unseen_count(self) -> int:
+        seen = self.last_seen_at()
+        with self._lock:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM notes WHERE changed_by = 'agent' AND changed_at > ? "
+                "AND path NOT LIKE '%/INDEX.md' AND path NOT LIKE '%/LOG.md' AND path NOT LIKE '%/SCHEMA.md'",
+                (seen,),
+            ).fetchone()
+        return int(row["n"] or 0) if row is not None else 0
 
     # -- usage feedback ----------------------------------------------------
 

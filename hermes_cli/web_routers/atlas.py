@@ -14,7 +14,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
-from atlas import librarian, ops, session_overlay
+from atlas import guide, librarian, ops, session_overlay, translator
 from atlas.ops import AtlasError
 from atlas.resolve import resolve_active_core
 from hermes_cli.web_routers._common import destructive_profile, scoped_to_thread
@@ -94,6 +94,19 @@ class LibrarianEvolveBody(_Body):
     use_llm: bool = False
 
 
+class GuideBody(_Body):
+    query: str
+    history: list[dict[str, Any]] = []
+    active_core: Optional[str] = None
+    active_path: Optional[str] = None
+
+
+class TranslateBody(_Body):
+    path: str
+    lang: str = "ru"
+    force: bool = False
+
+
 async def _run(profile: Optional[str], fn) -> Any:
     try:
         return await scoped_to_thread(profile or None, fn)
@@ -127,6 +140,83 @@ def _active_summary(instance, session_id: Optional[str] = None, cwd: Optional[st
         "hint": active.get("hint") or "",
         "architecture_status": active.get("architecture_status") or "missing",
     }
+
+
+@router.post("/api/atlas/guide")
+async def api_atlas_guide(body: GuideBody, profile: Optional[str] = None):
+    """Answer a question about the knowledge base without touching chat state.db."""
+
+    def _work():
+        return guide.guide_answer(
+            ops.open_atlas(),
+            body.query,
+            history=body.history,
+            active_core=body.active_core,
+            active_path=body.active_path,
+        )
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/atlas/note/translate")
+async def api_atlas_note_translate(body: TranslateBody, profile: Optional[str] = None):
+    """Translate a note with the delta cache; the original Markdown stays untouched."""
+
+    def _work():
+        instance = ops.open_atlas()
+        try:
+            return translator.translate_note(instance, body.path, body.lang, force=bool(body.force))
+        except FileNotFoundError as exc:
+            raise AtlasError(404, str(exc)) from exc
+
+    return await _run(profile, _work)
+
+
+@router.get("/api/atlas/note/translate")
+async def api_atlas_note_translate_get(
+    path: str,
+    lang: str = "ru",
+    profile: Optional[str] = None,
+):
+    """Return a cached translation and whether the source file changed since."""
+
+    def _work():
+        instance = ops.open_atlas()
+        try:
+            return translator.get_cached_translation(instance, path, lang)
+        except FileNotFoundError as exc:
+            raise AtlasError(404, str(exc)) from exc
+
+    return await _run(profile, _work)
+
+
+@router.get("/api/atlas/unseen")
+async def api_atlas_unseen(profile: Optional[str] = None):
+    """Count agent-changed notes since last seen plus pending proposals."""
+
+    def _work():
+        instance = ops.open_atlas()
+        pending = librarian.list_pending(vault=instance)
+        return {
+            "ok": True,
+            "count": instance.index.unseen_count(),
+            "pending": int(pending.get("count") or 0),
+            "last_seen_at": instance.index.last_seen_at(),
+        }
+
+    return await _run(profile, _work)
+
+
+@router.post("/api/atlas/mark-seen")
+async def api_atlas_mark_seen(profile: Optional[str] = None):
+    """Mark all current agent changes as seen."""
+
+    def _work():
+        instance = ops.open_atlas()
+        stamp = instance.index.mark_seen()
+        return {"ok": True, "count": 0, "last_seen_at": stamp}
+
+    return await _run(profile, _work)
 
 
 @router.get("/api/atlas/graph")

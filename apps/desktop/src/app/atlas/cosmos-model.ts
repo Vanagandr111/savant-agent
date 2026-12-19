@@ -9,6 +9,7 @@
 
 import { type AtlasCoreMeta } from '@/api/atlas'
 import { type GraphEdge, type GraphNode, MAIN_CORE } from './graph-model'
+import { starSizeMultiplier } from './star-size'
 
 export interface Vec3 {
   x: number
@@ -479,7 +480,7 @@ export function buildGalaxy(
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const size = 1.1 + 1.5 * normalized
+        const size = (1.1 + 1.5 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
           node,
           systemSlug: system.slug,
@@ -512,7 +513,7 @@ export function buildGalaxy(
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const size = 1.1 + 1.5 * normalized
+        const size = (1.1 + 1.5 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
           node,
           systemSlug: system.slug,

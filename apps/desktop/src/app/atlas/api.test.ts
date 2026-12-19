@@ -16,8 +16,13 @@ import {
   getAtlasSessionDay,
   getAtlasSessionSubject,
   getAtlasSessionsOverview,
+  getAtlasTranslation,
+  getAtlasUnseen,
   getLibrarianPending,
   getLibrarianStatus,
+  postAtlasGuide,
+  postAtlasMarkSeen,
+  postAtlasNoteTranslate,
   postLibrarianEvolve,
   postLibrarianIngest,
   postLibrarianLint,
@@ -78,6 +83,43 @@ describe('atlas API client', () => {
     const approveCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string }
     expect(approveCall.path).toBe('/api/atlas/librarian/pending/p_abc123/approve')
     expect(approveCall.method).toBe('POST')
+  })
+
+  it('calls guide, translation and unseen endpoints', async () => {
+    mockHermes.mockResolvedValue({ ok: true })
+    await postAtlasGuide({ query: 'где настройки', active_core: 'getting-started' })
+    const guideCall = mockHermes.mock.calls.at(-1)?.[0] as {
+      path: string
+      method: string
+      body: Record<string, unknown>
+    }
+    expect(guideCall.path).toBe('/api/atlas/guide')
+    expect(guideCall.method).toBe('POST')
+    expect(guideCall.body.query).toBe('где настройки')
+    expect(guideCall.body.active_core).toBe('getting-started')
+
+    await getAtlasTranslation('cores/demo/wiki/concepts/a.md', 'ru')
+    const getTranslation = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
+    expect(getTranslation.path).toContain('/api/atlas/note/translate?')
+    expect(getTranslation.path).toContain('lang=ru')
+    expect(getTranslation.path).toContain('path=cores%2Fdemo')
+
+    await postAtlasNoteTranslate({ path: 'cores/demo/wiki/concepts/a.md', lang: 'ru', force: true })
+    const postTranslation = mockHermes.mock.calls.at(-1)?.[0] as {
+      path: string
+      method: string
+      body: Record<string, unknown>
+    }
+    expect(postTranslation.path).toBe('/api/atlas/note/translate')
+    expect(postTranslation.method).toBe('POST')
+    expect(postTranslation.body.force).toBe(true)
+
+    await getAtlasUnseen()
+    expect((mockHermes.mock.calls.at(-1)?.[0] as { path: string }).path).toBe('/api/atlas/unseen')
+    await postAtlasMarkSeen()
+    const seenCall = mockHermes.mock.calls.at(-1)?.[0] as { path: string; method: string }
+    expect(seenCall.path).toBe('/api/atlas/mark-seen')
+    expect(seenCall.method).toBe('POST')
   })
 })
 

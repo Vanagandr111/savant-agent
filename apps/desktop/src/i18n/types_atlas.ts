@@ -30,6 +30,13 @@ export interface AtlasTranslations {
   reviewed: string
   reviewedOn: string
   reviewedOff: string
+  inGalaxy: string
+  read: string
+  modified: string
+  draft: string
+  outline: string
+  deleteToTrash: string
+  updatedLabel: string
   move: string
   movePlaceholder: string
   rewriteLinks: string

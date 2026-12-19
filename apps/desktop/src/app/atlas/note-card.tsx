@@ -9,6 +9,8 @@ import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 import { parseMarkdown, tokenizeInline } from './note-markdown'
+import { NoteTranslationToggle } from './note-translation-toggle'
+import { useNoteTranslation, stripFrontmatter } from './use-note-translation'
 import { useAtlasNoteEditor } from './use-note-editor'
 import { type WikiTitleMap, resolveWikiTitle } from './wiki-links'
 
@@ -84,7 +86,15 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
     onNoteClosed: onClose
   })
   const note = controller.note
-  const blocks = useMemo(() => parseMarkdown(controller.body), [controller.body])
+  const translation = useNoteTranslation(path)
+  const displayBody = useMemo(
+    () =>
+      controller.mode === 'preview' && translation.lang === 'ru' && translation.translated
+        ? stripFrontmatter(translation.translated)
+        : controller.body,
+    [controller.body, controller.mode, translation.lang, translation.translated]
+  )
+  const blocks = useMemo(() => parseMarkdown(displayBody), [displayBody])
   const crumbs = useMemo(() => path.split('/').filter(Boolean), [path])
 
   return (
@@ -99,6 +109,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
           ))}
         </div>
         <div className='atlas-note-card-actions'>
+          <NoteTranslationToggle translation={translation} />
           <button
             className='atlas-card-action'
             onClick={() => controller.setMode(controller.mode === 'edit' ? 'preview' : 'edit')}
@@ -183,6 +194,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
               </div>
             )}
             {controller.linkNotice && <div className='atlas-card-notice'>{controller.linkNotice}</div>}
+            {translation.error && <div className='atlas-card-error' role='alert'>{translation.error}</div>}
             {blocks.length === 0 ? (
               <p className='atlas-card-muted'>{copy.emptyPreview}</p>
             ) : (

@@ -29,6 +29,7 @@ from atlas import service, session_overlay
 from atlas import resolve as atlas_resolve
 from atlas import secrets as secret_guard
 from atlas.resolve import architecture_status, resolve_active_core, resolve_location
+from atlas import translator
 from atlas.vault import (
     AtlasVault,
     atomic_write_text,
@@ -1193,6 +1194,10 @@ def run_lint(
         for issue in reports[slug]["issues"]:
             flat_issues.append({"core": slug, **issue})
     total_issues = sum(item["total_issues"] for item in reports.values())
+    try:
+        translator.cleanup_orphans(instance)
+    except Exception:
+        pass
     aggregate = {
         "ok": True,
         "schema": "atlas.lint.v1",

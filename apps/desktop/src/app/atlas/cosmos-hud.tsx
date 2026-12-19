@@ -54,6 +54,7 @@ export interface CosmosHudProps {
   explorerCollapsed: boolean
   telemetry: CosmosTelemetry
   onRecentSelect?: (path: string) => void
+  onOpenModels?: () => void
 }
 
 function Sparkline({ values }: { values: number[] }) {
@@ -111,7 +112,8 @@ export function CosmosHud({
   onHideSunsToggle,
   explorerCollapsed,
   telemetry,
-  onRecentSelect
+  onRecentSelect,
+  onOpenModels
 }: CosmosHudProps) {
   const qualityLabel = {
     high: copy.galaxyQualityHigh,
@@ -217,6 +219,11 @@ export function CosmosHud({
                 <option value='performance'>{qualityLabel.performance}</option>
               </select>
             </label>
+            {onOpenModels && (
+              <button className='atlas-cosmos-models-link' onClick={onOpenModels} type='button'>
+                Модели → Настройки
+              </button>
+            )}
           </div>
         )}
       </div>

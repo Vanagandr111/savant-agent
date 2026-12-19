@@ -246,6 +246,7 @@ def get_graph(
             "degree": 0,
             "is_core_hub": PurePosixPath(path).name == "INDEX.md",
             "unresolved": False,
+            "size_bytes": int(meta.get("size_bytes") or 0),
         }
     edges: list[dict[str, Any]] = []
     for link in raw_links:
@@ -270,6 +271,7 @@ def get_graph(
                     "degree": 0,
                     "is_core_hub": False,
                     "unresolved": True,
+                    "size_bytes": 0,
                 }
             target = ghost_id
             unresolved = True
@@ -534,7 +536,7 @@ def save_note(
     file_path = _resolve_note(instance, rel)
     with instance.lock():
         _check_expected(file_path, expected_version)
-        instance.write_note(rel, text, log_action="edit", log_detail=rel)
+        instance.write_note(rel, text, log_action="edit", log_detail=rel, actor="user")
     _refresh_core(instance, rel)
     return get_note(instance, rel)
 
@@ -744,9 +746,15 @@ def move_note(
             old_file.rename(new_file)
             moved = True
             instance.index.remove_note(old_rel)
-            instance.index.update_note(new_rel)
+            instance.index.update_note(new_rel, actor="user")
             for src_rel in rewritten_sources:
-                instance.index.update_note(src_rel)
+                instance.index.update_note(src_rel, actor="user")
+            try:
+                from atlas import translator
+
+                translator.move_cached_note(instance, old_rel, new_rel)
+            except Exception:
+                pass
             old_core = core_of_path(old_rel)
             new_core = core_of_path(new_rel)
             for core in {old_core, new_core, *(core_of_path(src) for src in rewritten_sources)}:
@@ -829,6 +837,12 @@ def delete_note(
         atomic_write_text(entry_dir / "meta.json", json.dumps(record, ensure_ascii=False, indent=2) + "\n")
         file_path.unlink()
         instance.index.remove_note(rel)
+        try:
+            from atlas import translator
+
+            translator.delete_cached_note(instance, rel)
+        except Exception:
+            pass
         core = core_of_path(rel)
         if core != CORE_DIR:
             instance.refresh_core_index(core)
@@ -882,7 +896,7 @@ def restore_trash(instance: AtlasVault, trash_id: str) -> dict[str, Any]:
         raise AtlasError(413, f"note exceeds {MAX_NOTE_BYTES} bytes")
     dest.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(dest, data)
-    instance.index.update_note(rel)
+    instance.index.update_note(rel, actor="user")
     _refresh_core(instance, rel)
     instance.append_log(
         "restore",

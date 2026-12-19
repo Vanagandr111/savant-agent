@@ -444,6 +444,7 @@ def _normalize_config_for_web(config: dict[str, Any]) -> dict[str, Any]:
 _AUX_TASK_SLOTS: tuple[str, ...] = (
     "vision", "compression", "approval", "mcp", "title_generation", "review", "voice_chat",
     "triage_specifier", "kanban_decomposer", "profile_describer", "curator",
+    "atlas_librarian", "atlas_translator",
 )
 
 

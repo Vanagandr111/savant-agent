@@ -11,6 +11,7 @@ import type { AppView } from '../../routes'
 import type { SidebarNavItem } from '../../types'
 
 import { INBOX_NAV_ITEM, InboxNavBadge, inboxNavShown } from './inbox-nav-badge'
+import { useAtlasUnseen } from './use-atlas-unseen'
 
 // A row's `tier` is the one mode it belongs to (Simple keeps the setup rows,
 // Advanced adds the readouts); the list filters once, nothing is passed down.
@@ -99,7 +100,26 @@ export function useSidebarNavItems(
   )
 }
 
-/** What a row carries after its label (the Inbox's unread count). */
+/** Quiet Atlas unseen counter: monospaced muted number, never a red dot. */
+function AtlasNavUnseen() {
+  const count = useAtlasUnseen()
+  if (count <= 0) {
+    return null
+  }
+  return (
+    <span
+      aria-label={`Новых изменений Атласа: ${count}`}
+      className='ml-auto pr-1.5 font-mono text-[10.5px] tabular-nums text-(--portal-text-tertiary) opacity-70'
+    >
+      {count}
+    </span>
+  )
+}
+
+/** What a row carries after its label (the Inbox's unread count, Atlas unseen count). */
 export function NavItemTrailing({ item }: { item: SidebarNavItem }) {
-  return item.id === INBOX_NAV_ITEM.id ? <InboxNavBadge /> : null
+  if (item.id === INBOX_NAV_ITEM.id) {
+    return <InboxNavBadge />
+  }
+  return item.id === 'atlas' ? <AtlasNavUnseen /> : null
 }

@@ -933,7 +933,7 @@ class AtlasVault:
                 core = core_of_path(rel)
                 self.append_log(log_action, log_detail or rel, core=None if core == CORE_DIR else core, actor=actor)
         if update_index and rel.endswith(".md"):
-            self.index.update_note(rel)
+            self.index.update_note(rel, actor=actor)
         return path
 
     def write_raw_bytes(self, rel: str, data: bytes) -> Path:

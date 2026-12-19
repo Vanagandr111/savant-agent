@@ -18,10 +18,12 @@ import {
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { markAtlasSeen } from '@/store/atlas-unseen'
 
 import {
   type AtlasCoreMeta,
   type AtlasGraph,
+  type AtlasGuideFocus,
   type AtlasNote,
   type AtlasScanJob,
   type AtlasTree,
@@ -38,13 +40,18 @@ import {
   postAtlasScan
 } from '@/api/atlas'
 import { AtlasAuditPanel } from './audit-panel'
+import { AtlasDock } from './atlas-dock'
+import { AtlasGuideChat } from './atlas-guide-chat'
+import { backlinkDisplayTitle, noteDisplayTitle, outlinkDisplayTitle, outlineHeadings } from './atlas-labels'
 import { buildWikiTitleMap } from './wiki-links'
 import { AtlasGraphViewport } from './AtlasGraphViewport'
 import { AtlasIcon, type AtlasIconName } from './icons'
+import { NoteTranslationToggle } from './note-translation-toggle'
 import { splitContent } from './note-markdown'
 import { AtlasNewNoteForm, AtlasNoteEditor } from './note-sheet'
 import { AtlasSessionsPanel } from './sessions-panel'
 import { useAtlasNoteEditor } from './use-note-editor'
+import { useNoteTranslation } from './use-note-translation'
 import './atlas.css'
 import './atlas-obsidian.css'
 
@@ -238,18 +245,52 @@ export function AtlasView() {
   const [activeTab, setActiveTab] = useState<TabId>('graph')
   const [noteTabs, setNoteTabs] = useState<string[]>([])
   const [secondaryTabs, setSecondaryTabs] = useState<SecondaryTab[]>([])
-  const [inspectorOpen, setInspectorOpen] = useState(false)
+  // Graph and note tabs keep their own side-panel state: graph opens as pure cosmos
+  // (both collapsed), notes open the tree + link inspector (structure and neighbours in one click).
+  const [graphExplorerOpen, setGraphExplorerOpen] = useState(false)
+  const [graphInspectorOpen, setGraphInspectorOpen] = useState(false)
+  const [noteExplorerOpen, setNoteExplorerOpen] = useState(true)
+  const [noteInspectorOpen, setNoteInspectorOpen] = useState(true)
   const [inspectedPath, setInspectedPath] = useState<string | null>(null)
   const [inspectorNote, setInspectorNote] = useState<AtlasNote | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [galaxyFocus, setGalaxyFocus] = useState<{ path: string; nonce: number } | null>(null)
+  const galaxyFocusNonce = useRef(0)
 
-  const [explorerOpen, setExplorerOpen] = useState(false)
+  const noteContext = activeTab !== 'graph' && isNoteTab(activeTab)
+  const explorerOpen = noteContext ? noteExplorerOpen : graphExplorerOpen
+  const inspectorOpen = noteContext ? noteInspectorOpen : graphInspectorOpen
+  const setExplorerOpen = useCallback(
+    (open: boolean) => {
+      if (noteContext) {
+        setNoteExplorerOpen(open)
+      } else {
+        setGraphExplorerOpen(open)
+      }
+    },
+    [noteContext]
+  )
+  const setInspectorOpen = useCallback(
+    (open: boolean) => {
+      if (noteContext) {
+        setNoteInspectorOpen(open)
+      } else {
+        setGraphInspectorOpen(open)
+      }
+    },
+    [noteContext]
+  )
+
   const [explorerWidth, setExplorerWidth] = useState(240)
   const [treeQuery, setTreeQuery] = useState('')
   const [foldersOpen, setFoldersOpen] = useState(true)
   const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null)
 
   const [scanOpen, setScanOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [guideFocus, setGuideFocus] = useState<AtlasGuideFocus | null>(null)
+  const [guideHighlights, setGuideHighlights] = useState<string[]>([])
+  const [cleanView, setCleanView] = useState(false)
   const [scanRoot, setScanRoot] = useState('')
   const [scanSlug, setScanSlug] = useState('')
   const [scanForce, setScanForce] = useState(false)
@@ -384,6 +425,45 @@ export function AtlasView() {
     onNoteClosed: handleNoteClosed,
     onNoteMoved: handleNoteMoved
   })
+  const noteTranslation = useNoteTranslation(activeNotePath)
+
+  const flyToGalaxy = () => {
+    const path = noteController.note?.path
+    if (!path) {
+      return
+    }
+    goTab('graph')
+    galaxyFocusNonce.current += 1
+    setGalaxyFocus({ path, nonce: galaxyFocusNonce.current })
+  }
+
+  // Ctrl+E toggles reading / editing for the open note (Obsidian muscle memory).
+  useEffect(() => {
+    if (!activeNotePath) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return
+      }
+      if (event.key.toLowerCase() !== 'e') {
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) {
+        return
+      }
+      event.preventDefault()
+      noteController.setMode(noteController.mode === 'edit' ? 'preview' : 'edit')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeNotePath, noteController.mode, noteController.setMode])
+
+  useEffect(() => {
+    void markAtlasSeen()
+    window.dispatchEvent(new Event('atlas:seen'))
+  }, [])
 
   const goTab = (id: TabId) => {
     if (activeNotePath && activeNotePath !== id && noteController.dirty) {
@@ -532,7 +612,7 @@ export function AtlasView() {
     if (id === 'graph') {
       return copy.graph
     }
-    return noteLabel(id)
+    return noteDisplayTitle(graph?.nodes, id)
   }
 
   const tabIds: TabId[] = ['graph', ...secondaryTabs, ...noteTabs]
@@ -551,9 +631,96 @@ export function AtlasView() {
   const updatedAt = inspectorNote
     ? String(inspectorNote.frontmatter?.updated ?? inspectorNote.frontmatter?.updated_at ?? '—')
     : '—'
+  const showNoteInspector = activeTab !== 'graph' && isNoteTab(activeTab)
+  const noteOutline = useMemo(
+    () => (showNoteInspector && inspectorNote ? outlineHeadings(inspectorNote.content) : []),
+    [inspectorNote, showNoteInspector]
+  )
+  const activeNote = activeNotePath ? noteController.note : null
+  const activeNoteCoreName = activeNote
+    ? cores.find(core => core.slug === activeNote.core)?.name || activeNote.core
+    : ''
+  const activeNoteHub = activeNote
+    ? (graph?.nodes ?? []).find(node => node.is_core_hub && node.core === activeNote.core && !node.unresolved)
+    : undefined
+  const jumpToHeading = (index: number) => {
+    const scroll = () => {
+      const headings = document.querySelectorAll('.atlas-pane-note .atlas-preview :is(h1, h2, h3)')
+      const target = headings[index]
+      if (target instanceof HTMLElement) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }
+    if (noteController.mode !== 'preview') {
+      noteController.setMode('preview')
+      window.setTimeout(scroll, 60)
+    } else {
+      scroll()
+    }
+  }
 
   return (
     <div className='atlas-ide' data-slot='atlas-workspace'>
+      <div className='atlas-tabbar' data-slot='atlas-tabbar'>
+        <div className='atlas-tabs'>
+          {!explorerOpen && (
+            <Tip label={copy.showExplorer} side='bottom'>
+              <button className='atlas-tb-btn' onClick={() => setExplorerOpen(true)} type='button'>
+                <AtlasIcon name='panelLeft' />
+              </button>
+            </Tip>
+          )}
+          {tabIds.map(id => {
+            const active = activeTab === id
+            return (
+              <div
+                aria-selected={active}
+                className={cn('atlas-tab', active && 'is-active')}
+                key={id}
+                onClick={() => goTab(id)}
+                onAuxClick={event => {
+                  if (event.button === 1) {
+                    closeTab(id)
+                  }
+                }}
+                role='tab'
+                title={isNoteTab(id) ? id : tabLabel(id)}
+              >
+                {id === 'graph' && <span className='atlas-tab-star'>✦</span>}
+                <span className='atlas-tab-label'>{tabLabel(id)}</span>
+                {id !== 'graph' && (
+                  <button
+                    aria-label={copy.closeTab}
+                    className='atlas-tab-close'
+                    onClick={event => {
+                      event.stopPropagation()
+                      closeTab(id)
+                    }}
+                    type='button'
+                  >
+                    <AtlasIcon name='x' size={12} />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {!noteContext && (
+          <div className='atlas-tabbar-right'>
+            <Tip label={inspectorOpen ? copy.closeInspector : copy.openInspector} side='bottom'>
+              <button
+                aria-label={inspectorOpen ? copy.closeInspector : copy.openInspector}
+                aria-pressed={inspectorOpen}
+                className={cn('atlas-tb-btn', inspectorOpen && 'is-active')}
+                onClick={() => setInspectorOpen(!inspectorOpen)}
+                type='button'
+              >
+                <AtlasIcon name='panelRight' />
+              </button>
+            </Tip>
+          </div>
+        )}
+      </div>
       <div className='atlas-ide-body'>
         {explorerOpen && (
           <>
@@ -641,161 +808,157 @@ export function AtlasView() {
         )}
 
         <section className='atlas-center'>
-          <div className='atlas-tabbar' data-slot='atlas-tabbar'>
-            <div className='atlas-tabs'>
-              {!explorerOpen && (
-                <Tip label={copy.showExplorer} side='bottom'>
-                  <button className='atlas-tb-btn' onClick={() => setExplorerOpen(true)} type='button'>
-                    <AtlasIcon name='panelLeft' />
-                  </button>
-                </Tip>
-              )}
-              {tabIds.map(id => {
-                const active = activeTab === id
-                return (
-                  <div
-                    aria-selected={active}
-                    className={cn('atlas-tab', active && 'is-active')}
-                    key={id}
-                    onClick={() => goTab(id)}
-                    onAuxClick={event => {
-                      if (event.button === 1) {
-                        closeTab(id)
-                      }
-                    }}
-                    role='tab'
-                    title={isNoteTab(id) ? id : tabLabel(id)}
+          {activeNote && (
+            <div className='atlas-note-toolbar' data-slot='atlas-note-toolbar'>
+              <div className='atlas-note-toolbar-left'>
+                <nav aria-label={copy.breadcrumbLabel} className='atlas-note-crumbs'>
+                  <button
+                    className='atlas-note-crumb'
+                    disabled={!activeNoteHub}
+                    onClick={() => activeNoteHub && openNoteTab(activeNoteHub.path)}
+                    title={activeNoteHub?.path ?? copy.coreLabel}
+                    type='button'
                   >
-                    {id === 'graph' && <span className='atlas-tab-star'>✦</span>}
-                    <span className='atlas-tab-label'>{tabLabel(id)}</span>
-                    {id !== 'graph' && (
+                    {activeNoteCoreName}
+                  </button>
+                  <span className='atlas-note-crumb-sep'>/</span>
+                  <button
+                    className='atlas-note-crumb'
+                    onClick={() => {
+                      setExplorerOpen(true)
+                      setTreeQuery(activeNote.category)
+                    }}
+                    title={copy.categoryLabel}
+                    type='button'
+                  >
+                    {activeNote.category}
+                  </button>
+                </nav>
+                <button className='atlas-galaxy-btn' onClick={flyToGalaxy} title={copy.inGalaxy} type='button'>
+                  <span aria-hidden='true' className='atlas-galaxy-star'>✦</span>
+                  {copy.inGalaxy}
+                </button>
+              </div>
+              <div className='atlas-note-toolbar-right'>
+                <div aria-label={copy.toggleMode} className='atlas-mode-segment' role='group'>
+                  <button
+                    aria-pressed={noteController.mode === 'preview'}
+                    className={cn('atlas-mode-seg-btn', noteController.mode === 'preview' && 'is-active')}
+                    onClick={() => noteController.setMode('preview')}
+                    type='button'
+                  >
+                    {copy.read}
+                  </button>
+                  <button
+                    aria-pressed={noteController.mode === 'edit'}
+                    className={cn('atlas-mode-seg-btn', noteController.mode === 'edit' && 'is-active')}
+                    onClick={() => noteController.setMode('edit')}
+                    type='button'
+                  >
+                    {copy.edit}
+                  </button>
+                </div>
+                <NoteTranslationToggle translation={noteTranslation} />
+                <span
+                  className={cn(
+                    'atlas-save-state',
+                    noteController.dirty && 'is-dirty',
+                    noteController.conflict && 'is-conflict'
+                  )}
+                  title={noteController.dirty ? copy.unsaved : copy.savedAll}
+                >
+                  {noteController.conflict
+                    ? '409'
+                    : noteController.saving
+                      ? copy.saving
+                      : noteController.dirty
+                        ? `• ${copy.modified}`
+                        : copy.saved}
+                </span>
+                <div className='atlas-menu-wrap'>
+                  <button
+                    aria-expanded={menuOpen}
+                    aria-label={copy.moreActions}
+                    className={cn('atlas-tb-btn', menuOpen && 'is-active')}
+                    onClick={() => {
+                      if (menuOpen) {
+                        noteController.setConfirmDelete(false)
+                      }
+                      setMenuOpen(value => !value)
+                    }}
+                    type='button'
+                  >
+                    <AtlasIcon name='dots' />
+                  </button>
+                  {menuOpen && (
+                    <div className='atlas-tab-menu' role='menu'>
                       <button
-                        aria-label={copy.closeTab}
-                        className='atlas-tab-close'
-                        onClick={event => {
-                          event.stopPropagation()
-                          closeTab(id)
-                        }}
+                        aria-expanded={noteController.moveOpen}
+                        className='atlas-menu-btn'
+                        onClick={() => noteController.setMoveOpen(!noteController.moveOpen)}
+                        role='menuitem'
                         type='button'
                       >
-                        <AtlasIcon name='x' size={12} />
+                        {copy.move}
                       </button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            <div className='atlas-tabbar-right'>
-              {activeNotePath && noteController.note && (
-                <>
-                  <Tip label={copy.toggleMode} side='bottom'>
-                    <button
-                      aria-label={copy.toggleMode}
-                      className='atlas-tb-btn'
-                      onClick={() =>
-                        noteController.setMode(noteController.mode === 'edit' ? 'preview' : 'edit')
-                      }
-                      type='button'
-                    >
-                      <AtlasIcon name={noteController.mode === 'edit' ? 'eye' : 'pencil'} />
-                    </button>
-                  </Tip>
-                  <Tip label={noteController.note.reviewed ? copy.reviewedOn : copy.reviewedOff} side='bottom'>
-                    <button
-                      aria-label={copy.reviewed}
-                      aria-pressed={noteController.note.reviewed}
-                      className={cn('atlas-tb-btn atlas-tb-lock', noteController.note.reviewed && 'is-on')}
-                      onClick={() => void noteController.toggleReviewed()}
-                      type='button'
-                    >
-                      <AtlasIcon name='lock' />
-                    </button>
-                  </Tip>
-                  <span
-                    className={cn(
-                      'atlas-save-state',
-                      noteController.dirty && 'is-dirty',
-                      noteController.conflict && 'is-conflict'
-                    )}
-                  >
-                    {noteController.conflict
-                      ? '409'
-                      : noteController.saving
-                        ? copy.saving
-                        : noteController.dirty
-                          ? `• ${copy.unsaved}`
-                          : copy.saved}
-                  </span>
-                  <div className='atlas-menu-wrap'>
-                    <button
-                      aria-expanded={menuOpen}
-                      aria-label={copy.moreActions}
-                      className={cn('atlas-tb-btn', menuOpen && 'is-active')}
-                      onClick={() => {
-                        if (menuOpen) {
-                          noteController.setConfirmDelete(false)
-                        }
-                        setMenuOpen(value => !value)
-                      }}
-                      type='button'
-                    >
-                      <AtlasIcon name='dots' />
-                    </button>
-                    {menuOpen && (
-                      <div className='atlas-tab-menu' role='menu'>
-                        <div className='atlas-menu-title'>{copy.move}</div>
-                        <input
-                          aria-label={copy.move}
-                          className='atlas-input'
-                          onChange={event => noteController.setMoveTo(event.target.value)}
-                          placeholder={copy.movePlaceholder}
-                          value={noteController.moveTo}
-                        />
-                        <label className='atlas-check'>
+                      {noteController.moveOpen && (
+                        <div className='atlas-menu-form'>
                           <input
-                            checked={noteController.rewriteLinks}
-                            onChange={event => noteController.setRewriteLinks(event.target.checked)}
-                            type='checkbox'
+                            aria-label={copy.move}
+                            className='atlas-input'
+                            onChange={event => noteController.setMoveTo(event.target.value)}
+                            placeholder={copy.movePlaceholder}
+                            value={noteController.moveTo}
                           />
-                          <span>{copy.rewriteLinks}</span>
-                        </label>
-                        <button
-                          className='atlas-menu-btn'
-                          disabled={noteController.moveTo.trim() === noteController.note.path}
-                          onClick={() => {
-                            void noteController.applyMove().finally(() => setMenuOpen(false))
-                          }}
-                          type='button'
-                        >
-                          {copy.move}
-                        </button>
-                        <div className='atlas-menu-sep' />
-                        <button
-                          className={cn('atlas-menu-btn is-danger', noteController.confirmDelete && 'is-confirm')}
-                          onClick={() => void noteController.applyDelete()}
-                          type='button'
-                        >
-                          {noteController.confirmDelete ? copy.deleteConfirm : copy.delete}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-              <Tip label={inspectorOpen ? copy.closeInspector : copy.openInspector} side='bottom'>
-                <button
-                  aria-label={inspectorOpen ? copy.closeInspector : copy.openInspector}
-                  aria-pressed={inspectorOpen}
-                  className={cn('atlas-tb-btn', inspectorOpen && 'is-active')}
-                  onClick={() => setInspectorOpen(value => !value)}
-                  type='button'
-                >
-                  <AtlasIcon name='panelRight' />
-                </button>
-              </Tip>
+                          <label className='atlas-check'>
+                            <input
+                              checked={noteController.rewriteLinks}
+                              onChange={event => noteController.setRewriteLinks(event.target.checked)}
+                              type='checkbox'
+                            />
+                            <span>{copy.rewriteLinks}</span>
+                          </label>
+                          <button
+                            className='atlas-menu-btn'
+                            disabled={noteController.moveTo.trim() === activeNote.path}
+                            onClick={() => {
+                              void noteController.applyMove().finally(() => {
+                                noteController.setMoveOpen(false)
+                                setMenuOpen(false)
+                              })
+                            }}
+                            type='button'
+                          >
+                            {copy.apply}
+                          </button>
+                        </div>
+                      )}
+                      <div className='atlas-menu-sep' />
+                      <button
+                        className={cn('atlas-menu-btn is-danger', noteController.confirmDelete && 'is-confirm')}
+                        onClick={() => void noteController.applyDelete()}
+                        role='menuitem'
+                        type='button'
+                      >
+                        {noteController.confirmDelete ? copy.deleteConfirm : copy.deleteToTrash}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <Tip label={inspectorOpen ? copy.closeInspector : copy.openInspector} side='bottom'>
+                  <button
+                    aria-label={inspectorOpen ? copy.closeInspector : copy.openInspector}
+                    aria-pressed={inspectorOpen}
+                    className={cn('atlas-tb-btn', inspectorOpen && 'is-active')}
+                    onClick={() => setInspectorOpen(!inspectorOpen)}
+                    type='button'
+                  >
+                    <AtlasIcon name='panelRight' />
+                  </button>
+                </Tip>
+              </div>
             </div>
-          </div>
+          )}
 
           {activeNotePath && noteController.conflict && (
             <div className='atlas-conflict-banner' data-slot='atlas-conflict' role='alert'>
@@ -817,15 +980,16 @@ export function AtlasView() {
             <div className='atlas-pane' style={{ display: activeTab === 'graph' ? 'flex' : 'none' }}>
               <AtlasGraphViewport
                 explorerCollapsed={!explorerOpen}
+                focusRequest={galaxyFocus}
                 graph={graph}
+                guideFocus={guideFocus}
+                guideHighlights={guideHighlights}
+                onCleanViewChange={setCleanView}
                 onClearSelection={() => setInspectedPath(null)}
                 onFocusCore={setFocusCore}
                 onNoteChanged={handleNoteChanged}
                 onOpenNote={openNoteTab}
-                onSelectNode={path => {
-                  setInspectedPath(path)
-                  setInspectorOpen(false)
-                }}
+                onSelectNode={setInspectedPath}
                 selectedPath={inspectedPath}
               />
             </div>
@@ -870,7 +1034,12 @@ export function AtlasView() {
 
             {activeNotePath && (
               <div className='atlas-pane atlas-pane-note'>
-                <AtlasNoteEditor controller={noteController} wikiTitles={wikiTitles} />
+                <AtlasNoteEditor
+                  controller={noteController}
+                  cores={cores}
+                  translatedContent={noteTranslation.lang === 'ru' ? noteTranslation.translated : null}
+                  wikiTitles={wikiTitles}
+                />
               </div>
             )}
           </div>
@@ -893,6 +1062,27 @@ export function AtlasView() {
               <div className='atlas-inspector-empty atlas-muted'>{copy.inspectorEmpty}</div>
             ) : (
               <div className='atlas-inspector-scroll'>
+                {showNoteInspector && (
+                  <section className='atlas-inspector-section atlas-inspector-outline' data-slot='atlas-outline'>
+                    <h4>
+                      {copy.outline} <em>{noteOutline.length}</em>
+                    </h4>
+                    {noteOutline.length === 0 ? (
+                      <div className='atlas-muted'>{copy.noEntries}</div>
+                    ) : (
+                      noteOutline.map((heading, index) => (
+                        <button
+                          className={cn('atlas-outline-item', `is-h${heading.level}`)}
+                          key={`${index}-${heading.text}`}
+                          onClick={() => jumpToHeading(index)}
+                          type='button'
+                        >
+                          {heading.text}
+                        </button>
+                      ))
+                    )}
+                  </section>
+                )}
                 {activeTab === 'graph' && (
                   <section className='atlas-inspector-section atlas-inspector-preview'>
                     <h4>{copy.quickPreview}</h4>
@@ -919,10 +1109,10 @@ export function AtlasView() {
                         className='atlas-inspector-link'
                         key={item.path}
                         onClick={() => openNoteTab(item.path)}
+                        title={item.path}
                         type='button'
                       >
-                        <span>{item.title || noteLabel(item.path)}</span>
-                        <small>{item.path}</small>
+                        <span>{backlinkDisplayTitle(item, wikiTitles)}</span>
                       </button>
                     ))
                   )}
@@ -942,34 +1132,59 @@ export function AtlasView() {
                         onClick={() => item.path && openNoteTab(item.path)}
                         type='button'
                       >
-                        <span>{item.raw || item.title || item.path}</span>
+                        <span>{outlinkDisplayTitle(item, wikiTitles)}</span>
                         {!item.resolved && <small>{copy.unresolved}</small>}
                       </button>
                     ))
                   )}
                 </section>
-                <section className='atlas-inspector-section'>
-                  <h4>{copy.properties}</h4>
-                  <dl className='atlas-inspector-props'>
-                    <dt>{copy.coreLabel}</dt>
-                    <dd>{inspectorNote.core}</dd>
-                    <dt>{copy.categoryLabel}</dt>
-                    <dd>{copy.categories[inspectorNote.category] ?? inspectorNote.category}</dd>
-                    <dt>{copy.reviewed}</dt>
-                    <dd>{inspectorNote.reviewed ? '✓' : '—'}</dd>
-                    <dt>{copy.autoGenerated}</dt>
-                    <dd>{inspectorNote.auto_generated ? '✓' : '—'}</dd>
-                    <dt>updated_at</dt>
-                    <dd>{updatedAt}</dd>
-                    <dt>{copy.degree(degree)}</dt>
-                    <dd>{degree}</dd>
-                  </dl>
-                </section>
+                {activeTab === 'graph' && (
+                  <section className='atlas-inspector-section'>
+                    <h4>{copy.properties}</h4>
+                    <dl className='atlas-inspector-props'>
+                      <dt>{copy.coreLabel}</dt>
+                      <dd>{inspectorNote.core}</dd>
+                      <dt>{copy.categoryLabel}</dt>
+                      <dd>{copy.categories[inspectorNote.category] ?? inspectorNote.category}</dd>
+                      <dt>{copy.reviewed}</dt>
+                      <dd>{inspectorNote.reviewed ? '✓' : '—'}</dd>
+                      <dt>{copy.autoGenerated}</dt>
+                      <dd>{inspectorNote.auto_generated ? '✓' : '—'}</dd>
+                      <dt>updated_at</dt>
+                      <dd>{updatedAt}</dd>
+                      <dt>{copy.degree(degree)}</dt>
+                      <dd>{degree}</dd>
+                    </dl>
+                  </section>
+                )}
               </div>
             )}
           </aside>
         )}
       </div>
+
+      <AtlasDock
+        guideOpen={guideOpen}
+        hidden={cleanView || activeTab !== 'graph'}
+        onOpenAudit={() => openSecondary('audit')}
+        onOpenScan={() => setScanOpen(true)}
+        onRefresh={refresh}
+        onToggleGuide={() => setGuideOpen(value => !value)}
+      />
+      <AtlasGuideChat
+        activeCore={focusCore || undefined}
+        activePath={inspectedPath ?? activeNotePath}
+        onClose={() => setGuideOpen(false)}
+        onFocus={(focus, highlights) => {
+          setGuideFocus({ ...focus })
+          setGuideHighlights(highlights)
+          if (focus.type !== 'none') {
+            setActiveTab('graph')
+          }
+        }}
+        onOpenNote={openNoteTab}
+        open={guideOpen}
+      />
 
       {scanOpen && (
         <div className='atlas-modal-backdrop' onClick={() => setScanOpen(false)} role='presentation'>

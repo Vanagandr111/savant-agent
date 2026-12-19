@@ -19,22 +19,31 @@ export interface AtlasGraphViewportProps {
   graph: AtlasGraph | null
   selectedPath: string | null
   explorerCollapsed?: boolean
+  guideFocus?: { type: 'node' | 'core' | 'none'; path: string; core: string } | null
+  guideHighlights?: string[]
+  onCleanViewChange?: (clean: boolean) => void
   onSelectNode: (path: string) => void
   onOpenNote: (path: string) => void
   onFocusCore: (core: string) => void
   onClearSelection?: () => void
   onNoteChanged?: () => void
+  /** One-shot camera flight request forwarded to the galaxy canvas. */
+  focusRequest?: { path: string; nonce: number } | null
 }
 
 export function AtlasGraphViewport({
   graph,
   selectedPath,
   explorerCollapsed = false,
+  guideFocus,
+  guideHighlights,
+  onCleanViewChange,
   onSelectNode,
   onOpenNote,
   onFocusCore,
   onClearSelection,
-  onNoteChanged
+  onNoteChanged,
+  focusRequest
 }: AtlasGraphViewportProps) {
   const { t } = useI18n()
   const copy = t.atlas
@@ -101,7 +110,11 @@ export function AtlasGraphViewport({
         cores={cores}
         edges={edges}
         explorerCollapsed={explorerCollapsed}
+        focusRequest={focusRequest}
+        guideFocus={guideFocus}
+        guideHighlights={guideHighlights}
         nodes={nodes}
+        onCleanViewChange={onCleanViewChange}
         onClearSelection={onClearSelection}
         onFocusCore={onFocusCore}
         onOpen={handleOpen}

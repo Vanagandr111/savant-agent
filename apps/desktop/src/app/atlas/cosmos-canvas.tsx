@@ -20,10 +20,13 @@ import {
   useState
 } from 'react'
 
+import { useNavigate } from 'react-router'
+
 import { getAtlasLogs, type AtlasCoreMeta } from '@/api/atlas'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 
+import { type CometBody, createComet, type GravityMass, stepComet } from './comet-physics'
 import { CosmosHud, type CosmosRecentItem, type CosmosTelemetry } from './cosmos-hud'
 import {
   buildGalaxy,
@@ -65,6 +68,11 @@ export interface AtlasCosmosCanvasProps {
   onOpen: (node: GraphNode) => void
   onFocusCore: (core: string) => void
   onClearSelection?: () => void
+  guideFocus?: { type: 'node' | 'core' | 'none'; path: string; core: string } | null
+  guideHighlights?: string[]
+  /** One-shot camera flight request from the note tab ("В галактике"). */
+  focusRequest?: { path: string; nonce: number } | null
+  onCleanViewChange?: (clean: boolean) => void
   webglModule?: typeof import('./cosmos-webgl') | null
 }
 
@@ -268,9 +276,14 @@ export function AtlasCosmosCanvas({
   onOpen,
   onFocusCore,
   onClearSelection,
+  guideFocus,
+  guideHighlights,
+  focusRequest,
+  onCleanViewChange,
   webglModule
 }: AtlasCosmosCanvasProps) {
   const { locale, t } = useI18n()
+  const navigate = useNavigate()
   const copy = t.atlas
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -328,8 +341,10 @@ export function AtlasCosmosCanvas({
   const qualityRef = useRef(quality)
   qualityRef.current = quality
   const matchedIdsRef = useRef<Set<string>>(new Set())
-  const cometViewsRef = useRef<Array<{ sx: number; sy: number; sz: number; vx: number; vy: number; vz: number; born: number; life: number }>>([])
+  const cometViewsRef = useRef<CometBody[]>([])
   const nextCometAtRef = useRef(0)
+  const guideHighlightsRef = useRef<Set<string>>(new Set())
+  guideHighlightsRef.current = new Set(guideHighlights ?? [])
 
   const matchedIds = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -405,6 +420,43 @@ export function AtlasCosmosCanvas({
     },
     [applyCameraTarget, dims, onClearSelection]
   )
+
+  // External camera flight (note tab → "В галактике"): wait until the canvas is laid out
+  // (size > 0) so the camera target uses the real viewport; then consume the request once.
+  const lastFocusNonceRef = useRef(0)
+  useEffect(() => {
+    if (!focusRequest || focusRequest.nonce === lastFocusNonceRef.current || size.w === 0) {
+      return
+    }
+    const target = nodes.find(node => node.path === focusRequest.path && !node.unresolved)
+    if (!target) {
+      return
+    }
+    lastFocusNonceRef.current = focusRequest.nonce
+    flyToNode(target)
+  }, [flyToNode, focusRequest, nodes, size.w])
+
+  useEffect(() => {
+    onCleanViewChange?.(!hudVisible)
+  }, [hudVisible, onCleanViewChange])
+
+  useEffect(() => {
+    if (!guideFocus || guideFocus.type === 'none') {
+      return
+    }
+    if (guideFocus.type === 'node' && guideFocus.path) {
+      const node = nodes.find(item => item.path === guideFocus.path || item.id === guideFocus.path)
+      if (node) {
+        flyToNode(node)
+        return
+      }
+    }
+    if (guideFocus.core) {
+      flyToSystem(guideFocus.core)
+    }
+    // Only react to an explicit guide focus request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guideFocus])
 
   useEffect(() => {
     reducedRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -724,59 +776,62 @@ export function AtlasCosmosCanvas({
         }
         ctx.restore()
       }
-      // Comets: rare tangent flybys, disabled for reduced motion and Low quality.
+      // Comets: rare 3D gravity-deflected flybys with a 30-point tail buffer.
       if (cometsRef.current && !reducedRef.current && qualityRef.current !== 'performance') {
+        const masses: GravityMass[] = current.systems.map(system => ({
+          pos: { x: system.x, y: system.y, z: system.z },
+          mass: system.isMain
+            ? Math.max(2.2, Math.sqrt(Math.max(1, system.noteIds.length)) * 0.85)
+            : Math.sqrt(Math.max(1, system.noteIds.length))
+        }))
         if (now >= nextCometAtRef.current) {
           nextCometAtRef.current = now + 8000 + Math.random() * 10000
           const angle = Math.random() * TAU
-          const depth = (Math.random() - 0.5) * current.maxExtent * 1.4
-          const span = current.maxExtent * 1.35
-          const tx = Math.cos(angle + 1.2) * span
-          const tz = Math.sin(angle + 1.2) * span
-          cometViewsRef.current.push({
-            sx: Math.cos(angle) * span - tx,
-            sy: (Math.random() - 0.5) * current.maxExtent * 0.7,
-            sz: Math.sin(angle) * span - tz + depth * 0.2,
-            vx: tx * 2,
-            vy: (Math.random() - 0.5) * current.maxExtent * 0.45,
-            vz: tz * 2,
-            born: now,
-            life: 4200 + Math.random() * 2600
-          })
+          cometViewsRef.current.push(
+            createComet(
+              { x: 0, y: 0, z: 0 },
+              current.maxExtent * 1.18,
+              current.maxExtent * 0.105,
+              angle,
+              26 + Math.random() * 8
+            )
+          )
           if (cometViewsRef.current.length > 2) {
             cometViewsRef.current.shift()
           }
         }
-        const glowScale = glowRef.current / 100
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
-        cometViewsRef.current = cometViewsRef.current.filter(comet => now - comet.born < comet.life)
+        const frameDt = 1 / 60
+        cometViewsRef.current = cometViewsRef.current
+          .map(comet => stepComet(comet, masses, frameDt, { maxTail: 30, sunRadius: 0.22 }))
+          .filter(comet => !comet.dead && comet.age < comet.life)
         for (const comet of cometViewsRef.current) {
-          const t = (now - comet.born) / comet.life
-          const fade = Math.sin(Math.PI * clamp(t, 0, 1))
-          const px = comet.sx + comet.vx * t
-          const py = comet.sy + comet.vy * t
-          const pz = comet.sz + comet.vz * t
-          const head = proj(px, py, pz)
-          const tailT = clamp(t - 0.12, 0, 1)
-          const tail = proj(comet.sx + comet.vx * tailT, comet.sy + comet.vy * tailT, comet.sz + comet.vz * tailT)
-          const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y)
-          grad.addColorStop(0, 'rgba(180, 205, 230, 0)')
-          grad.addColorStop(0.72, `rgba(205, 222, 240, ${0.16 * fade * glowScale})`)
-          grad.addColorStop(1, `rgba(255, 244, 212, ${0.58 * fade * glowScale})`)
-          ctx.strokeStyle = grad
-          ctx.lineWidth = 1.1
-          ctx.beginPath()
-          ctx.moveTo(tail.x, tail.y)
-          ctx.lineTo(head.x, head.y)
-          ctx.stroke()
-          const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 4.5)
-          halo.addColorStop(0, `rgba(255, 250, 230, ${0.9 * fade})`)
-          halo.addColorStop(0.3, `rgba(220, 232, 245, ${0.4 * fade})`)
+          const fade = Math.sin(Math.PI * clamp(comet.age / comet.life, 0, 1))
+          const head = proj(comet.pos.x, comet.pos.y, comet.pos.z)
+          if (comet.tail.length >= 2) {
+            const first = proj(comet.tail[0].x, comet.tail[0].y, comet.tail[0].z)
+            const grad = ctx.createLinearGradient(first.x, first.y, head.x, head.y)
+            grad.addColorStop(0, 'rgba(180, 205, 230, 0)')
+            grad.addColorStop(0.65, `rgba(205, 222, 240, ${0.18 * fade})`)
+            grad.addColorStop(1, `rgba(255, 244, 212, ${0.62 * fade * comet.brightness})`)
+            ctx.strokeStyle = grad
+            ctx.lineWidth = 1.15
+            ctx.beginPath()
+            comet.tail.forEach((point, index) => {
+              const projected = proj(point.x, point.y, point.z)
+              if (index === 0) ctx.moveTo(projected.x, projected.y)
+              else ctx.lineTo(projected.x, projected.y)
+            })
+            ctx.stroke()
+          }
+          const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 4.6 * comet.brightness)
+          halo.addColorStop(0, `rgba(255, 250, 230, ${0.92 * fade})`)
+          halo.addColorStop(0.3, `rgba(220, 232, 245, ${0.42 * fade})`)
           halo.addColorStop(1, 'rgba(220, 232, 245, 0)')
           ctx.fillStyle = halo
           ctx.beginPath()
-          ctx.arc(head.x, head.y, 4.5, 0, TAU)
+          ctx.arc(head.x, head.y, 4.6 * comet.brightness, 0, TAU)
           ctx.fill()
         }
         ctx.restore()
@@ -839,9 +894,10 @@ export function AtlasCosmosCanvas({
         const searchMatch = matchedIdsRef.current.has(planet.node.id)
         const isFocus = planet.node.id === focusNodeId
         const isSelected = planet.node.id === selectedIdRef.current
-        const alpha = depthNormAlpha(depthNorm) * dim * focusDim * neighborBright
-        const coreRadius = clamp(planet.size * (0.86 + 0.28 * depthNorm), 1.1, 2.6)
-        return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected }
+        const guided = guideHighlightsRef.current.has(planet.node.path)
+        const alpha = depthNormAlpha(depthNorm) * dim * focusDim * neighborBright * (guided ? 1.35 : 1)
+        const coreRadius = clamp(planet.size * (0.86 + 0.28 * depthNorm), 1.1, 2.9) * (guided ? 1.12 : 1)
+        return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected, guided }
       })
       const nodeProjection = new Map<string, ProjectedPoint>()
       for (const view of planetViews) {
@@ -1045,7 +1101,7 @@ export function AtlasCosmosCanvas({
         }
       }
       for (const view of planetViews) {
-        const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch } = view
+        const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch, guided } = view
         const system = current.systems.find(item => item.slug === planet.systemSlug)
         const bloom = coreRadius * (isSelected ? 8.2 : isFocus ? 6.5 : searchMatch ? 5.8 : 4.8) * (0.82 + 0.38 * depthNorm) * (isFocus ? 1.25 : 1)
         drawGlow(system?.cool ? sprites?.cool : sprites?.warm, point.x, point.y, bloom, alpha * (isSelected || isFocus ? 0.95 : searchMatch ? 0.85 : 0.62))
@@ -1078,12 +1134,12 @@ export function AtlasCosmosCanvas({
           }
           ctx.restore()
         }
-        if (isFocus || isSelected || searchMatch) {
+        if (isFocus || isSelected || searchMatch || guided) {
           ctx.save()
-          ctx.strokeStyle = rgba(isSelected ? SELECT_COLOR : '#e8e4da', isSelected ? 0.68 : isFocus ? 0.55 : 0.38)
-          ctx.lineWidth = 0.75
+          ctx.strokeStyle = rgba(isSelected || guided ? SELECT_COLOR : '#e8e4da', isSelected ? 0.68 : guided ? 0.78 : isFocus ? 0.55 : 0.38)
+          ctx.lineWidth = guided ? 1.1 : 0.75
           ctx.beginPath()
-          ctx.arc(point.x, point.y, coreRadius + (isSelected ? 4.2 : isFocus ? 5 : 3.4), 0, TAU)
+          ctx.arc(point.x, point.y, coreRadius + (isSelected ? 4.2 : guided ? 5.5 : isFocus ? 5 : 3.4), 0, TAU)
           ctx.stroke()
           ctx.restore()
         }
@@ -1312,6 +1368,7 @@ export function AtlasCosmosCanvas({
           onLinkLinesChange={setLinkLines}
           onQueryChange={setQuery}
           onRecentSelect={handleRecentSelect}
+          onOpenModels={() => navigate('/settings?tab=config:model&aux=atlas_librarian')}
           onRimChange={setRim}
           onRingTiltChange={setRingTilt}
           onSearchKeyDown={handleSearchKeyDown}
