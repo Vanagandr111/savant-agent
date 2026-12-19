@@ -26,8 +26,10 @@ uniform float uBase;
 uniform float uZoom;
 uniform float uCx;
 uniform float uCy;
-uniform float uYaw;
-uniform float uPitch;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamForward;
+uniform float uFocal;
 uniform float uMaxExtent;
 uniform vec3 uTarget;
 uniform float uFocusActive;
@@ -36,14 +38,13 @@ out float vAlpha;
 out float vCool;
 void main() {
   vec3 p = aPos - uTarget;
-  float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
-  float xr = p.x * cy - p.z * sy;
-  float zr = p.x * sy + p.z * cy;
-  float yr = p.y * cp - zr * sp;
-  float depth = p.y * sp + zr * cp;
-  float persp = 11.5 / max(2.5, 11.5 - depth);
+  float xr = dot(p, uCamRight);
+  float yr = dot(p, uCamUp);
+  float depth = -dot(p, uCamForward);
+  float persp = uFocal / max(2.5, uFocal - depth);
   float scale = uBase * uZoom * persp;
-  vec2 screen = vec2(uCx + xr * scale, uCy + yr * scale);
+  vec2 screen = vec2(uCx + xr * scale, uCy - yr * scale);
+  // Manual screen projection keeps z = 0: no depth buffer and no zFar clipping.
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
   float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.35 : 1.0;
@@ -197,7 +198,7 @@ float fbm(vec2 p) {
 }
 void main() {
   vec2 px = vec2(gl_FragCoord.x / uDpr, uRes.y - gl_FragCoord.y / uDpr);
-  vec2 screen = (px - vec2(uCx, uCy)) / max(0.0001, uBase * uZoom);
+  vec2 screen = vec2(px.x - uCx, -(px.y - uCy)) / max(0.0001, uBase * uZoom);
   vec3 rd = normalize(
     uCamRight * (screen.x / uFocal) + uCamUp * (screen.y / uFocal) + uCamForward
   );
@@ -205,7 +206,7 @@ void main() {
 
   // Bounding 3D ellipsoid with soft zero density well before its boundary.
   float R = uGalaxyRadius * 1.15;
-  float H = 0.16 * R;
+  float H = 0.20 * R;
   float a = dot(rd.xz, rd.xz) / (R * R) + (rd.y * rd.y) / (H * H);
   float b = 2.0 * (dot(ro.xz, rd.xz) / (R * R) + (ro.y * rd.y) / (H * H));
   float c = dot(ro.xz, ro.xz) / (R * R) + (ro.y * ro.y) / (H * H) - 1.0;
@@ -242,10 +243,10 @@ void main() {
     }
     float theta = atan(p.z, p.x);
     float wave = 0.5 + 0.5 * cos(3.0 * theta - twist * log(rr + 0.085));
-    float spiral = pow(wave, 1.7);
+    float spiral = pow(wave, 2.2);
     vec2 np = (p.xz / max(1.0, R)) * 3.6 + vec2(uTime * 0.0012, -uTime * 0.0008);
     float turbulence = fbm(np);
-    float arms = smoothstep(0.22, 0.88, spiral + (turbulence - 0.5) * 0.42);
+    float arms = smoothstep(0.28, 0.78, spiral + (turbulence - 0.5) * 0.38);
     float center = smoothstep(0.38, 0.0, rr);
     float bulge = exp(-(rr * rr) / 0.055);
     float taper = mix(0.3, 0.68, 1.0 - smoothstep(0.0, 0.8, rr));
@@ -254,10 +255,10 @@ void main() {
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     float density = radial * (
-      diskVert * (arms * 0.44 + 0.05 + center * 0.18)
-      + bulgeVert * bulge * 0.85
+      diskVert * (arms * 0.62 + 0.035 + center * 0.1)
+      + bulgeVert * bulge * 0.5
     );
-    float aStep = 1.0 - exp(-density * 0.034 * dt);
+    float aStep = 1.0 - exp(-density * 0.018 * dt);
     vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2, 0.0, 1.0));
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
@@ -445,8 +446,10 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     zoom: context.getUniformLocation(program, 'uZoom'),
     cx: context.getUniformLocation(program, 'uCx'),
     cy: context.getUniformLocation(program, 'uCy'),
-    yaw: context.getUniformLocation(program, 'uYaw'),
-    pitch: context.getUniformLocation(program, 'uPitch'),
+    yaw: context.getUniformLocation(program, 'uCamRight'),
+    pitch: context.getUniformLocation(program, 'uCamUp'),
+    forward: context.getUniformLocation(program, 'uCamForward'),
+    focal: context.getUniformLocation(program, 'uFocal'),
     maxExtent: context.getUniformLocation(program, 'uMaxExtent'),
     target: context.getUniformLocation(program, 'uTarget'),
     focusActive: context.getUniformLocation(program, 'uFocusActive'),
@@ -511,8 +514,9 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     const centerY = 1 - origin.y / Math.max(1, height)
     const radiusNorm = radiusPx / Math.max(1, height)
     const time = reducedMotion ? 0 : performance.now() / 1000
-    const parallaxX = reducedMotion ? 0 : -camera.yaw * 0.06 - camera.tx * 0.008
-    const parallaxY = reducedMotion ? 0 : camera.pitch * 0.04 - camera.ty * 0.008
+    const rig = cosmosCameraRig(camera)
+    const parallaxX = reducedMotion ? 0 : -rig.forward.x * 0.22 - camera.tx * 0.008
+    const parallaxY = reducedMotion ? 0 : rig.forward.z * 0.16 - camera.ty * 0.008
     context.uniform2f(nebulaUniform.res, canvasW, canvasH)
     context.uniform2f(nebulaUniform.center, centerX, centerY)
     context.uniform1f(nebulaUniform.radius, radiusNorm)
@@ -525,7 +529,6 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     // Volumetric fullscreen galaxy pass: real 3D camera rays through a raymarched
     // disk (no ground quad, so no geometry/UV/zFar clipping at any zoom or pan).
     if (zoomFade > 0.01) {
-      const rig = cosmosCameraRig(camera)
       context.enable(context.BLEND)
       context.blendFunc(context.SRC_ALPHA, context.ONE_MINUS_SRC_ALPHA)
       context.useProgram(volumeProgram)
@@ -562,8 +565,10 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     context.uniform1f(uniform.zoom, camera.zoom)
     context.uniform1f(uniform.cx, camera.cx)
     context.uniform1f(uniform.cy, camera.cy)
-    context.uniform1f(uniform.yaw, camera.yaw)
-    context.uniform1f(uniform.pitch, camera.pitch)
+    context.uniform3f(uniform.yaw, rig.right.x, rig.right.y, rig.right.z)
+    context.uniform3f(uniform.pitch, rig.up.x, rig.up.y, rig.up.z)
+    context.uniform3f(uniform.forward, rig.forward.x, rig.forward.y, rig.forward.z)
+    context.uniform1f(uniform.focal, rig.focal)
     context.uniform1f(uniform.maxExtent, layout.maxExtent)
     context.uniform3f(uniform.target, camera.tx, camera.ty, camera.tz)
     const focusIndex = focusCore ? layout.systems.findIndex(system => system.slug === focusCore) : -1

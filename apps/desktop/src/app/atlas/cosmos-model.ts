@@ -17,6 +17,143 @@ export interface Vec3 {
   z: number
 }
 
+export interface Quat {
+  x: number
+  y: number
+  z: number
+  w: number
+}
+
+export function quatNormalize(q: Quat): Quat {
+  const len = Math.hypot(q.x, q.y, q.z, q.w) || 1
+  return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len }
+}
+
+export function quatIdentity(): Quat {
+  return { x: 0, y: 0, z: 0, w: 1 }
+}
+
+export function quatMultiply(a: Quat, b: Quat): Quat {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  }
+}
+
+export function quatFromAxisAngle(axis: Vec3, angle: number): Quat {
+  const unit = normalize(axis)
+  const half = angle / 2
+  const s = Math.sin(half)
+  return quatNormalize({ x: unit.x * s, y: unit.y * s, z: unit.z * s, w: Math.cos(half) })
+}
+
+export function quatRotate(q: Quat, v: Vec3): Vec3 {
+  const tx = 2 * (q.y * v.z - q.z * v.y)
+  const ty = 2 * (q.z * v.x - q.x * v.z)
+  const tz = 2 * (q.x * v.y - q.y * v.x)
+  return {
+    x: v.x + q.w * tx + (q.y * tz - q.z * ty),
+    y: v.y + q.w * ty + (q.z * tx - q.x * tz),
+    z: v.z + q.w * tz + (q.x * ty - q.y * tx)
+  }
+}
+
+/** Build a unit quaternion from camera basis columns: right, up, backward. */
+export function quatFromBasis(right: Vec3, up: Vec3, backward: Vec3): Quat {
+  const m00 = right.x
+  const m10 = right.y
+  const m20 = right.z
+  const m01 = up.x
+  const m11 = up.y
+  const m21 = up.z
+  const m02 = backward.x
+  const m12 = backward.y
+  const m22 = backward.z
+  const trace = m00 + m11 + m22
+  let q: Quat
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2
+    q = { w: 0.25 * s, x: (m21 - m12) / s, y: (m02 - m20) / s, z: (m10 - m01) / s }
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2
+    q = { w: (m21 - m12) / s, x: 0.25 * s, y: (m01 + m10) / s, z: (m02 + m20) / s }
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2
+    q = { w: (m02 - m20) / s, x: (m01 + m10) / s, y: 0.25 * s, z: (m12 + m21) / s }
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2
+    q = { w: (m10 - m01) / s, x: (m02 + m20) / s, y: (m12 + m21) / s, z: 0.25 * s }
+  }
+  return quatNormalize(q)
+}
+
+export function quatBasis(q: Quat): { right: Vec3; up: Vec3; forward: Vec3; backward: Vec3 } {
+  const unit = quatNormalize(q)
+  const right = quatRotate(unit, { x: 1, y: 0, z: 0 })
+  const up = quatRotate(unit, { x: 0, y: 1, z: 0 })
+  const backward = quatRotate(unit, { x: 0, y: 0, z: 1 })
+  return { right, up, backward, forward: { x: -backward.x, y: -backward.y, z: -backward.z } }
+}
+
+export function quatSlerp(a: Quat, b: Quat, t: number): Quat {
+  let from = quatNormalize(a)
+  let to = quatNormalize(b)
+  let dot = from.x * to.x + from.y * to.y + from.z * to.z + from.w * to.w
+  if (dot < 0) {
+    to = { x: -to.x, y: -to.y, z: -to.z, w: -to.w }
+    dot = -dot
+  }
+  if (dot > 0.9995) {
+    return quatNormalize({
+      x: from.x + (to.x - from.x) * t,
+      y: from.y + (to.y - from.y) * t,
+      z: from.z + (to.z - from.z) * t,
+      w: from.w + (to.w - from.w) * t
+    })
+  }
+  const clamped = Math.min(1, Math.max(-1, dot))
+  const theta = Math.acos(clamped)
+  const sinTheta = Math.sin(theta)
+  const wa = Math.sin((1 - t) * theta) / sinTheta
+  const wb = Math.sin(t * theta) / sinTheta
+  return quatNormalize({
+    x: from.x * wa + to.x * wb,
+    y: from.y * wa + to.y * wb,
+    z: from.z * wa + to.z * wb,
+    w: from.w * wa + to.w * wb
+  })
+}
+
+export function quatAngleBetween(a: Quat, b: Quat): number {
+  const dot = Math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w)
+  return 2 * Math.acos(Math.min(1, dot))
+}
+
+/** Orbit orientation from azimuth and elevation (radians), looking at the target. */
+export function quatFromOrbit(azimuth: number, elevation: number): Quat {
+  const cosA = Math.cos(azimuth)
+  const sinA = Math.sin(azimuth)
+  const cosE = Math.cos(elevation)
+  const sinE = Math.sin(elevation)
+  const backward = { x: cosE * sinA, y: sinE, z: cosE * cosA }
+  const right = { x: cosA, y: 0, z: -sinA }
+  const up = {
+    x: backward.y * right.z - backward.z * right.y,
+    y: backward.z * right.x - backward.x * right.z,
+    z: backward.x * right.y - backward.y * right.x
+  }
+  return quatFromBasis(right, up, backward)
+}
+
+/** Free local-axis trackball rotation (no pole limits): right-drag orbits, up/down tilts. */
+export function dragCameraQuat(quat: Quat, dx: number, dy: number, sensitivity = 0.0055): Quat {
+  const yaw = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, -dx * sensitivity)
+  const pitch = quatFromAxisAngle({ x: 1, y: 0, z: 0 }, dy * sensitivity)
+  return quatNormalize(quatMultiply(quat, quatMultiply(pitch, yaw)))
+}
+
 export interface GalaxyRing {
   id: string
   systemSlug: string
@@ -98,8 +235,7 @@ export interface GalaxyLayout {
 }
 
 export interface GalaxyCamera {
-  yaw: number
-  pitch: number
+  quat: Quat
   zoom: number
   tx: number
   ty: number
@@ -115,6 +251,8 @@ export interface GalaxyCameraTarget {
   tz: number
   zoom: number
   focusCore: string | null
+  /** When set, the camera slerps to this orientation; null/undefined keeps free look. */
+  quat?: Quat | null
 }
 
 export interface ProjectedPoint {
@@ -129,10 +267,16 @@ export interface GeodesicMesh {
   edges: Array<[number, number]>
 }
 
-export const COSMOS_MIN_ZOOM = 0.45
+export const COSMOS_MIN_ZOOM = 0.22
 export const COSMOS_MAX_ZOOM = 5.8
-export const COSMOS_DEFAULT_PITCH = 0.4
 export const COSMOS_FOCAL = 11.5
+export const COSMOS_DEFAULT_AZIMUTH = -0.35
+export const COSMOS_DEFAULT_ELEVATION = (67 * Math.PI) / 180
+
+/** Default opening/recenter view: high above the galaxy plane, looking down. */
+export function cosmosDefaultQuat(): Quat {
+  return quatFromOrbit(COSMOS_DEFAULT_AZIMUTH, COSMOS_DEFAULT_ELEVATION)
+}
 export const IDLE_EDGE_ALPHA = 0.0
 export const FOCUS_RAY_NEAR_ALPHA = 0.65
 export const FOCUS_RAY_FAR_ALPHA = 0.15
@@ -374,6 +518,15 @@ export function buildGalaxy(
     const rings: PendingRing[] = []
     const maxPerRing = isMain ? MAX_POINTS_PER_RING_MAIN : MAX_POINTS_PER_RING_SUB
     const useSpiral = false
+    // Each sub-core owns its own 3D orbital plane: ±12°..24° in X and Z.
+    const systemTiltX = isMain
+      ? 0
+      : (hashString(`systemtiltx:${slug}`) > 0.5 ? 1 : -1) *
+        ((14 + hashString(`systemtiltxmag:${slug}`) * 8) * tiltFactor * Math.PI) / 180
+    const systemTiltZ = isMain
+      ? 0
+      : (hashString(`systemtiltz:${slug}`) > 0.5 ? 1 : -1) *
+        ((14 + hashString(`systemtiltzmag:${slug}`) * 8) * tiltFactor * Math.PI) / 180
     if (!useSpiral) {
       let ringOrder = 0
       for (const category of categories) {
@@ -393,8 +546,12 @@ export function buildGalaxy(
             radius,
             count: chunk.length,
             incl: 0,
-            tiltX: (signX * tiltMagX * Math.PI) / 180,
-            tiltZ: (signZ * tiltMagZ * Math.PI) / 180,
+            tiltX: isMain
+              ? (signX * tiltMagX * Math.PI) / 180
+              : systemTiltX + (signX * (1 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
+            tiltZ: isMain
+              ? (signZ * tiltMagZ * Math.PI) / 180
+              : systemTiltZ + (signZ * (1 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
             phase: hashString(`phase:${id}`) * TAU,
             nodes: chunk
           })
@@ -411,8 +568,12 @@ export function buildGalaxy(
           radius: isMain ? 1.2 : 0.62,
           count: 0,
           incl: 0,
-          tiltX: (tiltMagX * (hashString(`signx:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180,
-          tiltZ: ((8 + hashString(`tiltz:${id}`) * 12) * tiltFactor * (hashString(`signz:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180,
+          tiltX: isMain
+            ? (tiltMagX * (hashString(`signx:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180
+            : systemTiltX + ((hashString(`signx:${id}`) > 0.5 ? 1 : -1) * (1 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
+          tiltZ: isMain
+            ? ((8 + hashString(`tiltz:${id}`) * 12) * tiltFactor * (hashString(`signz:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180
+            : systemTiltZ + ((hashString(`signz:${id}`) > 0.5 ? 1 : -1) * (1 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
           phase: hashString(`phase:${id}`) * TAU,
           ambient: true,
           nodes: []
@@ -426,8 +587,12 @@ export function buildGalaxy(
           maxRadius: spiralMaxRadius,
           phase: hashString(`spiral:${slug}`) * TAU,
           twist: 1.15 + hashString(`twist:${slug}`) * 0.35,
-          tiltX: ((10 + hashString(`spiraltx:${slug}`) * 10) * tiltFactor * Math.PI) / 180,
-          tiltZ: ((hashString(`spiraltz:${slug}`) - 0.5) * 12 * tiltFactor * Math.PI) / 180
+          tiltX: isMain
+            ? ((10 + hashString(`spiraltx:${slug}`) * 10) * tiltFactor * Math.PI) / 180
+            : systemTiltX,
+          tiltZ: isMain
+            ? ((hashString(`spiraltz:${slug}`) - 0.5) * 12 * tiltFactor * Math.PI) / 180
+            : systemTiltZ
         }
       : undefined
     const maxRing = useSpiral
@@ -456,14 +621,27 @@ export function buildGalaxy(
   const baseArmRadius = maxSubExtent * 2.15
   const systems: GalaxySystem[] = []
   const systemPositions = new Map<string, Vec3>()
-  let maxOuter = main.extent
-  subSystems.forEach((system, index) => {
+  const horizontal = subSystems.map((system, index) => {
     const angle = (index / Math.max(1, subSystems.length)) * TAU + 0.45 + (hashString(`sector:${system.slug}`) - 0.5) * 0.14
     const distance = baseArmRadius * (0.88 + hashString(`radius:${system.slug}`) * 0.22)
+    return { angle, distance }
+  })
+  let horizontalOuter = main.extent
+  subSystems.forEach((system, index) => {
+    const placement = horizontal[index]!
+    horizontalOuter = Math.max(horizontalOuter, placement.distance + system.extent)
+  })
+  const radiusBase = Math.max(main.extent * 1.5, horizontalOuter * 1.35)
+  let maxOuter = main.extent
+  subSystems.forEach((system, index) => {
+    const placement = horizontal[index]!
+    // Alternating + / - vertical floors: adjacent sectors sit above and below the equator.
+    const sign = index % 2 === 0 ? 1 : -1
+    const elevator = radiusBase * (0.085 + hashString(`elevation:${system.slug}`) * 0.06)
     const position = {
-      x: Math.cos(angle) * distance,
-      y: (hashString(`elevation:${system.slug}`) - 0.5) * 0.55,
-      z: Math.sin(angle) * distance
+      x: Math.cos(placement.angle) * placement.distance,
+      y: sign * elevator,
+      z: Math.sin(placement.angle) * placement.distance
     }
     systemPositions.set(system.slug, position)
     maxOuter = Math.max(maxOuter, Math.hypot(position.x, position.y, position.z) + system.extent)
@@ -660,7 +838,8 @@ export function buildGalaxy(
     radius *= 1 + gaussian(rand) * 0.07
     const x = Math.cos(angle) * radius
     const z = Math.sin(angle) * radius
-    const y = gaussian(rand) * (0.05 + radius * 0.032)
+    // Thick dust disk: vertical scatter tracks the 3D sub-core layer (about ±0.2R).
+    const y = gaussian(rand) * (0.12 + radius * 0.09)
     const tone = rand()
     const baseAlpha = tone < 0.75 ? 0.28 + rand() * 0.2 : tone < 0.95 ? 0.52 + rand() * 0.14 : 0.75 + rand() * 0.1
     const alpha = inArm ? baseAlpha : baseAlpha * 0.7
@@ -764,12 +943,10 @@ export function galaxyOverviewFrame(
   layout: Pick<GalaxyLayout, 'systems' | 'planets' | 'maxExtent'>,
   width: number,
   height: number,
-  yaw: number,
-  pitch: number
+  quat: Quat
 ): { base: number; cx: number; cy: number } {
   const probe: GalaxyCamera = {
-    yaw,
-    pitch,
+    quat,
     zoom: 1,
     tx: 0,
     ty: 0,
@@ -842,7 +1019,7 @@ export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: 
 }
 
 export function cameraTargetForOverview(): GalaxyCameraTarget {
-  return { tx: 0, ty: 0, tz: 0, zoom: 1, focusCore: null }
+  return { tx: 0, ty: 0, tz: 0, zoom: 1, focusCore: null, quat: cosmosDefaultQuat() }
 }
 
 export function cameraTargetForSystem(
@@ -911,21 +1088,17 @@ export function panCameraTarget(
   target: { tx: number; ty: number; tz: number },
   dx: number,
   dy: number,
-  camera: Pick<GalaxyCamera, 'yaw' | 'pitch' | 'base' | 'zoom'>
+  camera: Pick<GalaxyCamera, 'quat' | 'base' | 'zoom'>
 ): { tx: number; ty: number; tz: number } {
   const scale = Math.max(0.12, camera.base * camera.zoom)
-  const cosY = Math.cos(camera.yaw)
-  const sinY = Math.sin(camera.yaw)
-  const cosP = Math.cos(camera.pitch)
-  const sinP = Math.sin(camera.pitch)
-  const right = { x: cosY, y: 0, z: -sinY }
-  const down = { x: -sinY * sinP, y: cosP, z: -cosY * sinP }
+  const { right, up } = quatBasis(camera.quat)
   const wx = dx / scale
   const wy = dy / scale
+  // Screen y is up-positive, so dragging down moves the camera target along +up.
   return {
-    tx: target.tx - right.x * wx - down.x * wy,
-    ty: target.ty - down.y * wy,
-    tz: target.tz - right.z * wx - down.z * wy
+    tx: target.tx - right.x * wx + up.x * wy,
+    ty: target.ty + up.y * wy,
+    tz: target.tz - right.z * wx + up.z * wy
   }
 }
 
@@ -938,24 +1111,22 @@ export interface CosmosCameraRig {
 }
 
 /**
- * Real 3D camera rig matching `projectCosmosPoint` (same focal, yaw, pitch and
- * target). Used by the fullscreen volume pass and by sync tests.
+ * Real 3D camera rig built directly from the unit quaternion: right/up/forward
+ * and camPos = target - forward * focal. Canvas 2D, WebGL dust and the volume
+ * raymarch all consume this same basis.
  */
 export function cosmosCameraRig(camera: GalaxyCamera): CosmosCameraRig {
-  const cosY = Math.cos(camera.yaw)
-  const sinY = Math.sin(camera.yaw)
-  const cosP = Math.cos(camera.pitch)
-  const sinP = Math.sin(camera.pitch)
+  const basis = quatBasis(camera.quat)
   const focal = COSMOS_FOCAL
   return {
     position: {
-      x: camera.tx + focal * cosP * sinY,
-      y: camera.ty + focal * sinP,
-      z: camera.tz + focal * cosP * cosY
+      x: camera.tx - basis.forward.x * focal,
+      y: camera.ty - basis.forward.y * focal,
+      z: camera.tz - basis.forward.z * focal
     },
-    right: { x: cosY, y: 0, z: -sinY },
-    up: { x: -sinP * sinY, y: cosP, z: -sinP * cosY },
-    forward: { x: -cosP * sinY, y: -sinP, z: -cosP * cosY },
+    right: basis.right,
+    up: basis.up,
+    forward: basis.forward,
     focal
   }
 }
@@ -964,7 +1135,7 @@ export function cosmosCameraRayDirection(camera: GalaxyCamera, px: number, py: n
   const rig = cosmosCameraRig(camera)
   const inv = 1 / Math.max(0.0001, camera.base * camera.zoom)
   const sx = ((px - camera.cx) * inv) / rig.focal
-  const sy = ((py - camera.cy) * inv) / rig.focal
+  const sy = (-(py - camera.cy) * inv) / rig.focal
   const dx = rig.right.x * sx + rig.up.x * sy + rig.forward.x
   const dy = rig.right.y * sx + rig.up.y * sy + rig.forward.y
   const dz = rig.right.z * sx + rig.up.z * sy + rig.forward.z
@@ -973,22 +1144,18 @@ export function cosmosCameraRayDirection(camera: GalaxyCamera, px: number, py: n
 }
 
 export function projectCosmosPoint(x: number, y: number, z: number, camera: GalaxyCamera): ProjectedPoint {
-  const lx = x - camera.tx
-  const ly = y - camera.ty
-  const lz = z - camera.tz
-  const cosY = Math.cos(camera.yaw)
-  const sinY = Math.sin(camera.yaw)
-  const cosP = Math.cos(camera.pitch)
-  const sinP = Math.sin(camera.pitch)
-  const xr = lx * cosY - lz * sinY
-  const zr = lx * sinY + lz * cosY
-  const yr = ly * cosP - zr * sinP
-  const depth = ly * sinP + zr * cosP
+  const rig = cosmosCameraRig(camera)
+  const rx = x - camera.tx
+  const ry = y - camera.ty
+  const rz = z - camera.tz
+  const xr = rx * rig.right.x + ry * rig.right.y + rz * rig.right.z
+  const yr = rx * rig.up.x + ry * rig.up.y + rz * rig.up.z
+  const depth = -(rx * rig.forward.x + ry * rig.forward.y + rz * rig.forward.z)
   const persp = COSMOS_FOCAL / Math.max(2.5, COSMOS_FOCAL - depth)
   const scale = camera.base * camera.zoom * persp
   return {
     x: camera.cx + xr * scale,
-    y: camera.cy + yr * scale,
+    y: camera.cy - yr * scale,
     scale: camera.zoom * persp,
     depth
   }

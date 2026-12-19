@@ -20,6 +20,12 @@ import {
   galaxyZoomFade,
   cosmosCameraRig,
   cosmosCameraRayDirection,
+  cosmosDefaultQuat,
+  dragCameraQuat,
+  quatFromOrbit,
+  quatIdentity,
+  quatAngleBetween,
+  COSMOS_DEFAULT_ELEVATION,
   COSMOS_FOCAL,
   COSMOS_MIN_ZOOM
 } from './cosmos-model'
@@ -103,6 +109,7 @@ describe('multi-star galaxy model', () => {
     expect(overview.tx).toBe(0)
     expect(overview.zoom).toBe(1)
     expect(overview.focusCore).toBeNull()
+    expect(overview.quat).toBeTruthy()
     const cluster = layout.systems.find(system => system.slug === 'cluster')!
     const target = cameraTargetForSystem(layout, 'cluster', 1257, 827)
     expect(target.tx).toBe(cluster.x)
@@ -138,7 +145,7 @@ describe('multi-star galaxy model', () => {
     const mesh = buildGeodesicSphere(1)
     expect(mesh.vertices.length).toBeGreaterThan(12)
     expect(mesh.edges.length).toBeGreaterThan(30)
-    const camera = { yaw: 0, pitch: 0, zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
+    const camera = { quat: quatIdentity(), zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
     const origin = projectCosmosPoint(0, 0, 0, camera)
     expect(origin.x).toBeCloseTo(400)
     expect(origin.y).toBeCloseTo(300)
@@ -147,13 +154,86 @@ describe('multi-star galaxy model', () => {
     expect(Math.abs(zoomed.x - 400)).toBeCloseTo(Math.abs(target.x - 400) * 2)
   })
 
+  it('starts high above the galaxy, looking down, and allows free 360° trackball flips', () => {
+    const quat = cosmosDefaultQuat()
+    expect(Math.hypot(quat.x, quat.y, quat.z, quat.w)).toBeCloseTo(1, 8)
+    const camera = { quat, zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
+    const rig = cosmosCameraRig(camera)
+    expect(rig.position.y).toBeGreaterThan(0)
+    expect(rig.forward.y).toBeLessThan(0)
+    const elevation = Math.asin(-rig.forward.y)
+    expect(elevation * (180 / Math.PI)).toBeGreaterThanOrEqual(60)
+    expect(elevation * (180 / Math.PI)).toBeLessThanOrEqual(68)
+    expect(COSMOS_DEFAULT_ELEVATION).toBeCloseTo(elevation, 5)
+    const cross = {
+      x: rig.right.y * rig.up.z - rig.right.z * rig.up.y,
+      y: rig.right.z * rig.up.x - rig.right.x * rig.up.z,
+      z: rig.right.x * rig.up.y - rig.right.y * rig.up.x
+    }
+    expect(cross.x).toBeCloseTo(-rig.forward.x, 5)
+    expect(cross.y).toBeCloseTo(-rig.forward.y, 5)
+    expect(cross.z).toBeCloseTo(-rig.forward.z, 5)
+    // Flip through the pole: 180° around the local right axis puts the camera below.
+    let flipped = quat
+    for (let step = 0; step < 30; step += 1) {
+      flipped = dragCameraQuat(flipped, 0, (Math.PI / 30) / 0.0055)
+    }
+    const below = cosmosCameraRig({ ...camera, quat: flipped })
+    expect(below.position.y).toBeLessThan(0)
+    expect(Math.hypot(flipped.x, flipped.y, flipped.z, flipped.w)).toBeCloseTo(1, 6)
+    // Full horizontal orbit returns to the same orientation (no 180° stop).
+    let orbited = quat
+    for (let step = 0; step < 60; step += 1) {
+      orbited = dragCameraQuat(orbited, (2 * Math.PI / 60) / 0.0055, 0)
+    }
+    expect(quatAngleBetween(orbited, quat)).toBeLessThan(0.02)
+    let under = quat
+    for (let step = 0; step < 60; step += 1) {
+      under = dragCameraQuat(under, 0, (Math.PI / 60) / 0.0055)
+    }
+    expect(quatAngleBetween(under, quat)).toBeGreaterThan(2.8)
+  })
+
+  it('gives every sub-core a symmetric 3D floor and tilted local orbit plane', () => {
+    const multiCores = [
+      { slug: '_core', name: 'Main core', color: '#e08b4f', notes: 6 },
+      { slug: 'alpha', name: 'Alpha', color: '#b8d2e4', notes: 5 },
+      { slug: 'beta', name: 'Beta', color: '#d2b8e4', notes: 5 },
+      { slug: 'gamma', name: 'Gamma', color: '#e4d2b8', notes: 5 }
+    ] as unknown as AtlasCoreMeta[]
+    const nodes: GraphNode[] = [
+      ...Array.from({ length: 6 }, (_, i) => note(`_core/p-${i}`, '_core', 2)),
+      ...Array.from({ length: 5 }, (_, i) => note(`cores/alpha/a-${i}`, 'alpha', 2)),
+      ...Array.from({ length: 5 }, (_, i) => note(`cores/beta/b-${i}`, 'beta', 2)),
+      ...Array.from({ length: 5 }, (_, i) => note(`cores/gamma/g-${i}`, 'gamma', 2))
+    ]
+    const layout = buildGalaxy(nodes, [], multiCores)
+    const subs = layout.systems.filter(system => !system.isMain)
+    expect(subs).toHaveLength(3)
+    const signs = subs.map(system => Math.sign(system.y))
+    expect(signs[0]).toBe(-signs[1])
+    expect(signs[1]).toBe(-signs[2])
+    for (const system of subs) {
+      const ratio = Math.abs(system.y) / layout.galaxyRadius
+      expect(ratio).toBeGreaterThanOrEqual(0.07)
+      expect(ratio).toBeLessThanOrEqual(0.15)
+      for (const ring of system.rings) {
+        const tilt = Math.max(Math.abs(ring.tiltX), Math.abs(ring.tiltZ)) * (180 / Math.PI)
+        expect(tilt).toBeGreaterThanOrEqual(11.8)
+        expect(tilt).toBeLessThanOrEqual(24.2)
+      }
+    }
+    const meanDustY = layout.dust.reduce((sum, star) => sum + Math.abs(star.y), 0) / layout.dust.length
+    expect(meanDustY).toBeGreaterThan(0.35)
+  })
+
   it('pans the camera target in screen space with RMB semantics', () => {
-    const camera = { yaw: 0, pitch: 0.4, zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
+    const camera = { quat: quatFromOrbit(0, 0.4), zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
     const moved = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 10, camera)
     expect(moved.tx).toBeLessThan(0)
-    expect(moved.tz).not.toBe(0)
+    expect(moved.ty).toBeGreaterThan(0)
     expect(Number.isFinite(moved.tx + moved.ty + moved.tz)).toBe(true)
-    const yawed = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 0, { ...camera, yaw: Math.PI / 2 })
+    const yawed = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 0, { ...camera, quat: quatFromOrbit(Math.PI / 2, 0.4) })
     expect(Math.abs(yawed.tz)).toBeGreaterThan(Math.abs(yawed.tx))
   })
 
@@ -179,8 +259,7 @@ describe('multi-star galaxy model', () => {
     const { nodes, edges } = sampleGraph()
     const layout = buildGalaxy(nodes, edges, cores)
     const camera = {
-      yaw: 0.7,
-      pitch: 0.35,
+      quat: quatFromOrbit(0.7, 0.35),
       zoom: 0.3,
       tx: 0.9,
       ty: 0.25,
@@ -216,7 +295,7 @@ describe('multi-star galaxy model', () => {
       expect(Number.isFinite(projected.x)).toBe(true)
       expect(Number.isFinite(projected.y)).toBe(true)
     }
-    const centerTarget = { ...camera, yaw: 0, pitch: 0, tx: 0, ty: 0, tz: 0, zoom: 1 }
+    const centerTarget = { ...camera, quat: quatIdentity(), tx: 0, ty: 0, tz: 0, zoom: 1 }
     const rigCenter = cosmosCameraRig(centerTarget)
     const world = { x: 1.2, y: 0.4, z: -0.8 }
     const projected = projectCosmosPoint(world.x, world.y, world.z, centerTarget)

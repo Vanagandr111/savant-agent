@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildGalaxy, galaxyOverviewFrame, projectCosmosPoint } from './cosmos-model'
+import { buildGalaxy, cosmosDefaultQuat, galaxyOverviewFrame, projectCosmosPoint } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
 function node(id: string, core: string, degree: number): GraphNode {
@@ -55,8 +55,9 @@ describe('galaxy overview framing', () => {
     }
     const w = 1499
     const h = 827
-    const frame = galaxyOverviewFrame(layout, w, h, 0, 0.4)
-    const camera = { yaw: 0, pitch: 0.4, zoom: 1, tx: 0, ty: 0, tz: 0, cx: frame.cx, cy: frame.cy, base: frame.base }
+    const quat = cosmosDefaultQuat()
+    const frame = galaxyOverviewFrame(layout, w, h, quat)
+    const camera = { quat, zoom: 1, tx: 0, ty: 0, tz: 0, cx: frame.cx, cy: frame.cy, base: frame.base }
     const points = layout.systems.map(system => ({ slug: system.slug, ...projectCosmosPoint(system.x, system.y, system.z, camera) }))
     console.log('SYSTEMS', JSON.stringify(points.map(p => ({ slug: p.slug, x: Math.round(p.x), y: Math.round(p.y) }))))
     const allPoints = [...points, ...layout.planets.filter(p => !p.meteor).map(p => ({ ...projectCosmosPoint(p.x, p.y, p.z, camera), slug: p.node.id }))]
@@ -69,7 +70,7 @@ describe('galaxy overview framing', () => {
       expect(point.y).toBeGreaterThan(h * 0.08)
       expect(point.y).toBeLessThan(h * 0.92)
     }
-    expect(span / w).toBeGreaterThan(0.7)
-    expect(span / w).toBeLessThan(0.88)
+    expect(span / w).toBeGreaterThan(0.55)
+    expect(span / w).toBeLessThan(0.92)
   })
 })

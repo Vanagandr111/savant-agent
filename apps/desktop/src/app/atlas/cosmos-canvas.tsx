@@ -34,9 +34,16 @@ import {
   cameraTargetForNode,
   cameraTargetForOverview,
   cameraTargetForSystem,
-  COSMOS_DEFAULT_PITCH,
   COSMOS_MAX_ZOOM,
   COSMOS_MIN_ZOOM,
+  cosmosCameraRig,
+  cosmosDefaultQuat,
+  dragCameraQuat,
+  quatAngleBetween,
+  quatFromAxisAngle,
+  quatMultiply,
+  quatNormalize,
+  quatSlerp,
   FOCUS_RAY_FAR_ALPHA,
   FOCUS_RAY_NEAR_ALPHA,
   focusNeighborIds,
@@ -299,9 +306,9 @@ export function AtlasCosmosCanvas({
   }, [nodes, query])
   matchedIdsRef.current = matchedIds
 
+  const initialOverviewRef = useRef<GalaxyCameraTarget>(cameraTargetForOverview())
   const cameraRef = useRef<GalaxyCamera>({
-    yaw: -0.36,
-    pitch: COSMOS_DEFAULT_PITCH,
+    quat: initialOverviewRef.current.quat ?? cosmosDefaultQuat(),
     zoom: 1,
     tx: 0,
     ty: 0,
@@ -310,7 +317,7 @@ export function AtlasCosmosCanvas({
     cy: 0,
     base: 80
   })
-  const targetRef = useRef<GalaxyCameraTarget>(cameraTargetForOverview())
+  const targetRef = useRef<GalaxyCameraTarget>(initialOverviewRef.current)
   const dragRef = useRef<{ x: number; y: number; lastX: number; lastY: number; moved: boolean; button: number } | null>(null)
   const lastTimeRef = useRef(0)
   const reducedRef = useRef(false)
@@ -322,10 +329,16 @@ export function AtlasCosmosCanvas({
 
   const applyCameraTarget = useCallback(
     (target: GalaxyCameraTarget) => {
-      targetRef.current = target
-      focusedCoreRef.current = target.focusCore
-      setFocusedCore(target.focusCore)
-      onFocusCore(target.focusCore ?? '')
+      // Overview/Center carries a target quaternion for slerp; system/node
+      // flights keep the user's current free orientation.
+      const next: GalaxyCameraTarget = {
+        ...target,
+        quat: target.quat ? quatNormalize(target.quat) : null
+      }
+      targetRef.current = next
+      focusedCoreRef.current = next.focusCore
+      setFocusedCore(next.focusCore)
+      onFocusCore(next.focusCore ?? '')
     },
     [onFocusCore]
   )
@@ -587,8 +600,26 @@ export function AtlasCosmosCanvas({
       camera.ty = stepCameraValue(camera.ty, target.ty, dt, 4.8)
       camera.tz = stepCameraValue(camera.tz, target.tz, dt, 4.8)
       camera.zoom = stepCameraValue(camera.zoom, target.zoom, dt, 4.2)
+      if (target.quat) {
+        const quatFactor = 1 - Math.exp(-Math.max(0, dt) * 4.4)
+        camera.quat = quatSlerp(camera.quat, target.quat, quatFactor)
+        if (quatAngleBetween(camera.quat, target.quat) < 0.002) {
+          camera.quat = quatNormalize(target.quat)
+          target.quat = null
+        }
+      }
+      const spinWorld = (angle: number) => {
+        if (!Number.isFinite(angle) || angle === 0) {
+          return
+        }
+        const delta = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, angle)
+        camera.quat = quatNormalize(quatMultiply(delta, camera.quat))
+        if (target.quat) {
+          target.quat = quatNormalize(quatMultiply(delta, target.quat))
+        }
+      }
       if (tourRef.current && !dragRef.current && !reducedRef.current) {
-        camera.yaw += dt * 0.085
+        spinWorld(dt * 0.085)
       }
       const current = layoutRef.current
       const focusCore = focusedCoreRef.current
@@ -602,10 +633,10 @@ export function AtlasCosmosCanvas({
         )
         const rotation = galaxyRotationSpeed(camera.zoom, interacting, reducedRef.current)
         if (rotation > 0) {
-          camera.yaw += dt * rotation
+          spinWorld(dt * rotation)
         }
       }
-      const frame = galaxyOverviewFrame(current, w, h, camera.yaw, camera.pitch)
+      const frame = galaxyOverviewFrame(current, w, h, camera.quat)
       camera.base = frame.base
       if (focusCore) {
         camera.cx = w * 0.5
@@ -614,6 +645,7 @@ export function AtlasCosmosCanvas({
         camera.cx = frame.cx
         camera.cy = frame.cy
       }
+      const camRig = cosmosCameraRig(camera)
       const systemDim = (slug: string) => (focusCore ? (slug === focusCore || slug === '__meteor__' ? 1 : 0.25) : 1)
       const focusNodeId = hoveredNodeIdRef.current ?? selectedIdRef.current
       const neighborIds = focusNodeId ? focusNeighborIds(current, focusNodeId) : new Set<string>()
@@ -692,8 +724,8 @@ export function AtlasCosmosCanvas({
         ctx.save()
         ctx.globalCompositeOperation = 'source-over'
         const count = 430
-        const pax = reducedRef.current ? 0 : camera.yaw * 24 + camera.tx * 5
-        const pay = reducedRef.current ? 0 : camera.pitch * 18 + camera.ty * 5
+        const pax = reducedRef.current ? 0 : -camRig.forward.x * 26 - camera.tx * 5
+        const pay = reducedRef.current ? 0 : camRig.forward.z * 18 - camera.ty * 5
         for (let index = 0; index < count; index += 1) {
           const h1 = hashStringRuntime(`bgx:${index}`)
           const h2 = hashStringRuntime(`bgy:${index}`)
@@ -968,22 +1000,67 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
-      // Suns: _core is a slowly rotating geodesic wireframe; sub-cores are tiny
-      // tinted wireframe/glowing hearts. Sun names are quiet mono captions.
+      const drawSunArc = (
+        system: GalaxySystem,
+        radius: number,
+        tiltX: number,
+        tiltZ: number,
+        start: number,
+        end: number,
+        segments: number,
+        stroke: string,
+        width: number,
+        dim: number,
+        alpha: number
+      ) => {
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        ctx.strokeStyle = stroke
+        ctx.globalAlpha = clamp(alpha * dim, 0, 1)
+        ctx.lineWidth = width
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        for (let step = 0; step <= segments; step += 1) {
+          const angle = start + ((end - start) * step) / Math.max(1, segments)
+          const local = localOrbitPoint({ incl: 0, tiltX, tiltZ }, angle, radius)
+          const p = proj(system.x + local.x, system.y + local.y, system.z + local.z)
+          if (step === 0) {
+            ctx.moveTo(p.x, p.y)
+          } else {
+            ctx.lineTo(p.x, p.y)
+          }
+        }
+        ctx.stroke()
+        ctx.restore()
+      }
+
+      // Suns: MAIN CORE is the galactic hub — a compact warm heart with a dark
+      // gold accretion ring, a 1.4× geodesic sphere and a slow counter-rotating
+      // astrolabe ring with delicate arcs. Sub-cores stay simple smooth spheres.
       if (!hideSunsRef.current) {
         for (const view of sunViews) {
           const { system, point, radius, dim } = view
           const isHover = hoverSun === system.slug
-          const sprite = system.isMain ? sprites?.warm : system.cool ? sprites?.cool : sprites?.warm
-          drawGlow(sprite, point.x, point.y, radius * 3.1, (isHover ? 0.42 : 0.34) * dim)
-          // Soft living star core: radial glow 2.1× the wireframe radius.
+          const isMain = system.isMain
+          const sprite = isMain ? sprites?.warm : system.cool ? sprites?.cool : sprites?.warm
+          drawGlow(sprite, point.x, point.y, radius * (isMain ? 3.3 : 3.0), (isHover ? 0.42 : isMain ? 0.36 : 0.32) * dim)
+          // Soft living star core: multi-step gradient without a hard edge.
           {
-            const coreRadius = radius * 2.1
+            const coreRadius = radius * (isMain ? 2.35 : 1.9)
             const core = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, coreRadius)
-            core.addColorStop(0, `rgba(255, 244, 214, ${clamp(0.62 * dim * glowScale, 0, 1)})`)
-            core.addColorStop(0.28, `rgba(244, 224, 176, ${clamp(0.3 * dim * glowScale, 0, 1)})`)
-            core.addColorStop(0.62, `rgba(210, 190, 150, ${clamp(0.08 * dim * glowScale, 0, 1)})`)
-            core.addColorStop(1, 'rgba(210, 190, 150, 0)')
+            if (isMain) {
+              core.addColorStop(0, `rgba(255, 247, 224, ${clamp(0.56 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.16, `rgba(250, 232, 188, ${clamp(0.4 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.34, `rgba(239, 214, 164, ${clamp(0.2 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.56, `rgba(214, 184, 138, ${clamp(0.08 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.8, `rgba(180, 154, 116, ${clamp(0.025 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(1, 'rgba(180, 154, 116, 0)')
+            } else {
+              core.addColorStop(0, `rgba(255, 244, 214, ${clamp(0.58 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.3, `rgba(244, 224, 176, ${clamp(0.26 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.64, `rgba(210, 190, 150, ${clamp(0.07 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(1, 'rgba(210, 190, 150, 0)')
+            }
             ctx.save()
             ctx.globalCompositeOperation = 'source-over'
             ctx.fillStyle = core
@@ -992,22 +1069,54 @@ export function AtlasCosmosCanvas({
             ctx.fill()
             ctx.restore()
           }
-          // Every sun uses the same smooth geodesic wireframe sphere (no D20 polyhedra).
+          if (isMain) {
+            // Thin dark-gold accretion ring in the galaxy disk plane.
+            drawSunArc(
+              system,
+              system.sunRadius * 2.35,
+              0,
+              0,
+              0,
+              TAU,
+              56,
+              '#9a743f',
+              0.9,
+              dim,
+              isHover ? 0.58 : 0.44
+            )
+            drawSunArc(
+              system,
+              system.sunRadius * 2.05,
+              0,
+              0,
+              0,
+              TAU,
+              56,
+              '#efe0b0',
+              0.55,
+              dim,
+              isHover ? 0.28 : 0.16
+            )
+          }
+          // Smooth geodesic wireframe sphere. Main is ~1.39× the sub-core radius.
           const mesh = GRID_SPHERE
-          const spin = system.isMain ? now * 0.00011 : now * 0.00011 + hashStringRuntime(system.slug) * 1.4
+          const meshRadius = system.sunRadius * (isMain ? 1 : 0.72)
+          const spin = isMain ? now * 0.00011 : now * 0.00011 + hashStringRuntime(system.slug) * 1.4
           const tilt = 0.28
           const projected = mesh.vertices.map(vertex => {
             const spun = rotateY(vertex, spin)
             const tilted = rotateX(spun, tilt)
             return proj(
-              system.x + tilted.x * system.sunRadius,
-              system.y + tilted.y * system.sunRadius,
-              system.z + tilted.z * system.sunRadius
+              system.x + tilted.x * meshRadius,
+              system.y + tilted.y * meshRadius,
+              system.z + tilted.z * meshRadius
             )
           })
           ctx.save()
-          ctx.strokeStyle = rgba(system.tint, (isHover ? 0.85 : 0.52) * dim)
-          ctx.lineWidth = 0.85
+          ctx.globalCompositeOperation = 'source-over'
+          ctx.strokeStyle = isMain ? '#efe0b0' : rgba(system.tint, (isHover ? 0.8 : 0.5) * dim)
+          ctx.globalAlpha = isMain ? clamp(0.6 * dim, 0, 1) : 1
+          ctx.lineWidth = isMain ? 0.9 : 0.8
           ctx.beginPath()
           for (const [from, to] of mesh.edges) {
             const a = projected[from]
@@ -1020,6 +1129,43 @@ export function AtlasCosmosCanvas({
           }
           ctx.stroke()
           ctx.restore()
+          if (isMain) {
+            // Counter-rotating equatorial astrolabe ring with three delicate arcs.
+            const ringSpin = -now * 0.000075
+            drawSunArc(
+              system,
+              system.sunRadius * 1.55,
+              0.4,
+              0.22,
+              ringSpin,
+              ringSpin + TAU,
+              72,
+              '#efe0b0',
+              0.75,
+              dim,
+              isHover ? 0.5 : 0.34
+            )
+            const arcs = [
+              { radius: 1.68, tiltX: 0.56, tiltZ: 0.16, span: 1.24, offset: 0.35, alpha: 0.44 },
+              { radius: 1.8, tiltX: 0.32, tiltZ: 0.46, span: 1.02, offset: 2.5, alpha: 0.36 },
+              { radius: 1.94, tiltX: 0.64, tiltZ: 0.32, span: 0.86, offset: 4.35, alpha: 0.28 }
+            ]
+            for (const arc of arcs) {
+              drawSunArc(
+                system,
+                system.sunRadius * arc.radius,
+                arc.tiltX,
+                arc.tiltZ,
+                ringSpin + arc.offset,
+                ringSpin + arc.offset + arc.span,
+                28,
+                '#efe0b0',
+                0.65,
+                dim,
+                isHover ? arc.alpha + 0.12 : arc.alpha
+              )
+            }
+          }
 
           if (showNamesRef.current) {
             const outerRing = system.rings.reduce<GalaxyRing | null>((outer, ring) => (!outer || ring.radius > outer.radius ? ring : outer), null)
@@ -1283,8 +1429,10 @@ export function AtlasCosmosCanvas({
             tz: panned.tz
           }
         } else {
-          camera.yaw -= dx * 0.006
-          camera.pitch = clamp(camera.pitch + dy * 0.004, 0.1, 1.22)
+          // Free 360° trackball: rotate around the camera's current local right/up
+          // axes. No pitch poles, no 180° stops; target orientation follows the drag.
+          camera.quat = dragCameraQuat(camera.quat, dx, dy)
+          targetRef.current.quat = null
         }
       }
       drag.lastX = event.clientX
