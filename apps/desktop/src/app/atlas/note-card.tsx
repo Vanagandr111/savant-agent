@@ -1,0 +1,247 @@
+/**
+ * Glass note card laid over the live cosmos. Single-clicking a star opens this
+ * card; the card can flip into a compact inline editor without leaving the map.
+ */
+
+import { useMemo } from 'react'
+
+import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
+
+import { parseMarkdown, tokenizeInline } from './note-markdown'
+import { useAtlasNoteEditor } from './use-note-editor'
+
+export interface AtlasNoteCardProps {
+  path: string
+  onClose: () => void
+  onOpenTab: (path: string) => void
+  onChanged?: () => void
+}
+
+function CardInline({ text, onWiki }: { text: string; onWiki: (target: string) => void }) {
+  const tokens = tokenizeInline(text)
+  return (
+    <>
+      {tokens.map((token, index) => {
+        const key = `${index}-${token.kind}`
+        if (token.kind === 'code') {
+          return <code key={key}>{token.text}</code>
+        }
+        if (token.kind === 'strong') {
+          return <strong key={key}>{token.text}</strong>
+        }
+        if (token.kind === 'em') {
+          return <em key={key}>{token.text}</em>
+        }
+        if (token.kind === 'wikilink') {
+          return (
+            <button className='atlas-wikilink' key={key} onClick={() => onWiki(token.target)} type='button'>
+              {token.label}
+            </button>
+          )
+        }
+        if (token.kind === 'link') {
+          return (
+            <a href={token.href} key={key} rel='noreferrer noopener' target='_blank'>
+              {token.text}
+            </a>
+          )
+        }
+        return token.text
+      })}
+    </>
+  )
+}
+
+export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNoteCardProps) {
+  const { t } = useI18n()
+  const copy = t.atlas
+  const controller = useAtlasNoteEditor({
+    path,
+    onOpenPath: target => {
+      if (target) {
+        onOpenTab(target)
+      }
+    },
+    onNoteChanged: () => onChanged?.(),
+    onNoteClosed: onClose
+  })
+  const note = controller.note
+  const blocks = useMemo(() => parseMarkdown(controller.body), [controller.body])
+  const crumbs = useMemo(() => path.split('/').filter(Boolean), [path])
+
+  return (
+    <aside className='atlas-note-card' data-slot='atlas-note-card' onPointerDown={event => event.stopPropagation()}>
+      <header className='atlas-note-card-head'>
+        <div className='atlas-note-card-path' title={path}>
+          {crumbs.map((crumb, index) => (
+            <span key={`${crumb}-${index}`}>
+              {index > 0 && <i>/</i>}
+              {crumb}
+            </span>
+          ))}
+        </div>
+        <div className='atlas-note-card-actions'>
+          <button
+            className='atlas-card-action'
+            onClick={() => controller.setMode(controller.mode === 'edit' ? 'preview' : 'edit')}
+            type='button'
+          >
+            {controller.mode === 'edit' ? copy.preview : copy.edit}
+          </button>
+          <button
+            className='atlas-card-action'
+            disabled={!note}
+            onClick={() => note && onOpenTab(note.path)}
+            type='button'
+          >
+            {copy.openInTab} ↗
+          </button>
+          <button
+            aria-label={copy.reviewed}
+            aria-pressed={Boolean(note?.reviewed)}
+            className={cn('atlas-card-action atlas-card-lock', note?.reviewed && 'is-locked')}
+            disabled={!note}
+            onClick={() => void controller.toggleReviewed()}
+            title={note?.reviewed ? copy.reviewedOn : copy.reviewedOff}
+            type='button'
+          >
+            {note?.reviewed ? '●' : '○'}
+          </button>
+          <button aria-label={copy.closeTab} className='atlas-card-action atlas-card-close' onClick={onClose} type='button'>
+            ×
+          </button>
+        </div>
+      </header>
+
+      {controller.conflict && (
+        <div className='atlas-card-conflict' role='alert'>
+          <span>{copy.conflictTitle}</span>
+          <div>
+            <button onClick={() => void controller.reload()} type='button'>
+              {copy.reload}
+            </button>
+            <button onClick={() => void controller.overwrite()} type='button'>
+              {copy.overwrite}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className='atlas-note-card-body'>
+        {controller.loading && !note ? (
+          <div className='atlas-card-muted'>{copy.loading}</div>
+        ) : !note ? (
+          <div className='atlas-card-error' role='alert'>
+            {controller.error || copy.emptyNote}
+          </div>
+        ) : controller.mode === 'edit' ? (
+          <div className='atlas-card-edit'>
+            <input
+              aria-label={copy.titleField}
+              className='atlas-card-title-input'
+              onChange={event => controller.setTitle(event.target.value)}
+              placeholder={copy.titleField}
+              value={controller.title}
+            />
+            <textarea
+              aria-label={copy.bodyField}
+              className='atlas-card-textarea'
+              onChange={event => controller.setBody(event.target.value)}
+              onClick={controller.updateLinkQuery}
+              onKeyDown={controller.handleEditorKeyDown}
+              onKeyUp={controller.updateLinkQuery}
+              placeholder={copy.bodyField}
+              ref={controller.textareaRef}
+              spellCheck={false}
+              value={controller.body}
+            />
+          </div>
+        ) : (
+          <article className='atlas-card-preview' data-slot='atlas-card-preview'>
+            <h2>{controller.title || note.title}</h2>
+            {controller.error && (
+              <div className='atlas-card-error' role='alert'>
+                {controller.error}
+              </div>
+            )}
+            {controller.linkNotice && <div className='atlas-card-notice'>{controller.linkNotice}</div>}
+            {blocks.length === 0 ? (
+              <p className='atlas-card-muted'>{copy.emptyPreview}</p>
+            ) : (
+              blocks.map((block, index) => {
+                const key = `card-block-${index}`
+                const wiki = (target: string) => void controller.openWikilink(target)
+                if (block.kind === 'heading') {
+                  const Tag = (`h${Math.min(5, Math.max(3, block.level))}` as unknown) as 'h3'
+                  return (
+                    <Tag key={key}>
+                      <CardInline onWiki={wiki} text={block.text} />
+                    </Tag>
+                  )
+                }
+                if (block.kind === 'code') {
+                  return (
+                    <pre key={key}>
+                      <code>{block.code}</code>
+                    </pre>
+                  )
+                }
+                if (block.kind === 'list') {
+                  const Tag = block.ordered ? 'ol' : 'ul'
+                  return (
+                    <Tag key={key}>
+                      {block.items.map((item, itemIndex) => (
+                        <li key={`${key}-${itemIndex}`}>
+                          <CardInline onWiki={wiki} text={item} />
+                        </li>
+                      ))}
+                    </Tag>
+                  )
+                }
+                if (block.kind === 'quote') {
+                  return (
+                    <blockquote key={key}>
+                      <CardInline onWiki={wiki} text={block.text} />
+                    </blockquote>
+                  )
+                }
+                if (block.kind === 'table') {
+                  return (
+                    <table key={key}>
+                      <thead>
+                        <tr>
+                          {block.headers.map((cell, cellIndex) => (
+                            <th key={`${key}-h-${cellIndex}`}>
+                              <CardInline onWiki={wiki} text={cell} />
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {block.rows.map((row, rowIndex) => (
+                          <tr key={`${key}-r-${rowIndex}`}>
+                            {block.headers.map((_, cellIndex) => (
+                              <td key={`${key}-r-${rowIndex}-${cellIndex}`}>
+                                <CardInline onWiki={wiki} text={row[cellIndex] ?? ''} />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )
+                }
+                return (
+                  <p key={key}>
+                    <CardInline onWiki={wiki} text={block.text} />
+                  </p>
+                )
+              })
+            )}
+          </article>
+        )}
+      </div>
+    </aside>
+  )
+}

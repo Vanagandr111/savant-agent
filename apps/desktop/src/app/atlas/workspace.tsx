@@ -242,7 +242,7 @@ export function AtlasView() {
   const [inspectorNote, setInspectorNote] = useState<AtlasNote | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const [explorerOpen, setExplorerOpen] = useState(true)
+  const [explorerOpen, setExplorerOpen] = useState(false)
   const [explorerWidth, setExplorerWidth] = useState(240)
   const [treeQuery, setTreeQuery] = useState('')
   const [foldersOpen, setFoldersOpen] = useState(true)
@@ -814,12 +814,15 @@ export function AtlasView() {
           <div className='atlas-pane-stack'>
             <div className='atlas-pane' style={{ display: activeTab === 'graph' ? 'flex' : 'none' }}>
               <AtlasGraphViewport
+                explorerCollapsed={!explorerOpen}
                 graph={graph}
+                onClearSelection={() => setInspectedPath(null)}
                 onFocusCore={setFocusCore}
+                onNoteChanged={handleNoteChanged}
                 onOpenNote={openNoteTab}
                 onSelectNode={path => {
                   setInspectedPath(path)
-                  setInspectorOpen(true)
+                  setInspectorOpen(false)
                 }}
                 selectedPath={inspectedPath}
               />

@@ -1,21 +1,34 @@
 import { describe, expect, it } from 'vitest'
 
 import { type AtlasCoreMeta } from '@/api/atlas'
-import { buildCosmos, COSMOS_DEFAULT_PITCH, projectCosmosPoint } from './cosmos-model'
+import {
+  buildGalaxy,
+  buildGeodesicSphere,
+  cameraTargetForNode,
+  cameraTargetForOverview,
+  cameraTargetForSystem,
+  focusNeighborIds,
+  FOCUS_RAY_FAR_ALPHA,
+  FOCUS_RAY_NEAR_ALPHA,
+  IDLE_EDGE_ALPHA,
+  incidentEdges,
+  projectCosmosPoint,
+  stepCameraValue
+} from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
-const cores: AtlasCoreMeta[] = [
-  { slug: '_core', name: 'Main core', color: '#e08b4f', notes: 0 },
-  { slug: 'demo', name: 'Demo', color: '#7aa2f7', notes: 2 }
-] as AtlasCoreMeta[]
+const cores = [
+  { slug: '_core', name: 'Main core', color: '#e08b4f', notes: 30 },
+  { slug: 'cluster', name: 'Кластер', color: '#b8d2e4', notes: 5 }
+] as unknown as AtlasCoreMeta[]
 
-function node(id: string, core: string, degree: number, hub = false): GraphNode {
+function note(id: string, core: string, degree = 2, hub = false): GraphNode {
   return {
     id,
     path: `${core}/${id}.md`,
     title: id,
     core,
-    category: 'concepts',
+    category: core === '_core' ? 'patterns' : 'concepts',
     reviewed: false,
     auto_generated: false,
     degree,
@@ -28,65 +41,101 @@ function edge(source: string, target: string): GraphEdge {
   return { source, target, cross_core: source.split('/')[0] !== target.split('/')[0], unresolved: false }
 }
 
-describe('cosmos-model', () => {
-  it('keeps an empty vault alive with ambient belts', () => {
-    const layout = buildCosmos([], [], cores)
-    expect(layout.orbits.length).toBeGreaterThanOrEqual(4)
-    expect(layout.orbits.some(orbit => orbit.ambient)).toBe(true)
-    expect(layout.planets).toHaveLength(0)
-    expect(layout.dust.length).toBeGreaterThan(3000)
-    expect(layout.novas.length).toBeGreaterThan(0)
+function sampleGraph() {
+  const nodes: GraphNode[] = []
+  const edges: GraphEdge[] = []
+  for (let index = 1; index <= 30; index += 1) {
+    nodes.push(note(`_core/patterns/node-${String(index).padStart(2, '0')}`, '_core', 4 + (index % 3)))
+    const next = `_core/patterns/node-${String((index % 30) + 1).padStart(2, '0')}`
+    edges.push(edge(`_core/patterns/node-${String(index).padStart(2, '0')}`, next))
+  }
+  nodes.push(note('_core/INDEX', '_core', 0, true))
+  for (let index = 1; index <= 5; index += 1) {
+    nodes.push(note(`cores/cluster/c-${index}`, 'cluster', 2))
+    const next = `cores/cluster/c-${((index + 1) % 5) + 1}`
+    edges.push(edge(`cores/cluster/c-${index}`, next))
+  }
+  nodes.push(note('cores/cluster/INDEX', 'cluster', 0, true))
+  edges.push(edge('_core/patterns/node-05', 'cores/cluster/c-1'))
+  return { nodes, edges }
+}
+
+describe('multi-star galaxy model', () => {
+  it('keeps independent star systems with non-overlapping orbit envelopes', () => {
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    expect(layout.systems).toHaveLength(2)
+    expect(layout.stats).toEqual({ notes: 35, links: expect.any(Number), systems: 2 })
+    const main = layout.systems.find(system => system.isMain)!
+    const cluster = layout.systems.find(system => system.slug === 'cluster')!
+    expect(main.x).toBe(0)
+    expect(main.z).toBe(0)
+    expect(main.rings.length).toBeGreaterThanOrEqual(3)
+    expect(cluster.rings).toHaveLength(1)
+    expect(cluster.noteIds).toHaveLength(5)
+    const distance = Math.hypot(cluster.x - main.x, cluster.z - main.z)
+    expect(distance).toBeGreaterThan(main.extent + cluster.extent)
+    for (const system of layout.systems) {
+      const planets = layout.planets.filter(planet => planet.systemSlug === system.slug)
+      expect(planets.length).toBe(system.noteIds.length)
+      for (const planet of planets) {
+        expect(Math.hypot(planet.x - system.x, planet.y - system.y, planet.z - system.z)).toBeLessThan(system.extent)
+      }
+    }
+    expect(layout.planets).toHaveLength(35)
+    expect(layout.dust.length).toBeGreaterThanOrEqual(1500)
+    expect(layout.dust.length).toBeLessThanOrEqual(2500)
+    expect(layout.planets.every(planet => planet.size >= 1.6 && planet.size <= 3.8)).toBe(true)
   })
 
-  it('places notes on deterministic orbits around their core radius', () => {
-    const nodes = [node('a', 'demo', 2), node('b', 'demo', 1), node('hub', '_core', 0, true)]
-    const layout = buildCosmos(nodes, [edge('a', 'b')], cores)
-    expect(layout.planets).toHaveLength(2)
-    expect(layout.centerNode?.id).toBe('hub')
-    const orbit = layout.orbits.find(item => item.core === 'demo')
-    expect(orbit).toBeTruthy()
-    for (const planet of layout.planets) {
-      expect(Math.hypot(planet.x, planet.y, planet.z)).toBeGreaterThan(orbit!.radius - 0.2)
-      expect(Math.hypot(planet.x, planet.y, planet.z)).toBeLessThan(orbit!.radius + 0.2)
-    }
-    const second = buildCosmos(nodes, [edge('a', 'b')], cores)
-    expect(second.planets.map(planet => [planet.node.id, planet.x, planet.z])).toEqual(
-      layout.planets.map(planet => [planet.node.id, planet.x, planet.z])
-    )
+  it('flies the camera to a system sun or a single star', () => {
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    const overview = cameraTargetForOverview()
+    expect(overview.tx).toBe(0)
+    expect(overview.zoom).toBe(1)
+    expect(overview.focusCore).toBeNull()
+    const cluster = layout.systems.find(system => system.slug === 'cluster')!
+    const target = cameraTargetForSystem(layout, 'cluster', 1257, 827)
+    expect(target.tx).toBe(cluster.x)
+    expect(target.tz).toBe(cluster.z)
+    expect(target.focusCore).toBe('cluster')
+    expect(target.zoom).toBeGreaterThan(1)
+    const planet = layout.planets.find(item => item.systemSlug === 'cluster')!
+    const nodeTarget = cameraTargetForNode(layout, planet.node.id, 1257, 827)
+    expect(nodeTarget.tx).toBe(planet.x)
+    expect(nodeTarget.zoom).toBeGreaterThanOrEqual(target.zoom)
+    const next = stepCameraValue(0, 10, 1)
+    expect(next).toBeGreaterThan(0)
+    expect(next).toBeLessThan(10)
   })
 
-  it('projects the origin at the camera centre and scales with zoom', () => {
-    const camera = {
-      yaw: 0,
-      pitch: COSMOS_DEFAULT_PITCH,
-      zoom: 1,
-      panX: 0,
-      panY: 0,
-      cx: 400,
-      cy: 300,
-      base: 80
-    }
+  it('hides edges at rest and lights only incident rays on focus', () => {
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    expect(IDLE_EDGE_ALPHA).toBeLessThanOrEqual(0.025)
+    expect(FOCUS_RAY_NEAR_ALPHA).toBeGreaterThan(FOCUS_RAY_FAR_ALPHA)
+    expect(FOCUS_RAY_FAR_ALPHA).toBeGreaterThan(0)
+    const focus = '_core/patterns/node-05'
+    const rays = incidentEdges(layout.edges, focus)
+    expect(rays.length).toBeGreaterThan(0)
+    expect(rays.every(edge => edge.source === focus || edge.target === focus)).toBe(true)
+    const neighbors = focusNeighborIds(layout, focus)
+    expect(neighbors.has(focus)).toBe(true)
+    expect(neighbors.size).toBeGreaterThan(1)
+    expect(neighbors.size).toBeLessThan(layout.planets.length)
+  })
+
+  it('builds a geodesic wireframe and projects from the camera target', () => {
+    const mesh = buildGeodesicSphere(1)
+    expect(mesh.vertices.length).toBeGreaterThan(12)
+    expect(mesh.edges.length).toBeGreaterThan(30)
+    const camera = { yaw: 0, pitch: 0, zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
     const origin = projectCosmosPoint(0, 0, 0, camera)
     expect(origin.x).toBeCloseTo(400)
     expect(origin.y).toBeCloseTo(300)
+    const target = projectCosmosPoint(2, 0, 0, camera)
     const zoomed = projectCosmosPoint(2, 0, 0, { ...camera, zoom: 2 })
-    const normal = projectCosmosPoint(2, 0, 0, camera)
-    expect(Math.abs(zoomed.x - 400)).toBeCloseTo(Math.abs(normal.x - 400) * 2)
-  })
-
-  it('applies perspective scale to depths in front and behind', () => {
-    const camera = {
-      yaw: 0,
-      pitch: 0,
-      zoom: 1,
-      panX: 0,
-      panY: 0,
-      cx: 0,
-      cy: 0,
-      base: 100
-    }
-    const near = projectCosmosPoint(0, 0, 2, camera)
-    const far = projectCosmosPoint(0, 0, -2, camera)
-    expect(near.scale).toBeGreaterThan(far.scale)
+    expect(Math.abs(zoomed.x - 400)).toBeCloseTo(Math.abs(target.x - 400) * 2)
   })
 })

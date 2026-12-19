@@ -1,38 +1,42 @@
 /**
  * AtlasGraphViewport — isolated full-bleed graph slot.
  *
- * The page passes only the graph data, selection and three intents. Swapping
- * the internal Canvas 2D view for a future 3D renderer touches this file
- * (and its canvas implementation), never the IDE shell around it.
+ * The page passes graph data, selection and note intents. The multi-star
+ * cosmos renderer and glass note card live behind this narrow contract.
  */
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import { useI18n } from '@/i18n'
 
 import { type AtlasGraph } from '@/api/atlas'
 import { AtlasCosmosCanvas } from './cosmos-canvas'
-import { type GraphFilter, type GraphNode } from './graph-model'
+import { type GraphNode } from './graph-model'
+import { AtlasNoteCard } from './note-card'
 
 export interface AtlasGraphViewportProps {
   graph: AtlasGraph | null
   selectedPath: string | null
+  explorerCollapsed?: boolean
   onSelectNode: (path: string) => void
   onOpenNote: (path: string) => void
   onFocusCore: (core: string) => void
+  onClearSelection?: () => void
+  onNoteChanged?: () => void
 }
 
 export function AtlasGraphViewport({
   graph,
   selectedPath,
+  explorerCollapsed = false,
   onSelectNode,
   onOpenNote,
-  onFocusCore
+  onFocusCore,
+  onClearSelection,
+  onNoteChanged
 }: AtlasGraphViewportProps) {
   const { t } = useI18n()
   const copy = t.atlas
-  const [filter, setFilter] = useState<GraphFilter>({ q: '' })
-
   const nodes = graph?.nodes ?? []
   const edges = graph?.edges ?? []
   const cores = graph?.cores ?? []
@@ -45,12 +49,16 @@ export function AtlasGraphViewport({
   }, [nodes, selectedPath])
 
   const handleSelectNode = useCallback(
-    (node: GraphNode) => {
+    (node: GraphNode | null) => {
+      if (!node) {
+        onClearSelection?.()
+        return
+      }
       if (node.path) {
         onSelectNode(node.path)
       }
     },
-    [onSelectNode]
+    [onClearSelection, onSelectNode]
   )
 
   const handleOpen = useCallback(
@@ -61,19 +69,6 @@ export function AtlasGraphViewport({
     },
     [onOpenNote]
   )
-
-  const handleFocusCore = useCallback(
-    (core: string) => {
-      setFilter(previous => ({ ...previous, core: core || undefined }))
-      onFocusCore(core)
-    },
-    [onFocusCore]
-  )
-
-  const handleReset = useCallback(() => {
-    setFilter({ q: '' })
-    onFocusCore('')
-  }, [onFocusCore])
 
   if (!graph) {
     return (
@@ -88,15 +83,22 @@ export function AtlasGraphViewport({
       <AtlasCosmosCanvas
         cores={cores}
         edges={edges}
-        filter={filter}
+        explorerCollapsed={explorerCollapsed}
         nodes={nodes}
-        onFilterChange={setFilter}
-        onFocusCore={handleFocusCore}
+        onClearSelection={onClearSelection}
+        onFocusCore={onFocusCore}
         onOpen={handleOpen}
-        onReset={handleReset}
         onSelectNode={handleSelectNode}
         selectedId={selectedId}
       />
+      {selectedPath && (
+        <AtlasNoteCard
+          onChanged={onNoteChanged}
+          onClose={() => onClearSelection?.()}
+          onOpenTab={onOpenNote}
+          path={selectedPath}
+        />
+      )}
     </div>
   )
 }
