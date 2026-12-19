@@ -18,6 +18,7 @@ export interface CometBody {
   age: number
   life: number
   brightness: number
+  opacity: number
   dead: boolean
 }
 
@@ -94,18 +95,26 @@ export function stepComet(
   const nearest = nearestMassDistance(pos, masses)
   const maxTail = Math.max(2, Math.min(40, Math.round(options.maxTail ?? 30)))
   const tail = [...body.tail, pos].slice(-maxTail)
+  const nextAge = body.age + safeDt
   const sunRadius = options.sunRadius ?? 0.22
-  const dead = body.dead || nearest < sunRadius
+  const dead = body.dead || nearest < sunRadius || nextAge >= body.life
   const brightness = Number.isFinite(body.brightness)
     ? Math.min(2.2, Math.max(1, 1 + 0.55 / (1 + nearest * nearest)))
     : 1
+  // Fade in over ~1.7s from the 3D outer cloud, fade out over the last ~2s.
+  const fadeIn = 1.7
+  const fadeOut = 2
+  const appear = Math.min(1, Math.max(0, nextAge / fadeIn))
+  const disappear = Math.min(1, Math.max(0, (body.life - nextAge) / fadeOut))
+  const opacity = Math.min(appear, disappear) ** 1.5
   return {
     pos,
     vel,
     tail,
-    age: body.age + safeDt,
+    age: nextAge,
     life: body.life,
     brightness,
+    opacity,
     dead
   }
 }
@@ -131,5 +140,5 @@ export function createComet(
     y: Math.cos(angle * 1.7) * safeSpeed * Math.sin(tilt) * 0.4,
     z: Math.cos(angle) * safeSpeed
   }
-  return { pos, vel, tail: [pos], age: 0, life, brightness: 1, dead: false }
+  return { pos, vel, tail: [pos], age: 0, life, brightness: 1, opacity: 0, dead: false }
 }

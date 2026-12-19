@@ -313,7 +313,7 @@ describe('Atlas workspace note tab', () => {
 
     await waitFor(() => expect(inspector.querySelector('.atlas-inspector-outline')).toBeTruthy())
     const outline = [...inspector.querySelectorAll('.atlas-outline-item')].map(node => node.textContent)
-    expect(outline).toEqual(['Demo Note', 'Section', 'Deep'])
+    expect(outline).toEqual(['Section', 'Deep'])
 
     await waitFor(() => expect(inspector.querySelectorAll('.atlas-inspector-link').length).toBe(3))
     const links = [...inspector.querySelectorAll('.atlas-inspector-link')].map(node => node.textContent)

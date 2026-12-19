@@ -68,6 +68,32 @@ function Inline({
   )
 }
 
+function CodeBlock({ code, language }: { code: string; language?: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1400)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <div className='atlas-code-block' data-slot='atlas-code-block'>
+      <div className='atlas-code-head'>
+        <span className='atlas-code-lang'>{language || 'text'}</span>
+        <button className='atlas-code-copy' onClick={() => void copy()} type='button'>
+          {copied ? 'Скопировано' : 'Копировать'}
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  )
+}
+
 export function AtlasNoteEditor({
   controller,
   wikiTitles,
@@ -262,11 +288,7 @@ export function AtlasNoteEditor({
                   )
                 }
                 if (block.kind === 'code') {
-                  return (
-                    <pre key={key}>
-                      <code>{block.code}</code>
-                    </pre>
-                  )
+                  return <CodeBlock code={block.code} key={key} language={block.language} />
                 }
                 if (block.kind === 'list') {
                   const items = block.items.map((item, itemIndex) => (

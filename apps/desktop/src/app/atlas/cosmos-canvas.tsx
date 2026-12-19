@@ -41,9 +41,11 @@ import {
   FOCUS_RAY_NEAR_ALPHA,
   focusNeighborIds,
   galaxyBaseScale,
+  galaxyOverviewFrame,
   GEODESIC_SPHERE,
   incidentEdges,
   localOrbitPoint,
+  panCameraTarget,
   projectCosmosPoint,
   stepCameraValue,
   type GalaxyBridge,
@@ -233,6 +235,7 @@ export function AtlasCosmosCanvas({
   const [ringTilt, setRingTilt] = useState(100)
   const [glow, setGlow] = useState(35)
   const [linkLines, setLinkLines] = useState(6)
+  const [showCrossLinks, setShowCrossLinks] = useState(true)
   const [comets, setComets] = useState(true)
   const [hideSuns, setHideSuns] = useState(false)
   const [focusedCore, setFocusedCore] = useState<string | null>(null)
@@ -263,6 +266,10 @@ export function AtlasCosmosCanvas({
   glowRef.current = glow
   const linkLinesRef = useRef(linkLines)
   linkLinesRef.current = linkLines
+  const rimRef = useRef(rim)
+  rimRef.current = rim
+  const showCrossLinksRef = useRef(showCrossLinks)
+  showCrossLinksRef.current = showCrossLinks
   const cometsRef = useRef(comets)
   cometsRef.current = comets
   const qualityRef = useRef(quality)
@@ -580,25 +587,35 @@ export function AtlasCosmosCanvas({
       if (tourRef.current && !dragRef.current && !reducedRef.current) {
         camera.yaw += dt * 0.085
       }
-      camera.cx = w * 0.5
-      camera.cy = h * 0.54
       const current = layoutRef.current
-      camera.base = galaxyBaseScale(current, w, h)
       const focusCore = focusedCoreRef.current
-      const systemDim = (slug: string) => (focusCore ? (slug === focusCore ? 1 : 0.25) : 1)
+      const frame = galaxyOverviewFrame(current, w, h, camera.yaw, camera.pitch)
+      camera.base = frame.base
+      if (focusCore) {
+        camera.cx = w * 0.5
+        camera.cy = h * 0.54
+      } else {
+        camera.cx = frame.cx
+        camera.cy = frame.cy
+      }
+      const systemDim = (slug: string) => (focusCore ? (slug === focusCore || slug === '__meteor__' ? 1 : 0.25) : 1)
       const focusNodeId = hoveredNodeIdRef.current ?? selectedIdRef.current
       const neighborIds = focusNodeId ? focusNeighborIds(current, focusNodeId) : new Set<string>()
       const hoverSun = hoveredSunSlugRef.current
       const proj = (x: number, y: number, z: number) => projectCosmosPoint(x, y, z, camera)
 
-      if (backgroundRef.current) {
-        ctx.drawImage(backgroundRef.current, 0, 0, w, h)
+      const glRenderer = webglRendererRef.current
+      if (glRenderer) {
+        // WebGL2 owns the opaque deep-space + nebula background; keep 2D transparent.
+        ctx.clearRect(0, 0, w, h)
       } else {
-        ctx.fillStyle = '#050507'
-        ctx.fillRect(0, 0, w, h)
-      }
-      // Barely-there galaxy disk haze; source-over and capped to RGB(18,22,32).
-      {
+        if (backgroundRef.current) {
+          ctx.drawImage(backgroundRef.current, 0, 0, w, h)
+        } else {
+          ctx.fillStyle = '#050507'
+          ctx.fillRect(0, 0, w, h)
+        }
+        // Fallback disk haze; source-over and capped to RGB(18,22,32).
         const origin = proj(0, 0, 0)
         const diskPx = current.maxExtent * camera.base * camera.zoom * origin.scale * 0.94
         if (diskPx > 6) {
@@ -617,7 +634,6 @@ export function AtlasCosmosCanvas({
         }
       }
 
-      const glRenderer = webglRendererRef.current
       if (glRenderer) {
         glRenderer.draw({
           camera,
@@ -627,7 +643,9 @@ export function AtlasCosmosCanvas({
           dpr,
           focusCore,
           focusNodeActive: Boolean(focusNodeId),
-          density: starDensityRef.current
+          density: starDensityRef.current,
+          rim: rimRef.current / 100,
+          reducedMotion: reducedRef.current
         })
       } else {
         // Canvas 2D fallback for environments without WebGL2.
@@ -690,7 +708,7 @@ export function AtlasCosmosCanvas({
         }
         ctx.restore()
       }
-      // Comets: rare 3D gravity-deflected flybys with a 30-point tail buffer.
+      // Comets: rare 3D gravity-deflected flybys from the outer Oort cloud.
       if (cometsRef.current && !reducedRef.current && qualityRef.current !== 'performance') {
         const masses: GravityMass[] = current.systems.map(system => ({
           pos: { x: system.x, y: system.y, z: system.z },
@@ -704,8 +722,8 @@ export function AtlasCosmosCanvas({
           cometViewsRef.current.push(
             createComet(
               { x: 0, y: 0, z: 0 },
-              current.maxExtent * 1.18,
-              current.maxExtent * 0.105,
+              current.maxExtent * (1.08 + Math.random() * 0.2),
+              current.maxExtent * 0.09,
               angle,
               26 + Math.random() * 8
             )
@@ -715,37 +733,42 @@ export function AtlasCosmosCanvas({
           }
         }
         ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
+        ctx.globalCompositeOperation = 'source-over'
         const frameDt = 1 / 60
         cometViewsRef.current = cometViewsRef.current
           .map(comet => stepComet(comet, masses, frameDt, { maxTail: 30, sunRadius: 0.22 }))
           .filter(comet => !comet.dead && comet.age < comet.life)
         for (const comet of cometViewsRef.current) {
-          const fade = Math.sin(Math.PI * clamp(comet.age / comet.life, 0, 1))
+          const fade = comet.opacity
+          if (fade <= 0.01) {
+            continue
+          }
           const head = proj(comet.pos.x, comet.pos.y, comet.pos.z)
-          if (comet.tail.length >= 2) {
-            const first = proj(comet.tail[0].x, comet.tail[0].y, comet.tail[0].z)
+          const tailPoints = comet.tail.slice(-Math.max(8, Math.round(10 + comet.brightness * 18)))
+          if (tailPoints.length >= 2) {
+            const first = proj(tailPoints[0].x, tailPoints[0].y, tailPoints[0].z)
             const grad = ctx.createLinearGradient(first.x, first.y, head.x, head.y)
-            grad.addColorStop(0, 'rgba(180, 205, 230, 0)')
-            grad.addColorStop(0.65, `rgba(205, 222, 240, ${0.18 * fade})`)
-            grad.addColorStop(1, `rgba(255, 244, 212, ${0.62 * fade * comet.brightness})`)
+            grad.addColorStop(0, 'rgba(150, 170, 200, 0)')
+            grad.addColorStop(0.65, `rgba(170, 190, 220, ${0.18 * fade})`)
+            grad.addColorStop(1, `rgba(227, 211, 165, ${0.62 * fade * comet.brightness})`)
             ctx.strokeStyle = grad
-            ctx.lineWidth = 1.15
+            ctx.lineWidth = 1.1
             ctx.beginPath()
-            comet.tail.forEach((point, index) => {
+            tailPoints.forEach((point, index) => {
               const projected = proj(point.x, point.y, point.z)
               if (index === 0) ctx.moveTo(projected.x, projected.y)
               else ctx.lineTo(projected.x, projected.y)
             })
             ctx.stroke()
           }
-          const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 4.6 * comet.brightness)
-          halo.addColorStop(0, `rgba(255, 250, 230, ${0.92 * fade})`)
-          halo.addColorStop(0.3, `rgba(220, 232, 245, ${0.42 * fade})`)
-          halo.addColorStop(1, 'rgba(220, 232, 245, 0)')
+          const headAlpha = clamp(0.9 * fade, 0, 0.9)
+          const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 4.2 * comet.brightness)
+          halo.addColorStop(0, `rgba(237, 230, 214, ${headAlpha})`)
+          halo.addColorStop(0.3, `rgba(200, 215, 235, ${0.35 * fade})`)
+          halo.addColorStop(1, 'rgba(200, 215, 235, 0)')
           ctx.fillStyle = halo
           ctx.beginPath()
-          ctx.arc(head.x, head.y, 4.6 * comet.brightness, 0, TAU)
+          ctx.arc(head.x, head.y, 4.2 * comet.brightness, 0, TAU)
           ctx.fill()
         }
         ctx.restore()
@@ -756,15 +779,18 @@ export function AtlasCosmosCanvas({
       const bridgeAlpha = (bridge: GalaxyBridge): number => {
         if (bridge.kind === 'spine') {
           const highlighted = hoverSun === bridge.toSystem || focusCore === bridge.toSystem
-          return highlighted ? 0.26 : 0.045
+          return highlighted ? 0.2 : 0.035
         }
         const highlighted =
           (focusNodeId && (bridge.sourceId === focusNodeId || bridge.targetId === focusNodeId)) ||
           (hoverSun && (bridge.fromSystem === hoverSun || bridge.toSystem === hoverSun))
-        return highlighted ? 0.2 : 0.05 * quietBridgeScale
+        return highlighted ? 0.3 : 0.04 * quietBridgeScale
       }
       ctx.save()
       for (const bridge of current.bridges) {
+        if (!showCrossLinksRef.current && bridge.kind === 'edge') {
+          continue
+        }
         const a = proj(bridge.from.x, bridge.from.y, bridge.from.z)
         const b = proj(bridge.to.x, bridge.to.y, bridge.to.z)
         if ((a.x < -80 && b.x < -80) || (a.x > w + 80 && b.x > w + 80) || (a.y < -80 && b.y < -80) || (a.y > h + 80 && b.y > h + 80)) {
@@ -779,8 +805,9 @@ export function AtlasCosmosCanvas({
         ctx.beginPath()
         ctx.moveTo(a.x, a.y)
         ctx.quadraticCurveTo(mid.x, mid.y, b.x, b.y)
-        ctx.strokeStyle = rgba(WARM, bridgeAlpha(bridge) * dim)
-        ctx.lineWidth = bridge.kind === 'spine' ? 0.75 : 0.6
+        ctx.strokeStyle =
+          bridge.kind === 'spine' ? rgba(WARM, bridgeAlpha(bridge) * dim) : rgba('#7ea8d4', bridgeAlpha(bridge) * dim)
+        ctx.lineWidth = bridge.kind === 'spine' ? 0.7 : 0.6
         ctx.stroke()
       }
       ctx.restore()
@@ -799,8 +826,17 @@ export function AtlasCosmosCanvas({
       })
       const sunBySlug = new Map(sunViews.map(view => [view.system.slug, view]))
 
+      const meteorDrift = now * 0.000012
+      const projectPlanetPoint = (planet: GalaxyPlanet): ProjectedPoint => {
+        if (!planet.meteor) {
+          return proj(planet.x, planet.y, planet.z)
+        }
+        const c = Math.cos(meteorDrift)
+        const s = Math.sin(meteorDrift)
+        return proj(planet.x * c - planet.z * s, planet.y, planet.x * s + planet.z * c)
+      }
       const planetViews = current.planets.map(planet => {
-        const point = proj(planet.x, planet.y, planet.z)
+        const point = projectPlanetPoint(planet)
         const depthNorm = clamp((point.depth + current.maxExtent) / (2 * current.maxExtent), 0, 1)
         const dim = systemDim(planet.systemSlug)
         const focusDim = focusNodeId && !neighborIds.has(planet.node.id) ? 0.32 : 1
@@ -833,29 +869,47 @@ export function AtlasCosmosCanvas({
         }
       }
 
-      // Crisp focus rays appear only for the hovered/selected star.
+      // Crisp focus rays: warm local intra-core rays vs thin cool cross-core arcs.
       if (focusNodeId) {
         const from = nodeProjection.get(focusNodeId)
         if (from) {
           const rays = incidentEdges(current.edges, focusNodeId)
           ctx.save()
-          ctx.globalCompositeOperation = 'lighter'
+          ctx.globalCompositeOperation = 'source-over'
           for (const edge of rays) {
             const otherId = edge.source === focusNodeId ? edge.target : edge.source
             const to = nodeProjection.get(otherId)
             if (!to) {
               continue
             }
+            const cross = Boolean(edge.cross_core)
+            if (cross && !showCrossLinksRef.current) {
+              continue
+            }
             const gradient = ctx.createLinearGradient(from.x, from.y, to.x, to.y)
-            gradient.addColorStop(0, `rgba(245, 226, 170, ${FOCUS_RAY_NEAR_ALPHA})`)
-            gradient.addColorStop(1, `rgba(245, 226, 170, ${FOCUS_RAY_FAR_ALPHA})`)
+            if (cross) {
+              gradient.addColorStop(0, `rgba(126, 168, 212, ${FOCUS_RAY_FAR_ALPHA + 0.1})`)
+              gradient.addColorStop(1, 'rgba(126, 168, 212, 0.25)')
+              ctx.setLineDash([4, 3])
+              ctx.lineWidth = 0.65
+            } else {
+              gradient.addColorStop(0, `rgba(239, 224, 176, ${FOCUS_RAY_NEAR_ALPHA})`)
+              gradient.addColorStop(1, `rgba(239, 224, 176, ${FOCUS_RAY_FAR_ALPHA})`)
+              ctx.setLineDash([])
+              ctx.lineWidth = 0.8
+            }
             ctx.beginPath()
             ctx.moveTo(from.x, from.y)
-            ctx.lineTo(to.x, to.y)
+            ctx.quadraticCurveTo(
+              (from.x + to.x) / 2 + (cross ? 0 : 0),
+              (from.y + to.y) / 2 - (cross ? 14 : 0),
+              to.x,
+              to.y
+            )
             ctx.strokeStyle = gradient
-            ctx.lineWidth = 0.8
             ctx.stroke()
           }
+          ctx.setLineDash([])
           ctx.restore()
         }
       }
@@ -1004,17 +1058,37 @@ export function AtlasCosmosCanvas({
           isSelected ? '#ffe0a0' : planet.brightness >= 0.75 ? BRIGHT_CORE : system?.cool ? BODY_COOL : BODY_WARM
         ctx.save()
         ctx.globalAlpha = clamp(alpha, 0, 1)
-        ctx.fillStyle = bodyColor
-        ctx.beginPath()
-        ctx.arc(point.x, point.y, coreRadius, 0, TAU)
-        ctx.fill()
-        if (planet.brightness >= 0.75) {
-          ctx.fillStyle = `rgba(237, 230, 214, ${clamp(alpha * 0.7, 0, 0.85)})`
+        if (planet.meteor) {
+          // Stone-ash angular shard for belt notes with degree === 0.
+          const shard = coreRadius + 1.9
+          ctx.translate(point.x, point.y)
+          ctx.rotate(planet.angle + meteorDrift)
+          ctx.fillStyle = '#9b9890'
+          ctx.strokeStyle = 'rgba(210, 206, 195, 0.7)'
+          ctx.lineWidth = 0.75
           ctx.beginPath()
-          ctx.arc(point.x - coreRadius * 0.2, point.y - coreRadius * 0.22, Math.max(0.4, coreRadius * 0.32), 0, TAU)
+          ctx.moveTo(0, -shard)
+          ctx.lineTo(shard * 0.72, -shard * 0.1)
+          ctx.lineTo(shard * 0.36, shard)
+          ctx.lineTo(-shard * 0.62, shard * 0.26)
+          ctx.lineTo(-shard * 0.78, -shard * 0.34)
+          ctx.closePath()
           ctx.fill()
+          ctx.stroke()
+          ctx.restore()
+        } else {
+          ctx.fillStyle = bodyColor
+          ctx.beginPath()
+          ctx.arc(point.x, point.y, coreRadius, 0, TAU)
+          ctx.fill()
+          if (planet.brightness >= 0.75) {
+            ctx.fillStyle = `rgba(237, 230, 214, ${clamp(alpha * 0.7, 0, 0.85)})`
+            ctx.beginPath()
+            ctx.arc(point.x - coreRadius * 0.2, point.y - coreRadius * 0.22, Math.max(0.4, coreRadius * 0.32), 0, TAU)
+            ctx.fill()
+          }
+          ctx.restore()
         }
-        ctx.restore()
         if (isSelected) {
           ctx.save()
           ctx.globalCompositeOperation = 'lighter'
@@ -1137,12 +1211,15 @@ export function AtlasCosmosCanvas({
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.button === 2) {
-      return
+      event.preventDefault()
     }
     dragRef.current = { x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, button: event.button }
     event.currentTarget.setPointerCapture(event.pointerId)
-    hoveredNodeIdRef.current = null
-    hoveredSunSlugRef.current = null
+    event.currentTarget.style.cursor = event.button === 2 ? 'grabbing' : 'move'
+    if (event.button !== 2) {
+      hoveredNodeIdRef.current = null
+      hoveredSunSlugRef.current = null
+    }
   }
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1155,8 +1232,18 @@ export function AtlasCosmosCanvas({
       }
       if (drag.moved) {
         const camera = cameraRef.current
-        camera.yaw -= dx * 0.006
-        camera.pitch = clamp(camera.pitch + dy * 0.004, 0.1, 1.22)
+        if (drag.button === 2) {
+          const panned = panCameraTarget(targetRef.current, dx, dy, camera)
+          targetRef.current = {
+            ...targetRef.current,
+            tx: panned.tx,
+            ty: panned.ty,
+            tz: panned.tz
+          }
+        } else {
+          camera.yaw -= dx * 0.006
+          camera.pitch = clamp(camera.pitch + dy * 0.004, 0.1, 1.22)
+        }
       }
       drag.lastX = event.clientX
       drag.lastY = event.clientY
@@ -1184,7 +1271,7 @@ export function AtlasCosmosCanvas({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
-    if (drag?.moved) {
+    if (drag?.moved || drag?.button === 2) {
       return
     }
     const hit = nodeAt(event.clientX, event.clientY)
@@ -1238,6 +1325,7 @@ export function AtlasCosmosCanvas({
         <canvas
           aria-label={copy.graphLabel}
           className='atlas-graph-canvas atlas-cosmos-canvas'
+          onContextMenu={event => event.preventDefault()}
           onDoubleClick={handleDoubleClick}
           onPointerDown={handlePointerDown}
           onPointerLeave={() => {
@@ -1270,6 +1358,8 @@ export function AtlasCosmosCanvas({
           onRimChange={setRim}
           onRingTiltChange={setRingTilt}
           onSearchKeyDown={handleSearchKeyDown}
+          onShowCrossLinksChange={setShowCrossLinks}
+          showCrossLinks={showCrossLinks}
           onStarDensityChange={setStarDensity}
           onToggleHud={() => setHudVisible(false)}
           onToggleNames={() => setShowNames(value => !value)}

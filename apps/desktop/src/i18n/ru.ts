@@ -243,7 +243,7 @@ export const ruOverrides = {
     galaxyStatNotes: 'ЗАМЕТКИ',
     galaxyStatLinks: 'СВЯЗИ',
     galaxyStatCores: 'ЯДРА',
-    galaxyHotkeys: 'DRAG ОРБИТА · КОЛЕСО ЗУМ · КЛИК ЧИТАТЬ · / ПОИСК · ESC НАЗАД',
+    galaxyHotkeys: 'ЛКМ ВРАЩЕНИЕ · ПКМ ПЕРЕМЕЩЕНИЕ · КОЛЕСО ЗУМ · ESC СБРОС',
     galaxyQuality: 'Качество',
     galaxyQualityHigh: 'Высокое',
     galaxyQualityBalanced: 'Баланс',

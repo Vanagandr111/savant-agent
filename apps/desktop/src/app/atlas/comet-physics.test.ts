@@ -22,6 +22,19 @@ describe('3D comet gravity', () => {
     expect(Number.isFinite(accel.x + accel.y + accel.z)).toBe(true)
   })
 
+  it('fades comets in from the outer cloud and out before disappearing', () => {
+    const masses = [{ pos: { x: 0, y: 0, z: 0 }, mass: 12 }]
+    let comet = createComet({ x: 0, y: 0, z: 0 }, 5, 0.5, 0.3, 12)
+    expect(comet.opacity).toBe(0)
+    comet = stepComet(comet, masses, 0.05)
+    expect(comet.opacity).toBeGreaterThan(0)
+    expect(comet.opacity).toBeLessThan(0.05)
+    for (let i = 0; i < 60; i += 1) comet = stepComet(comet, masses, 0.05)
+    expect(comet.opacity).toBeGreaterThan(0.9)
+    while (!comet.dead && comet.age < comet.life) comet = stepComet(comet, masses, 0.05)
+    expect(comet.age).toBeGreaterThanOrEqual(comet.life)
+  })
+
   it('dies quietly when falling inside a sun and handles empty mass sets', () => {
     let comet = createComet({ x: 0, y: 0, z: 0 }, 0.5, 0.2, 0, 5)
     comet = { ...comet, pos: { x: 0.05, y: 0, z: 0 } }

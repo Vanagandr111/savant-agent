@@ -257,7 +257,7 @@ export const en: Translations = {
     galaxyStatNotes: 'NOTES',
     galaxyStatLinks: 'LINKS',
     galaxyStatCores: 'CORES',
-    galaxyHotkeys: 'DRAG ORBIT · WHEEL ZOOM · CLICK READ · / SEARCH · ESC BACK',
+    galaxyHotkeys: 'LMB ORBIT · RMB PAN · WHEEL ZOOM · ESC RESET',
     galaxyQuality: 'Quality',
     galaxyQualityHigh: 'High',
     galaxyQualityBalanced: 'Balanced',

@@ -1982,6 +1982,8 @@ button.atlas-chip {
 }
 
 .atlas-cosmos-canvas {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;
@@ -1990,6 +1992,7 @@ button.atlas-chip {
 .atlas-cosmos-webgl {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
@@ -2853,6 +2856,33 @@ button.atlas-chip {
   pointer-events: none;
 }
 
+.atlas-dock-wrap.is-docked {
+  position: static;
+  z-index: 5;
+  width: 100%;
+  min-height: 38px;
+  padding: 3px 10px 5px;
+  align-items: flex-start;
+  border-top: 1px solid var(--portal-stroke-divider, var(--atlas-border-soft));
+  background: color-mix(in srgb, var(--portal-surface-elevated, #17191d) 92%, transparent);
+  transform: none;
+  pointer-events: auto;
+}
+
+.atlas-dock-wrap.is-docked .atlas-dock {
+  max-width: 100%;
+  padding: 1px 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow-x: auto;
+}
+
+.atlas-dock-wrap.is-docked .atlas-dock-status {
+  margin-bottom: 4px;
+}
+
 .atlas-dock {
   display: flex;
   align-items: center;
@@ -3238,6 +3268,138 @@ button.atlas-chip {
 
 .atlas-cosmos-models-link:hover {
   text-decoration: underline;
+}
+
+/* ── Viewer polish: lists, code blocks, inspector sections ─────────────── */
+
+.atlas-preview ul {
+  margin: 0.7em 0;
+  padding-left: 1.4em;
+  list-style: disc outside;
+}
+
+.atlas-preview ol {
+  margin: 0.7em 0;
+  padding-left: 1.4em;
+  list-style: decimal outside;
+}
+
+.atlas-preview li {
+  margin: 0.32em 0;
+  padding-left: 0.15em;
+}
+
+.atlas-preview li::marker {
+  color: var(--portal-text-tertiary, #8b8f98);
+}
+
+.atlas-code-block {
+  margin: 1em 0;
+  overflow: hidden;
+  border: 1px solid var(--portal-stroke-divider, var(--atlas-border-soft));
+  border-radius: var(--portal-radius-control, 8px);
+  background: var(--portal-surface-card, var(--ui-bg-tertiary, #1c1e23));
+}
+
+.atlas-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--portal-stroke-divider, var(--atlas-border-soft));
+  background: color-mix(in srgb, var(--portal-surface-elevated, #17191d) 72%, transparent);
+}
+
+.atlas-code-lang {
+  color: var(--portal-text-tertiary, #8b8f98);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+}
+
+.atlas-code-copy {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--portal-stroke-control, var(--portal-stroke-floating, #35373c));
+  border-radius: 5px;
+  background: transparent;
+  color: var(--portal-text-secondary, #b7b9be);
+  cursor: pointer;
+  font-family: var(--portal-font-body, ui-sans-serif, system-ui, sans-serif);
+  font-size: 10.5px;
+}
+
+.atlas-code-copy:hover {
+  border-color: var(--portal-text-tertiary, #8b8f98);
+  color: var(--portal-text-primary, #e7e8ea);
+}
+
+.atlas-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.atlas-inspector-section summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--ui-text-tertiary, #777c86);
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  list-style: none;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.atlas-inspector-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.atlas-inspector-section summary::before {
+  display: inline-block;
+  width: 10px;
+  margin-right: 4px;
+  content: '▸';
+  transform: translateY(-1px);
+}
+
+.atlas-inspector-section[open] > summary::before {
+  transform: rotate(90deg) translateX(1px);
+}
+
+.atlas-inspector-section summary em {
+  margin-left: auto;
+  color: var(--ui-text-quaternary, var(--ui-text-tertiary, #777c86));
+  font-style: normal;
+  font-weight: 400;
+}
+
+.atlas-inspector-outline {
+  max-height: 45%;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.atlas-inspector-outline[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.atlas-inspector-outline > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 4px;
+  background: var(--portal-surface-elevated, var(--atlas-surface));
 }
 
 

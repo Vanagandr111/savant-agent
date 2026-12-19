@@ -632,10 +632,19 @@ export function AtlasView() {
     ? String(inspectorNote.frontmatter?.updated ?? inspectorNote.frontmatter?.updated_at ?? '—')
     : '—'
   const showNoteInspector = activeTab !== 'graph' && isNoteTab(activeTab)
-  const noteOutline = useMemo(
-    () => (showNoteInspector && inspectorNote ? outlineHeadings(inspectorNote.content) : []),
-    [inspectorNote, showNoteInspector]
-  )
+  const noteOutline = useMemo(() => {
+    if (!showNoteInspector || !inspectorNote) {
+      return []
+    }
+    const headings = outlineHeadings(inspectorNote.content)
+    const title = (inspectorNote.title || '').trim().toLowerCase()
+    const first = headings[0]
+    // The first H1 duplicates the title and is hidden in the preview body; keep the outline in sync.
+    if (first && first.level === 1 && title && first.text.trim().toLowerCase() === title) {
+      return headings.slice(1)
+    }
+    return headings
+  }, [inspectorNote, showNoteInspector])
   const activeNote = activeNotePath ? noteController.note : null
   const activeNoteCoreName = activeNote
     ? cores.find(core => core.slug === activeNote.core)?.name || activeNote.core
@@ -1043,6 +1052,17 @@ export function AtlasView() {
               </div>
             )}
           </div>
+          {activeTab !== 'graph' && (
+            <AtlasDock
+              docked
+              guideOpen={guideOpen}
+              hidden={cleanView}
+              onOpenAudit={() => openSecondary('audit')}
+              onOpenScan={() => setScanOpen(true)}
+              onRefresh={refresh}
+              onToggleGuide={() => setGuideOpen(value => !value)}
+            />
+          )}
         </section>
 
         {inspectorOpen && (
@@ -1063,10 +1083,10 @@ export function AtlasView() {
             ) : (
               <div className='atlas-inspector-scroll'>
                 {showNoteInspector && (
-                  <section className='atlas-inspector-section atlas-inspector-outline' data-slot='atlas-outline'>
-                    <h4>
+                  <details className='atlas-inspector-section atlas-inspector-outline' data-slot='atlas-outline' open>
+                    <summary>
                       {copy.outline} <em>{noteOutline.length}</em>
-                    </h4>
+                    </summary>
                     {noteOutline.length === 0 ? (
                       <div className='atlas-muted'>{copy.noEntries}</div>
                     ) : (
@@ -1081,7 +1101,7 @@ export function AtlasView() {
                         </button>
                       ))
                     )}
-                  </section>
+                  </details>
                 )}
                 {activeTab === 'graph' && (
                   <section className='atlas-inspector-section atlas-inspector-preview'>
@@ -1097,10 +1117,10 @@ export function AtlasView() {
                     </button>
                   </section>
                 )}
-                <section className='atlas-inspector-section'>
-                  <h4>
+                <details className='atlas-inspector-section' open>
+                  <summary>
                     {copy.backlinks} <em>{inspectorNote.backlinks.length}</em>
-                  </h4>
+                  </summary>
                   {inspectorNote.backlinks.length === 0 ? (
                     <div className='atlas-muted'>{copy.noEntries}</div>
                   ) : (
@@ -1116,11 +1136,11 @@ export function AtlasView() {
                       </button>
                     ))
                   )}
-                </section>
-                <section className='atlas-inspector-section'>
-                  <h4>
+                </details>
+                <details className='atlas-inspector-section' open>
+                  <summary>
                     {copy.outlinks} <em>{inspectorNote.outlinks.length}</em>
-                  </h4>
+                  </summary>
                   {inspectorNote.outlinks.length === 0 ? (
                     <div className='atlas-muted'>{copy.noEntries}</div>
                   ) : (
@@ -1137,7 +1157,7 @@ export function AtlasView() {
                       </button>
                     ))
                   )}
-                </section>
+                </details>
                 {activeTab === 'graph' && (
                   <section className='atlas-inspector-section'>
                     <h4>{copy.properties}</h4>
@@ -1165,7 +1185,7 @@ export function AtlasView() {
 
       <AtlasDock
         guideOpen={guideOpen}
-        hidden={cleanView}
+        hidden={cleanView || activeTab !== 'graph'}
         onOpenAudit={() => openSecondary('audit')}
         onOpenScan={() => setScanOpen(true)}
         onRefresh={refresh}

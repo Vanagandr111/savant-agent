@@ -7,7 +7,7 @@ export type PreviewBlock =
   | { kind: 'paragraph'; text: string }
   | { kind: 'list'; ordered: boolean; items: string[] }
   | { kind: 'quote'; text: string }
-  | { kind: 'code'; code: string }
+  | { kind: 'code'; code: string; language?: string }
   | { kind: 'table'; headers: string[]; rows: string[][] }
 
 export type InlineToken =
@@ -60,6 +60,7 @@ export function parseMarkdown(source: string): PreviewBlock[] {
   let quote: string[] = []
   let code: string[] | null = null
   let codeFence = ''
+  let codeLanguage = ''
 
   const flushParagraph = () => {
     if (paragraph.length > 0) {
@@ -86,22 +87,24 @@ export function parseMarkdown(source: string): PreviewBlock[] {
 
     if (code) {
       if (trimmed.startsWith(codeFence)) {
-        blocks.push({ kind: 'code', code: code.join('\n') })
+        blocks.push({ kind: 'code', code: code.join('\n'), language: codeLanguage })
         code = null
         codeFence = ''
+        codeLanguage = ''
       } else {
         code.push(raw)
       }
       continue
     }
 
-    const fence = /^(```+|~~~+)/.exec(trimmed)
+    const fence = /^(```+|~~~+)(.*)$/.exec(trimmed)
     if (fence) {
       flushParagraph()
       flushList()
       flushQuote()
       code = []
       codeFence = fence[1]!
+      codeLanguage = (fence[2] || '').trim().split(/\s+/)[0] || ''
       continue
     }
 
@@ -167,7 +170,7 @@ export function parseMarkdown(source: string): PreviewBlock[] {
   }
 
   if (code) {
-    blocks.push({ kind: 'code', code: code.join('\n') })
+    blocks.push({ kind: 'code', code: code.join('\n'), language: codeLanguage })
   }
   flushParagraph()
   flushList()

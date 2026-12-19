@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 
 export interface AtlasDockProps {
   hidden?: boolean
+  docked?: boolean
   guideOpen: boolean
   onOpenAudit: () => void
   onOpenScan: () => void
@@ -24,7 +25,7 @@ export interface AtlasDockProps {
 
 type CommandKind = 'ingest' | 'lint' | 'evolve'
 
-export function AtlasDock({ hidden, guideOpen, onOpenAudit, onOpenScan, onRefresh, onToggleGuide }: AtlasDockProps) {
+export function AtlasDock({ hidden, docked, guideOpen, onOpenAudit, onOpenScan, onRefresh, onToggleGuide }: AtlasDockProps) {
   const [status, setStatus] = useState<AtlasLibrarianStatus | null>(null)
   const [pending, setPending] = useState(0)
   const [busy, setBusy] = useState<CommandKind | null>(null)
@@ -93,7 +94,7 @@ export function AtlasDock({ hidden, guideOpen, onOpenAudit, onOpenScan, onRefres
   }
 
   return (
-    <div className='atlas-dock-wrap' data-slot='atlas-dock'>
+    <div className={cn('atlas-dock-wrap', docked && 'is-docked')} data-slot='atlas-dock'>
       {showStatus && (
         <div className='atlas-dock-status' role='status'>
           <div className='atlas-dock-status-title'>Статус Атласа</div>

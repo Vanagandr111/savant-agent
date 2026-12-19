@@ -12,6 +12,7 @@ import {
   FOCUS_RAY_NEAR_ALPHA,
   IDLE_EDGE_ALPHA,
   incidentEdges,
+  panCameraTarget,
   projectCosmosPoint,
   stepCameraValue
 } from './cosmos-model'
@@ -137,5 +138,30 @@ describe('multi-star galaxy model', () => {
     const target = projectCosmosPoint(2, 0, 0, camera)
     const zoomed = projectCosmosPoint(2, 0, 0, { ...camera, zoom: 2 })
     expect(Math.abs(zoomed.x - 400)).toBeCloseTo(Math.abs(target.x - 400) * 2)
+  })
+
+  it('pans the camera target in screen space with RMB semantics', () => {
+    const camera = { yaw: 0, pitch: 0.4, zoom: 1, tx: 0, ty: 0, tz: 0, cx: 400, cy: 300, base: 80 }
+    const moved = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 10, camera)
+    expect(moved.tx).toBeLessThan(0)
+    expect(moved.tz).not.toBe(0)
+    expect(Number.isFinite(moved.tx + moved.ty + moved.tz)).toBe(true)
+    const yawed = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 0, { ...camera, yaw: Math.PI / 2 })
+    expect(Math.abs(yawed.tz)).toBeGreaterThan(Math.abs(yawed.tx))
+  })
+
+  it('places degree-zero notes in the outer meteor belt, outside local rings', () => {
+    const nodes: GraphNode[] = [
+      note('_core/patterns/hub', '_core', 3),
+      note('_core/patterns/leaf', '_core', 0)
+    ]
+    const layout = buildGalaxy(nodes, [edge('_core/patterns/hub', '_core/patterns/hub')], cores)
+    const meteor = layout.planets.find(planet => planet.node.id === '_core/patterns/leaf')
+    const hub = layout.planets.find(planet => planet.node.id === '_core/patterns/hub')
+    expect(meteor?.meteor).toBe(true)
+    expect(hub?.meteor).toBeUndefined()
+    const radius = Math.hypot((meteor?.x ?? 0), (meteor?.z ?? 0))
+    expect(radius).toBeGreaterThan(layout.maxExtent * 0.55)
+    expect(layout.systems.every(system => !system.noteIds.includes('_core/patterns/leaf'))).toBe(true)
   })
 })

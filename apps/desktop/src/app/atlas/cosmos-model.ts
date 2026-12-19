@@ -41,6 +41,7 @@ export interface GalaxyPlanet {
   brightness: number
   tint: string
   angle: number
+  meteor?: boolean
 }
 
 export interface GalaxySystem {
@@ -330,7 +331,7 @@ export function buildGalaxy(
     const cool = !isMain && subIndex % 2 === 0
     const sunRadius = isMain ? 0.26 : 0.16
     const sysNotes = noteNodes
-      .filter(node => node.core === slug)
+      .filter(node => node.core === slug && Number(node.degree || 0) > 0)
       .sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))
     const categories = [...new Set(sysNotes.map(node => node.category || 'notes'))].sort()
     const rings: PendingRing[] = []
@@ -421,12 +422,13 @@ export function buildGalaxy(
       continue
     }
     const order = orderedSlugs.indexOf(system.slug) - (orderedSlugs[0] === '_core' ? 1 : 0)
-    const arm = Math.abs(order) % GALAXY_ARMS
-    const armPhase = (arm / GALAXY_ARMS) * TAU + 0.65
-    let distance = Math.max(main.extent + system.extent + 2.25, 3.4 + Math.abs(order) * 1.15)
-    let angle = armPhase + distance * GALAXY_TWIST
+    // Five soft sectors of one disk: balanced spread keeps every core in frame.
+    const sector = Math.abs(order) % 5
+    const armPhase = (sector / 5) * TAU + 0.5
+    let distance = Math.max(main.extent + system.extent + 2.15, 4.7 + Math.abs(order) * 1.05)
+    let angle = armPhase + distance * 0.12
     for (let attempt = 0; attempt < 160; attempt += 1) {
-      angle = armPhase + distance * GALAXY_TWIST + (hashString(`arm:${system.slug}`) - 0.5) * 0.22
+      angle = armPhase + distance * 0.12 + (hashString(`arm:${system.slug}`) - 0.5) * 0.18
       const candidate = { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance }
       const clear = placed.every(
         other => Math.hypot(candidate.x - other.x, candidate.z - other.z) > other.extent + system.extent + 1.35
@@ -479,12 +481,13 @@ export function buildGalaxy(
           ring.phase +
           ((index + 0.5) / Math.max(1, ring.nodes.length)) * TAU +
           (hashString(`angle:${node.id}`) - 0.5) * 0.24
-        const radial = ring.radius * (1 + (hashString(`radial:${node.id}`) - 0.5) * 0.18)
-        const localY = (hashString(`vertical:${node.id}`) - 0.5) * (0.07 + ring.radius * 0.08)
-        const local = localOrbitPoint(ring, angle, radial, localY)
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
+        // Local hubs sit closer to their sun; peripheral leaves drift outward.
+        const radial = ring.radius * (1.25 - 0.55 * normalized + (hashString(`radial:${node.id}`) - 0.5) * 0.14)
+        const localY = (hashString(`vertical:${node.id}`) - 0.5) * (0.07 + ring.radius * 0.08)
+        const local = localOrbitPoint(ring, angle, radial, localY)
         const size = (0.9 + 1.0 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
           node,
@@ -564,6 +567,33 @@ export function buildGalaxy(
     })
   }
 
+  // Place orphan notes (degree === 0) into a wide outer meteor belt instead of
+  // local rings; they keep hover/search/click through the same planet map.
+  const placedRadius = Math.max(main.extent, ...placed.map(item => Math.hypot(item.x, item.z) + item.extent))
+  const orphanNodes = noteNodes.filter(node => Number(node.degree || 0) <= 0)
+  orphanNodes.forEach((node, index) => {
+    const orbitAngle = (index / Math.max(1, orphanNodes.length)) * TAU + hashString(`meteor:${node.id}`) * 0.7
+    const radius = placedRadius * (0.86 + hashString(`meteorr:${node.id}`) * 0.18)
+    const x = Math.cos(orbitAngle) * radius
+    const z = Math.sin(orbitAngle) * radius
+    const y = (hashString(`meteory:${node.id}`) - 0.5) * 1.5
+    const planet: GalaxyPlanet = {
+      node,
+      systemSlug: '__meteor__',
+      ringId: 'meteor-belt',
+      x,
+      y,
+      z,
+      size: 1.1,
+      brightness: 0.48,
+      tint: '#8b8a86',
+      angle: orbitAngle,
+      meteor: true
+    }
+    planets.push(planet)
+    planetByNodeId.set(node.id, planet)
+  })
+
   // Brightness hierarchy: 5% hubs, 20% mid, 75% quiet dust-like stars.
   const rankedPlanets = [...planets].sort(
     (a, b) => b.node.degree - a.node.degree || a.node.path.localeCompare(b.node.path)
@@ -576,13 +606,9 @@ export function buildGalaxy(
 
   // Global galaxy dust: wide loose spiral arms (3 arms) plus a dim inter-arm
   // field and darker gaps. No per-system spiral worms, no additive buildup.
-  const diskRadius =
-    Math.max(
-      main.extent,
-      ...placed.map(item => Math.hypot(item.x, item.z) + item.extent)
-    ) * 1.06
+  const diskRadius = placedRadius * 1.06
   const minRadius = 0.55
-  const dustBudget = Math.min(7600, Math.max(3600, noteNodes.length * 16))
+  const dustBudget = Math.min(5600, Math.max(4000, noteNodes.length * 12))
   const nearestSystem = (x: number, z: number): string => {
     let best = main.slug
     let bestDistance = Number.POSITIVE_INFINITY
@@ -710,10 +736,57 @@ export function buildGalaxy(
 }
 
 /** Fit the whole galaxy inside the canvas; camera target zoom is relative to this. */
+export function galaxyOverviewFrame(
+  layout: Pick<GalaxyLayout, 'systems' | 'planets' | 'maxExtent'>,
+  width: number,
+  height: number,
+  yaw: number,
+  pitch: number
+): { base: number; cx: number; cy: number } {
+  const probe: GalaxyCamera = {
+    yaw,
+    pitch,
+    zoom: 1,
+    tx: 0,
+    ty: 0,
+    tz: 0,
+    cx: 0,
+    cy: 0,
+    base: 1
+  }
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  const consider = (x: number, y: number, z: number) => {
+    const point = projectCosmosPoint(x, y, z, probe)
+    if (point.x < minX) minX = point.x
+    if (point.x > maxX) maxX = point.x
+    if (point.y < minY) minY = point.y
+    if (point.y > maxY) maxY = point.y
+  }
+  for (const system of layout.systems) {
+    consider(system.x, system.y, system.z)
+  }
+  for (const planet of layout.planets) {
+    if (!planet.meteor) {
+      consider(planet.x, planet.y, planet.z)
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    return { base: galaxyBaseScale(layout, width, height), cx: width * 0.5, cy: height * 0.54 }
+  }
+  const spanX = Math.max(1, maxX - minX)
+  const spanY = Math.max(1, maxY - minY)
+  const base = Math.min((width * 0.82) / spanX, (height * 0.82) / spanY)
+  const midX = (minX + maxX) / 2
+  const midY = (minY + maxY) / 2
+  return { base, cx: width * 0.5 - midX * base, cy: height * 0.5 - midY * base }
+}
+
 export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: number, height: number): number {
   const extent = Math.max(2.8, layout.maxExtent)
-  // Fit the whole galaxy inside ~80% of the viewport: 10% breathing room per edge.
-  return Math.min((width * 0.8) / (extent * 2.05), (height * 0.8) / (extent * 1.25))
+  return Math.min((width * 0.82) / (extent * 1.45), (height * 0.82) / (extent * 1.0))
 }
 
 export function cameraTargetForOverview(): GalaxyCameraTarget {
@@ -782,6 +855,28 @@ export function focusNeighborIds(layout: Pick<GalaxyLayout, 'adjacency'>, nodeId
 }
 
 /** Project one world point through the tilted galaxy camera. */
+export function panCameraTarget(
+  target: { tx: number; ty: number; tz: number },
+  dx: number,
+  dy: number,
+  camera: Pick<GalaxyCamera, 'yaw' | 'pitch' | 'base' | 'zoom'>
+): { tx: number; ty: number; tz: number } {
+  const scale = Math.max(0.12, camera.base * camera.zoom)
+  const cosY = Math.cos(camera.yaw)
+  const sinY = Math.sin(camera.yaw)
+  const cosP = Math.cos(camera.pitch)
+  const sinP = Math.sin(camera.pitch)
+  const right = { x: cosY, y: 0, z: -sinY }
+  const down = { x: -sinY * sinP, y: cosP, z: -cosY * sinP }
+  const wx = dx / scale
+  const wy = dy / scale
+  return {
+    tx: target.tx - right.x * wx - down.x * wy,
+    ty: target.ty - down.y * wy,
+    tz: target.tz - right.z * wx - down.z * wy
+  }
+}
+
 export function projectCosmosPoint(x: number, y: number, z: number, camera: GalaxyCamera): ProjectedPoint {
   const lx = x - camera.tx
   const ly = y - camera.ty

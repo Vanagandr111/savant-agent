@@ -5,7 +5,7 @@
  * dust fallback. `dispose()` releases every GL resource on unmount.
  */
 
-import type { GalaxyCamera, GalaxyLayout } from './cosmos-model'
+import { type GalaxyCamera, type GalaxyLayout, projectCosmosPoint } from './cosmos-model'
 
 const VERTEX_SHADER = `#version 300 es
 precision highp float;
@@ -58,12 +58,83 @@ void main() {
   float dist = length(d);
   if (dist > 0.5) discard;
   float soft = smoothstep(0.5, 0.14, dist);
-  // Muted sand (#a99f86) and cold grey (#8a95a8); no neon, no additive white.
-  vec3 warm = vec3(0.663, 0.624, 0.525);
-  vec3 cool = vec3(0.541, 0.584, 0.659);
+  // Full star palette: warm ivory (#e3d3a5) and cold blue-grey (#9fb2c8).
+  vec3 warm = vec3(0.89, 0.827, 0.647);
+  vec3 cool = vec3(0.624, 0.698, 0.784);
   vec3 color = mix(warm, cool, clamp(vCool, 0.0, 1.0));
   float alpha = clamp(vAlpha * soft, 0.0, 0.92);
   outColor = vec4(color, alpha);
+}
+`
+
+const NEBULA_VERTEX = `#version 300 es
+precision highp float;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  gl_Position = vec4(pos, 0.0, 1.0);
+}
+`
+
+const NEBULA_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform vec2 uCenter;
+uniform float uRadius;
+uniform float uTime;
+uniform vec2 uParallax;
+uniform float uRim;
+out vec4 outColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += amp * vnoise(p);
+    p = p * 2.03 + vec2(17.1, 9.2);
+    amp *= 0.5;
+  }
+  return v;
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float aspect = uRes.x / uRes.y;
+  vec2 rel = uv - uCenter;
+  rel.x *= aspect;
+  float r = length(rel) / max(0.001, uRadius);
+  float disk = smoothstep(1.08, 0.18, r);
+  float drift = uTime * 0.0035;
+  vec2 p = uv * vec2(aspect, 1.0) * 2.3;
+  vec2 par = uParallax + vec2(drift, -drift * 0.62);
+  float n1 = fbm(p * 1.45 + par * 2.1 + vec2(3.1, 1.7));
+  float n2 = fbm(p * 2.65 - par * 1.6 + vec2(-2.3, 5.9) + n1 * 1.25);
+  float cloud = smoothstep(0.36, 0.82, n1 * 0.64 + n2 * 0.52);
+  vec3 deep = vec3(13.0, 21.0, 34.0) / 255.0;
+  vec3 slate = vec3(24.0, 36.0, 54.0) / 255.0;
+  vec3 warm = vec3(36.0, 30.0, 22.0) / 255.0;
+  float centerBias = smoothstep(0.9, 0.05, r);
+  vec3 nebula = mix(deep, slate, cloud);
+  nebula = mix(nebula, warm, centerBias * 0.34 * smoothstep(0.35, 0.85, n2));
+  float haze = disk * (0.32 + cloud * 0.68);
+  vec3 base = vec3(4.0, 4.0, 6.0) / 255.0;
+  vec3 col = mix(base, nebula, clamp(haze, 0.0, 0.68));
+  float vig = smoothstep(0.32, 1.12, length(uv - vec2(0.5)) * 1.3);
+  col = mix(col, base, vig * mix(0.35, 0.94, uRim));
+  outColor = vec4(col, 1.0);
 }
 `
 
@@ -94,6 +165,8 @@ export interface BeltRenderer {
     focusCore: string | null
     focusNodeActive: boolean
     density: number
+    rim?: number
+    reducedMotion?: boolean
   }): void
   dispose(): void
 }
@@ -125,6 +198,33 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     if (fragment) context.deleteShader(fragment)
     if (program) context.deleteProgram(program)
     return null
+  }
+  const nebulaVertex = compile(context, context.VERTEX_SHADER, NEBULA_VERTEX)
+  const nebulaFragment = compile(context, context.FRAGMENT_SHADER, NEBULA_FRAGMENT)
+  const nebulaProgram = context.createProgram()
+  if (!nebulaVertex || !nebulaFragment || !nebulaProgram) {
+    if (nebulaVertex) context.deleteShader(nebulaVertex)
+    if (nebulaFragment) context.deleteShader(nebulaFragment)
+    if (nebulaProgram) context.deleteProgram(nebulaProgram)
+    return null
+  }
+  context.attachShader(nebulaProgram, nebulaVertex)
+  context.attachShader(nebulaProgram, nebulaFragment)
+  context.linkProgram(nebulaProgram)
+  context.deleteShader(nebulaVertex)
+  context.deleteShader(nebulaFragment)
+  if (!context.getProgramParameter(nebulaProgram, context.LINK_STATUS)) {
+    context.deleteProgram(nebulaProgram)
+    return null
+  }
+  const nebulaVao = context.createVertexArray()
+  const nebulaUniform = {
+    res: context.getUniformLocation(nebulaProgram, 'uRes'),
+    center: context.getUniformLocation(nebulaProgram, 'uCenter'),
+    radius: context.getUniformLocation(nebulaProgram, 'uRadius'),
+    time: context.getUniformLocation(nebulaProgram, 'uTime'),
+    parallax: context.getUniformLocation(nebulaProgram, 'uParallax'),
+    rim: context.getUniformLocation(nebulaProgram, 'uRim')
   }
   context.attachShader(program, vertex)
   context.attachShader(program, fragment)
@@ -210,7 +310,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     syncedLayout = layout
   }
 
-  const draw: BeltRenderer['draw'] = ({ camera, layout, width, height, dpr, focusCore, focusNodeActive, density }) => {
+  const draw: BeltRenderer['draw'] = ({ camera, layout, width, height, dpr, focusCore, focusNodeActive, density, rim = 0.9, reducedMotion = false }) => {
     if (disposed) {
       return
     }
@@ -228,6 +328,28 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     }
     context.clearColor(0, 0, 0, 0)
     context.clear(context.COLOR_BUFFER_BIT)
+
+    // Procedural drifting nebula behind the galactic disk (opaque fullscreen pass).
+    context.disable(context.BLEND)
+    context.useProgram(nebulaProgram)
+    context.bindVertexArray(nebulaVao)
+    const origin = projectCosmosPoint(0, 0, 0, camera)
+    const radiusPx = Math.max(40, layout.maxExtent * camera.base * camera.zoom * origin.scale * 0.93)
+    const centerX = origin.x / Math.max(1, width)
+    const centerY = 1 - origin.y / Math.max(1, height)
+    const radiusNorm = radiusPx / Math.max(1, height)
+    const time = reducedMotion ? 0 : performance.now() / 1000
+    const parallaxX = reducedMotion ? 0 : -camera.yaw * 0.06 - camera.tx * 0.008
+    const parallaxY = reducedMotion ? 0 : camera.pitch * 0.04 - camera.ty * 0.008
+    context.uniform2f(nebulaUniform.res, canvasW, canvasH)
+    context.uniform2f(nebulaUniform.center, centerX, centerY)
+    context.uniform1f(nebulaUniform.radius, radiusNorm)
+    context.uniform1f(nebulaUniform.time, time)
+    context.uniform2f(nebulaUniform.parallax, parallaxX, parallaxY)
+    context.uniform1f(nebulaUniform.rim, Math.max(0, Math.min(1, rim)))
+    context.drawArrays(context.TRIANGLES, 0, 3)
+    context.bindVertexArray(null)
+
     if (count <= 0) {
       return
     }
@@ -263,7 +385,9 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       context.bindVertexArray(null)
       context.deleteBuffer(buffer)
       context.deleteVertexArray(vao)
+      context.deleteVertexArray(nebulaVao)
       context.deleteProgram(program)
+      context.deleteProgram(nebulaProgram)
       context.getExtension('WEBGL_lose_context')?.loseContext()
     } catch {
       // context already gone

@@ -47,6 +47,8 @@ export interface CosmosHudProps {
   onGlowChange: (value: number) => void
   linkLines: number
   onLinkLinesChange: (value: number) => void
+  showCrossLinks: boolean
+  onShowCrossLinksChange: (value: boolean) => void
   comets: boolean
   onCometsChange: (value: boolean) => void
   hideSuns: boolean
@@ -106,6 +108,8 @@ export function CosmosHud({
   onGlowChange,
   linkLines,
   onLinkLinesChange,
+  showCrossLinks,
+  onShowCrossLinksChange,
   comets,
   onCometsChange,
   hideSuns,
@@ -202,6 +206,10 @@ export function CosmosHud({
                 <em>{Math.round(linkLines)}%</em>
               </span>
               <input max={100} min={0} onChange={event => onLinkLinesChange(Number(event.target.value))} type='range' value={linkLines} />
+            </label>
+            <label className='atlas-cosmos-setting-check'>
+              <input checked={showCrossLinks} onChange={event => onShowCrossLinksChange(event.target.checked)} type='checkbox' />
+              <span>Межъядерные связи</span>
             </label>
             <label className='atlas-cosmos-setting-check'>
               <input checked={comets} onChange={event => onCometsChange(event.target.checked)} type='checkbox' />
