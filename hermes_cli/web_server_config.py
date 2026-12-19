@@ -13,7 +13,7 @@ from hermes_cli.config import (
     find_provider_entry,
     read_raw_config,
 )
-from hermes_cli.config_backend import refusing_locked_omissions
+from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, refusing_locked_omissions
 from hermes_cli.config_route_guard import clear_aux_credentials_on_route_change
 from hermes_cli.web_server_memory import _normalize_memory_provider_name
 from speech.transcription.settings import STT_MODEL_CATALOG
@@ -797,7 +797,8 @@ def _apply_aux_assignment_sync(cfg: dict, provider: str, model: str, task: str, 
             clear_model_endpoint_credentials(slot_cfg)
             aux[slot] = slot_cfg
         cfg["auxiliary"] = aux
-        save_config(cfg)
+        with CONFIG_MUTATION_LOCK:
+            save_config(cfg)
         return {"ok": True, "scope": "auxiliary", "reset": True}
 
     if not provider:
@@ -805,19 +806,27 @@ def _apply_aux_assignment_sync(cfg: dict, provider: str, model: str, task: str, 
 
     targets = [task] if task else list(slots)
     new_provider = provider.strip().lower()
-    if base_url and api_key:
+    # provider="auto" with an empty model is the inherit/auto-detect sentinel. A stale endpoint must
+    # not survive it: the aux resolver (_resolve_task_provider_model) treats base_url+api_key as a
+    # custom route even under provider=auto, so a kept base_url would hijack auto resolution — and a
+    # repeating provider name ("auto" -> "auto") used to keep it via keeps_old_url.
+    auto_route = new_provider in {"", "auto"} and not str(model or "").strip()
+    if base_url and api_key and not auto_route:
         _refuse_unwritable_aux_keys([slot for slot in targets if slot in slots], api_key)
     for slot in targets:
         if slot not in slots:
             raise HTTPException(status_code=400, detail=f"unknown auxiliary task: {slot}")
         slot_cfg = _slot(slot)
         prev_provider = str(slot_cfg.get("provider") or "").strip().lower()
-        keeps_old_url = not base_url and (new_provider == prev_provider or new_provider == "custom")
-        clear_aux_credentials_on_route_change(
-            slot_cfg, provider, base_url or (slot_cfg.get("base_url") if keeps_old_url else ""))
+        keeps_old_url = not auto_route and not base_url and (new_provider == prev_provider or new_provider == "custom")
+        if auto_route:
+            clear_model_endpoint_credentials(slot_cfg, clear_base_url=True)
+        else:
+            clear_aux_credentials_on_route_change(
+                slot_cfg, provider, base_url or (slot_cfg.get("base_url") if keeps_old_url else ""))
         slot_cfg["provider"] = provider
         slot_cfg["model"] = model
-        if base_url:
+        if base_url and not auto_route:
             # Sibling of the main-slot endpoint handling: an aux assignment for a custom/local
             # endpoint must carry its own base_url/api_key (the auxiliary resolver reads
             # auxiliary.<task>.base_url/api_key), or it silently rebinds to model.base_url and
@@ -849,7 +858,8 @@ def _apply_aux_assignment_sync(cfg: dict, provider: str, model: str, task: str, 
         aux[slot] = slot_cfg
 
     cfg["auxiliary"] = aux
-    save_config(cfg)
+    with CONFIG_MUTATION_LOCK:
+        save_config(cfg)
     result = {"ok": True, "scope": "auxiliary", "tasks": targets, "provider": provider, "model": model}
     if effort is not _UNSET:
         result["reasoning_effort"] = effort
