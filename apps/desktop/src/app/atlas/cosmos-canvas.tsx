@@ -1118,9 +1118,9 @@ export function AtlasCosmosCanvas({
           ctx.fill()
           const sparkRadius =
             planet.brightness >= 0.75 || isSelected
-              ? Math.max(1.95, coreRadius * 0.64)
+              ? Math.max(2.15, coreRadius * 0.68)
               : planet.brightness >= 0.55
-                ? Math.max(1.3, coreRadius * 0.36)
+                ? Math.max(1.45, coreRadius * 0.4)
                 : 0
           if (sparkRadius > 0) {
             // Tiny white spark in bright/mid hubs; clipped pixels stay punctual, not blobby.
