@@ -2,6 +2,7 @@
 
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react'
 
+import { Tip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { AtlasTranslations } from '@/i18n/types_atlas'
 
@@ -57,6 +58,7 @@ export interface CosmosHudProps {
   telemetry: CosmosTelemetry
   onRecentSelect?: (path: string) => void
   onOpenModels?: () => void
+  onRecenter?: () => void
 }
 
 function Sparkline({ values }: { values: number[] }) {
@@ -117,7 +119,8 @@ export function CosmosHud({
   explorerCollapsed,
   telemetry,
   onRecentSelect,
-  onOpenModels
+  onOpenModels,
+  onRecenter
 }: CosmosHudProps) {
   const qualityLabel = {
     high: copy.galaxyQualityHigh,
@@ -160,6 +163,12 @@ export function CosmosHud({
         <button aria-pressed={tour} className={cn(tour && 'is-active')} onClick={onToggleTour} type='button'>
           {copy.galaxyTour}
         </button>
+        <i>·</i>
+        <Tip label='Вернуться к центру галактики (Esc)' side='bottom'>
+          <button className='atlas-cosmos-center' onClick={onRecenter} type='button'>
+            ⌖ Центр
+          </button>
+        </Tip>
         <i>·</i>
         <button
           aria-expanded={settingsOpen}

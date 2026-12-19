@@ -14,7 +14,10 @@ import {
   incidentEdges,
   panCameraTarget,
   projectCosmosPoint,
-  stepCameraValue
+  stepCameraValue,
+  doubleClickCameraTarget,
+  galaxyRotationSpeed,
+  galaxyZoomFade
 } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
@@ -148,6 +151,24 @@ describe('multi-star galaxy model', () => {
     expect(Number.isFinite(moved.tx + moved.ty + moved.tz)).toBe(true)
     const yawed = panCameraTarget({ tx: 0, ty: 0, tz: 0 }, 20, 0, { ...camera, yaw: Math.PI / 2 })
     expect(Math.abs(yawed.tz)).toBeGreaterThan(Math.abs(yawed.tx))
+  })
+
+  it('fades galaxy haze at zoom and resolves double-click focus targets', () => {
+    expect(galaxyZoomFade(1)).toBe(1)
+    expect(galaxyZoomFade(1.15)).toBeCloseTo(1, 4)
+    expect(galaxyZoomFade(2.4)).toBeCloseTo(0, 4)
+    expect(galaxyZoomFade(3)).toBe(0)
+    expect(galaxyRotationSpeed(1, false, false)).toBeGreaterThan(0.01)
+    expect(galaxyRotationSpeed(1, true, false)).toBe(0)
+    expect(galaxyRotationSpeed(1, false, true)).toBe(0)
+    expect(galaxyRotationSpeed(2.2, false, false)).toBe(0)
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    const planet = layout.planets.find(item => item.node.id === '_core/patterns/node-05')!
+    const nodeTarget = doubleClickCameraTarget(layout, { kind: 'node', nodeId: planet.node.id }, 1257, 827)
+    expect(nodeTarget.tx).toBe(planet.x)
+    const sunTarget = doubleClickCameraTarget(layout, { kind: 'sun', slug: 'cluster' }, 1257, 827)
+    expect(sunTarget.focusCore).toBe('cluster')
   })
 
   it('places degree-zero notes in the outer meteor belt, outside local rings', () => {

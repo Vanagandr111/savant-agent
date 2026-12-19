@@ -93,6 +93,7 @@ export interface GalaxyLayout {
   planetByNodeId: Map<string, GalaxyPlanet>
   adjacency: Map<string, Set<string>>
   maxExtent: number
+  galaxyRadius: number
   stats: { notes: number; links: number; systems: number }
 }
 
@@ -447,41 +448,28 @@ export function buildGalaxy(
     })
   }
 
-  // Place sub-core suns along broad global spiral arms around _core.
+  // Harmonic sub-core placement: equal angular sectors, radius in the 0.38R..0.66R
+  // band scaled by the largest sub-core's own extent, then galaxyRadius = maxOuter * 1.35.
   const main = pending.find(system => system.isMain) ?? pending[0]!
-  const placed: Array<{ x: number; z: number; extent: number }> = [{ x: 0, z: 0, extent: main.extent }]
+  const subSystems = pending.filter(system => !system.isMain)
+  const maxSubExtent = Math.max(main.extent, ...subSystems.map(system => system.extent))
+  const baseArmRadius = maxSubExtent * 2.15
   const systems: GalaxySystem[] = []
   const systemPositions = new Map<string, Vec3>()
-  for (const system of pending) {
-    if (system.isMain) {
-      systemPositions.set(system.slug, { x: 0, y: 0, z: 0 })
-      continue
-    }
-    const order = orderedSlugs.indexOf(system.slug) - (orderedSlugs[0] === '_core' ? 1 : 0)
-    // Sub-core suns sit on the same 3 broad spiral arms as the dust streams.
-    const sector = Math.abs(order) % GALAXY_ARM_COUNT
-    const armPhase = (sector / GALAXY_ARM_COUNT) * TAU + 0.55
-    let distance = Math.max(main.extent + system.extent + 2.15, 4.4 + Math.abs(order) * 1.0)
-    let angle = armPhase + distance * GALAXY_ARM_TWIST
-    for (let attempt = 0; attempt < 160; attempt += 1) {
-      angle = armPhase + distance * GALAXY_ARM_TWIST + (hashString(`arm:${system.slug}`) - 0.5) * 0.16
-      const candidate = { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance }
-      const clear = placed.every(
-        other => Math.hypot(candidate.x - other.x, candidate.z - other.z) > other.extent + system.extent + 1.35
-      )
-      if (clear) {
-        break
-      }
-      distance += 0.45
-    }
+  let maxOuter = main.extent
+  subSystems.forEach((system, index) => {
+    const angle = (index / Math.max(1, subSystems.length)) * TAU + 0.45 + (hashString(`sector:${system.slug}`) - 0.5) * 0.14
+    const distance = baseArmRadius * (0.88 + hashString(`radius:${system.slug}`) * 0.22)
     const position = {
       x: Math.cos(angle) * distance,
       y: (hashString(`elevation:${system.slug}`) - 0.5) * 0.55,
       z: Math.sin(angle) * distance
     }
     systemPositions.set(system.slug, position)
-    placed.push({ x: position.x, z: position.z, extent: system.extent })
-  }
+    maxOuter = Math.max(maxOuter, Math.hypot(position.x, position.y, position.z) + system.extent)
+  })
+  systemPositions.set(main.slug, { x: 0, y: 0, z: 0 })
+  const galaxyRadius = Math.max(main.extent * 1.5, maxOuter * 1.35)
 
   const planets: GalaxyPlanet[] = []
   const dust: GalaxyDust[] = []
@@ -605,11 +593,10 @@ export function buildGalaxy(
 
   // Place orphan notes (degree === 0) into a wide outer meteor belt instead of
   // local rings; they keep hover/search/click through the same planet map.
-  const placedRadius = Math.max(main.extent, ...placed.map(item => Math.hypot(item.x, item.z) + item.extent))
   const orphanNodes = noteNodes.filter(node => Number(node.degree || 0) <= 0)
   orphanNodes.forEach((node, index) => {
     const orbitAngle = (index / Math.max(1, orphanNodes.length)) * TAU + hashString(`meteor:${node.id}`) * 0.7
-    const radius = placedRadius * (0.86 + hashString(`meteorr:${node.id}`) * 0.18)
+    const radius = galaxyRadius * (1.03 + hashString(`meteorr:${node.id}`) * 0.09)
     const x = Math.cos(orbitAngle) * radius
     const z = Math.sin(orbitAngle) * radius
     const y = (hashString(`meteory:${node.id}`) - 0.5) * 1.5
@@ -642,7 +629,7 @@ export function buildGalaxy(
 
   // Global galaxy dust: wide loose spiral arms (3 arms) plus a dim inter-arm
   // field and darker gaps. No per-system spiral worms, no additive buildup.
-  const diskRadius = placedRadius * 1.06
+  const diskRadius = galaxyRadius
   const minRadius = 0.55
   const dustBudget = Math.min(6500, Math.max(4500, noteNodes.length * 14))
   const nearestSystem = (x: number, z: number): string => {
@@ -767,6 +754,7 @@ export function buildGalaxy(
     planetByNodeId,
     adjacency,
     maxExtent,
+    galaxyRadius,
     stats: { notes: noteNodes.length, links: validEdges.length, systems: systems.length }
   }
 }
@@ -818,6 +806,34 @@ export function galaxyOverviewFrame(
   const midX = (minX + maxX) / 2
   const midY = (minY + maxY) / 2
   return { base, cx: width * 0.5 - midX * base, cy: height * 0.5 - midY * base }
+}
+
+/** Spiral plane haze fades out between 1.15× and 2.4× overview zoom. */
+export function galaxyZoomFade(zoom: number): number {
+  const t = Math.min(1, Math.max(0, (zoom - 1.15) / (2.4 - 1.15)))
+  const smooth = t * t * (3 - 2 * t)
+  return 1 - smooth
+}
+
+/** Slow living rotation; pauses while interacting, hovering, zoomed in or reduced-motion. */
+export function galaxyRotationSpeed(zoom: number, interacting: boolean, reducedMotion: boolean): number {
+  if (interacting || reducedMotion) {
+    return 0
+  }
+  const zoomFactor = 1 - Math.min(1, Math.max(0, (zoom - 1) / 1.1))
+  return 0.014 * zoomFactor
+}
+
+export function doubleClickCameraTarget(
+  layout: Pick<GalaxyLayout, 'systems' | 'maxExtent' | 'planetByNodeId' | 'systemByNodeId'>,
+  hit: { kind: 'node'; nodeId: string } | { kind: 'sun'; slug: string },
+  width: number,
+  height: number
+): GalaxyCameraTarget {
+  if (hit.kind === 'node') {
+    return cameraTargetForNode(layout, hit.nodeId, width, height)
+  }
+  return cameraTargetForSystem(layout, hit.slug, width, height)
 }
 
 export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: number, height: number): number {

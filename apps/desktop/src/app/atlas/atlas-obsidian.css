@@ -2102,6 +2102,22 @@ button.atlas-chip {
   letter-spacing: 0 !important;
 }
 
+.atlas-cosmos-center {
+  padding: 2px 3px !important;
+  border: 0;
+  background: transparent;
+  color: var(--portal-text-secondary, #b7b9be);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.atlas-cosmos-center:hover {
+  color: var(--portal-text-primary, #e7e8ea);
+}
+
 .atlas-cosmos-settings {
   position: absolute;
   top: 34px;
@@ -2301,6 +2317,17 @@ button.atlas-chip {
     left: 16px;
     width: min(460px, calc(100% - 32px));
   }
+}
+
+.atlas-note-card-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.atlas-note-card.is-dragging .atlas-note-card-head,
+.atlas-note-card-head:active {
+  cursor: grabbing;
 }
 
 .atlas-note-card-head {

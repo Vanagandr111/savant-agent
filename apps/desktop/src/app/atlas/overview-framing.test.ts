@@ -39,6 +39,20 @@ describe('galaxy overview framing', () => {
     nodes.push(orphan)
     const layout = buildGalaxy(nodes, [] as GraphEdge[], cores as never)
     expect(layout.systems).toHaveLength(6)
+    expect(layout.galaxyRadius).toBeGreaterThan(0)
+    const galaxyCenter = layout.systems.find(system => system.isMain)!
+    expect(galaxyCenter.x).toBe(0)
+    for (const system of layout.systems.filter(item => !item.isMain)) {
+      const ratio = Math.hypot(system.x, system.z) / layout.galaxyRadius
+      expect(ratio).toBeGreaterThanOrEqual(0.38)
+      expect(ratio).toBeLessThanOrEqual(0.66)
+    }
+    for (const planet of layout.planets.filter(item => !item.meteor)) {
+      expect(Math.hypot(planet.x, planet.z)).toBeLessThanOrEqual(layout.galaxyRadius)
+    }
+    for (const planet of layout.planets.filter(item => item.meteor)) {
+      expect(Math.hypot(planet.x, planet.z)).toBeGreaterThanOrEqual(layout.galaxyRadius)
+    }
     const w = 1499
     const h = 827
     const frame = galaxyOverviewFrame(layout, w, h, 0, 0.4)

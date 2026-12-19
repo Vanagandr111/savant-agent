@@ -3,11 +3,12 @@
  * card; the card can flip into a compact inline editor without leaving the map.
  */
 
-import { useMemo } from 'react'
+import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 
+import { type CardPosition, clampCardPosition, dragCardPosition } from './card-position'
 import { parseMarkdown, tokenizeInline } from './note-markdown'
 import { NoteTranslationToggle } from './note-translation-toggle'
 import { useNoteTranslation, stripFrontmatter } from './use-note-translation'
@@ -96,10 +97,108 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
   )
   const blocks = useMemo(() => parseMarkdown(displayBody), [displayBody])
   const crumbs = useMemo(() => path.split('/').filter(Boolean), [path])
+  const rootRef = useRef<HTMLElement | null>(null)
+  const [position, setPosition] = useState<CardPosition | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startX: number; startY: number; origin: CardPosition } | null>(null)
+
+  const bounds = useCallback(() => {
+    const root = rootRef.current
+    const parent = root?.parentElement
+    if (!root || !parent) {
+      return null
+    }
+    const parentRect = parent.getBoundingClientRect()
+    const cardRect = root.getBoundingClientRect()
+    return {
+      parentWidth: parentRect.width,
+      parentHeight: parentRect.height,
+      cardWidth: cardRect.width,
+      cardHeight: cardRect.height
+    }
+  }, [])
+
+  useEffect(() => {
+    const onResize = () => {
+      setPosition(current => {
+        if (!current) {
+          return current
+        }
+        const nextBounds = bounds()
+        return nextBounds ? clampCardPosition(current, nextBounds) : current
+      })
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [bounds])
+
+  const startCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('button, input, textarea, select, a')) {
+      return
+    }
+    const root = rootRef.current
+    const parent = root?.parentElement
+    if (!root || !parent) {
+      return
+    }
+    const parentRect = parent.getBoundingClientRect()
+    const cardRect = root.getBoundingClientRect()
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      origin: { left: cardRect.left - parentRect.left, top: cardRect.top - parentRect.top }
+    }
+    setPosition(dragRef.current.origin)
+    setDragging(true)
+  }
+
+  const moveCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current
+    if (!drag) {
+      return
+    }
+    const nextBounds = bounds()
+    if (!nextBounds) {
+      return
+    }
+    setPosition(
+      dragCardPosition(
+        drag.origin,
+        event.clientX - drag.startX,
+        event.clientY - drag.startY,
+        nextBounds
+      )
+    )
+  }
+
+  const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!dragRef.current) {
+      return
+    }
+    dragRef.current = null
+    setDragging(false)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
 
   return (
-    <aside className='atlas-note-card' data-slot='atlas-note-card' onPointerDown={event => event.stopPropagation()}>
-      <header className='atlas-note-card-head'>
+    <aside
+      className={cn('atlas-note-card', dragging && 'is-dragging')}
+      data-slot='atlas-note-card'
+      onPointerDown={event => event.stopPropagation()}
+      ref={rootRef}
+      style={position ? { left: `${position.left}px`, top: `${position.top}px` } : undefined}
+    >
+      <header
+        className='atlas-note-card-head'
+        onPointerCancel={endCardDrag}
+        onPointerDown={startCardDrag}
+        onPointerMove={moveCardDrag}
+        onPointerUp={endCardDrag}
+      >
         <div className='atlas-note-card-path' title={path}>
           {crumbs.map((crumb, index) => (
             <span key={`${crumb}-${index}`}>

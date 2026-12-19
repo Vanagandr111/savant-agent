@@ -42,8 +42,9 @@ import {
   focusNeighborIds,
   galaxyBaseScale,
   galaxyOverviewFrame,
-  GALAXY_ARM_COUNT,
-  GALAXY_ARM_TWIST,
+  galaxyRotationSpeed,
+  galaxyZoomFade,
+  doubleClickCameraTarget,
   GRID_SPHERE,
   incidentEdges,
   localOrbitPoint,
@@ -591,6 +592,19 @@ export function AtlasCosmosCanvas({
       }
       const current = layoutRef.current
       const focusCore = focusedCoreRef.current
+      if (!tourRef.current) {
+        const interacting = Boolean(
+          dragRef.current ||
+            hoveredNodeIdRef.current ||
+            hoveredSunSlugRef.current ||
+            selectedIdRef.current ||
+            focusCore
+        )
+        const rotation = galaxyRotationSpeed(camera.zoom, interacting, reducedRef.current)
+        if (rotation > 0) {
+          camera.yaw += dt * rotation
+        }
+      }
       const frame = galaxyOverviewFrame(current, w, h, camera.yaw, camera.pitch)
       camera.base = frame.base
       if (focusCore) {
@@ -647,7 +661,8 @@ export function AtlasCosmosCanvas({
           focusNodeActive: Boolean(focusNodeId),
           density: starDensityRef.current,
           rim: rimRef.current / 100,
-          reducedMotion: reducedRef.current
+          reducedMotion: reducedRef.current,
+          zoomFade: galaxyZoomFade(camera.zoom)
         })
       } else {
         // Canvas 2D fallback for environments without WebGL2.
@@ -668,51 +683,6 @@ export function AtlasCosmosCanvas({
           ctx.globalAlpha = alpha
           ctx.fillStyle = dust.cool ? '#8a95a8' : '#a99f86'
           ctx.fillRect(point.x - dot / 2, point.y - dot / 2, dot, dot)
-        }
-        ctx.restore()
-      }
-
-      // Warm spiral-arm gas: small soft clouds strictly along the arms and core.
-      {
-        const diskR = Math.max(...current.systems.map(system => Math.hypot(system.x, system.z) + system.extent)) * 0.94
-        const drift = reducedRef.current ? 0 : now * 0.000004
-        ctx.save()
-        ctx.globalCompositeOperation = 'source-over'
-        const steps = 20
-        for (let arm = 0; arm < GALAXY_ARM_COUNT; arm += 1) {
-          for (let step = 0; step < steps; step += 1) {
-            const t = (step + 0.5) / steps
-            const radius = diskR * (0.06 + 0.9 * t)
-            const angle = (arm / GALAXY_ARM_COUNT) * TAU + radius * GALAXY_ARM_TWIST + drift
-            const px = Math.cos(angle) * radius
-            const pz = Math.sin(angle) * radius
-            const py = Math.sin(step * 1.7 + arm) * 0.16
-            const point = proj(px, py, pz)
-            const cloudRadius = Math.max(8, diskR * (0.16 + 0.12 * t) * camera.base * camera.zoom * point.scale)
-            const alpha = (0.09 + 0.05 * (1 - t)) * (0.8 + 0.2 * Math.sin(step * 1.3 + arm))
-            const grad = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, cloudRadius)
-            const rgb = t < 0.45 ? '239, 224, 176' : '140, 168, 202'
-            grad.addColorStop(0, `rgba(${rgb}, ${alpha})`)
-            grad.addColorStop(0.55, `rgba(${rgb}, ${alpha * 0.45})`)
-            grad.addColorStop(1, `rgba(${rgb}, 0)`)
-            ctx.fillStyle = grad
-            ctx.beginPath()
-            ctx.arc(point.x, point.y, cloudRadius, 0, TAU)
-            ctx.fill()
-          }
-        }
-        // Soft central bulge haze, strictly inside the disk.
-        {
-          const core = proj(0, 0, 0)
-          const coreRadius = Math.max(14, diskR * 0.34 * camera.base * camera.zoom * core.scale)
-          const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, coreRadius)
-          grad.addColorStop(0, 'rgba(239, 224, 176, 0.13)')
-          grad.addColorStop(0.5, 'rgba(239, 224, 176, 0.06)')
-          grad.addColorStop(1, 'rgba(239, 224, 176, 0)')
-          ctx.fillStyle = grad
-          ctx.beginPath()
-          ctx.arc(core.x, core.y, coreRadius, 0, TAU)
-          ctx.fill()
         }
         ctx.restore()
       }
@@ -1154,7 +1124,7 @@ export function AtlasCosmosCanvas({
                 : 0
           if (sparkRadius > 0) {
             // Tiny white spark in bright/mid hubs; clipped pixels stay punctual, not blobby.
-            ctx.fillStyle = `rgba(255, 255, 255, ${clamp(isSelected ? 0.98 : alpha * 0.98, 0, 0.98)})`
+            ctx.fillStyle = isSelected ? 'rgba(255, 255, 255, 0.99)' : 'rgba(255, 255, 255, 0.96)'
             ctx.beginPath()
             ctx.arc(point.x, point.y, sparkRadius, 0, TAU)
             ctx.fill()
@@ -1360,15 +1330,18 @@ export function AtlasCosmosCanvas({
 
   const handleDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
     const hit = nodeAt(event.clientX, event.clientY)
-    if (hit?.kind === 'planet') {
-      onOpen(hit.node)
+    if (!hit) {
+      exitToOverview()
       return
     }
-    if (hit?.kind === 'sun') {
-      flyToSystem(hit.system.slug)
+    const { w, h } = dims()
+    if (hit.kind === 'planet') {
+      hoveredNodeIdRef.current = hit.node.id
+      applyCameraTarget(doubleClickCameraTarget(layoutRef.current, { kind: 'node', nodeId: hit.node.id }, w, h))
       return
     }
-    exitToOverview()
+    hoveredSunSlugRef.current = hit.system.slug
+    applyCameraTarget(doubleClickCameraTarget(layoutRef.current, { kind: 'sun', slug: hit.system.slug }, w, h))
   }
 
   const handleWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
@@ -1427,6 +1400,7 @@ export function AtlasCosmosCanvas({
           onQueryChange={setQuery}
           onRecentSelect={handleRecentSelect}
           onOpenModels={() => navigate('/settings?tab=config:model&aux=atlas_librarian')}
+          onRecenter={exitToOverview}
           onRimChange={setRim}
           onRingTiltChange={setRingTilt}
           onSearchKeyDown={handleSearchKeyDown}
