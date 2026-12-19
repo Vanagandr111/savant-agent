@@ -364,7 +364,8 @@ export function AtlasCosmosCanvas({
       const camera = cameraRef.current
       camera.cx = w * 0.5
       camera.cy = h * 0.53
-      camera.base = Math.min(w / 12.4, h / 7.1)
+      const maxOrbit = layoutRef.current.orbits.reduce((max, orbit) => Math.max(max, orbit.radius), 2.8)
+      camera.base = Math.min(w / (maxOrbit * 2.95), h / (maxOrbit * 1.7))
       if (!pinnedRef.current && !dragRef.current && !reducedRef.current) {
         camera.yaw += dt * 0.032
       }

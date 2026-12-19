@@ -189,11 +189,15 @@ export function buildCosmos(nodes: readonly GraphNode[], edges: readonly GraphEd
   let nextRadius = orderedSlugs.includes(MAIN_CORE) ? 2.25 : 1.85
 
   const orbits: CosmosOrbit[] = orderedSlugs.map((slug, index) => {
-    const radius = slug === MAIN_CORE ? 1.55 : nextRadius
-    if (slug !== MAIN_CORE) {
-      nextRadius += subSpacing
-    }
     const count = noteNodes.filter(node => node.core === slug).length
+    const baseRadius = slug === MAIN_CORE ? 1.55 : nextRadius
+    const extra = Math.min(1.15, Math.max(0, count - 8) * 0.045)
+    const radius = baseRadius + extra
+    if (slug === MAIN_CORE) {
+      nextRadius = Math.max(nextRadius, radius + subSpacing)
+    } else {
+      nextRadius = Math.max(nextRadius + subSpacing, radius + subSpacing)
+    }
     const name = meta.get(slug)?.name || (slug === MAIN_CORE ? 'Main core' : slug)
     const incl =
       index === 0
