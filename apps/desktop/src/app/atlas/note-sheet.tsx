@@ -90,6 +90,17 @@ export function AtlasNoteEditor({
     [controller.body, controller.mode, translatedContent]
   )
   const blocks = useMemo(() => parseMarkdown(previewBody), [previewBody])
+  const visibleBlocks = useMemo(() => {
+    if (controller.mode !== 'preview' || blocks.length === 0) {
+      return blocks
+    }
+    const first = blocks[0]
+    const title = (note?.title || '').trim().toLowerCase()
+    if (first.kind === 'heading' && first.level === 1 && title && first.text.trim().toLowerCase() === title) {
+      return blocks.slice(1)
+    }
+    return blocks
+  }, [blocks, controller.mode, note?.title])
   const tags = useMemo(() => frontmatterTags(note?.frontmatter), [note?.frontmatter])
   const coreName = useMemo(() => {
     if (!note) {
@@ -236,11 +247,11 @@ export function AtlasNoteEditor({
                 </div>
               )}
             </div>
-          ) : blocks.length === 0 ? (
+          ) : visibleBlocks.length === 0 ? (
             <div className='atlas-muted'>{copy.emptyPreview}</div>
           ) : (
             <article className='atlas-preview'>
-              {blocks.map((block, index) => {
+              {visibleBlocks.map((block, index) => {
                 const key = `block-${index}`
                 if (block.kind === 'heading') {
                   const Tag = (`h${Math.min(6, Math.max(1, block.level))}` as unknown) as 'h1'

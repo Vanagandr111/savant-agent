@@ -40,11 +40,11 @@ void main() {
   vec2 screen = vec2(uCx + xr * scale, uCy + yr * scale);
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
-  float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.25 : 1.0;
-  vAlpha = aAlpha * (0.72 + 0.66 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.72 : 1.0);
+  float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.35 : 1.0;
+  vAlpha = aAlpha * (0.82 + 0.22 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.55 : 1.0);
   vCool = aCool;
-  float px = aSize * (0.8 + 0.4 * depthNorm) * 1.18;
-  gl_PointSize = clamp(px, 0.9, 2.25) * uDpr;
+  float px = aSize * (0.8 + 0.3 * depthNorm);
+  gl_PointSize = clamp(px, 0.65, 1.75) * uDpr;
 }
 `
 
@@ -57,12 +57,13 @@ void main() {
   vec2 d = gl_PointCoord - vec2(0.5);
   float dist = length(d);
   if (dist > 0.5) discard;
-  float soft = smoothstep(0.5, 0.08, dist);
-  vec3 warm = vec3(0.85, 0.78, 0.60);
-  vec3 cool = vec3(0.62, 0.70, 0.78);
+  float soft = smoothstep(0.5, 0.14, dist);
+  // Muted sand (#a99f86) and cold grey (#8a95a8); no neon, no additive white.
+  vec3 warm = vec3(0.663, 0.624, 0.525);
+  vec3 cool = vec3(0.541, 0.584, 0.659);
   vec3 color = mix(warm, cool, clamp(vCool, 0.0, 1.0));
-  float alpha = clamp(vAlpha * soft, 0.0, 1.0);
-  outColor = vec4(color * alpha, alpha);
+  float alpha = clamp(vAlpha * soft, 0.0, 0.92);
+  outColor = vec4(color, alpha);
 }
 `
 
@@ -231,7 +232,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       return
     }
     context.enable(context.BLEND)
-    context.blendFunc(context.ONE, context.ONE)
+    context.blendFunc(context.SRC_ALPHA, context.ONE_MINUS_SRC_ALPHA)
     context.useProgram(program)
     context.bindVertexArray(vao)
     context.uniform2f(uniform.res, width, height)
@@ -247,7 +248,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     const focusIndex = focusCore ? layout.systems.findIndex(system => system.slug === focusCore) : -1
     context.uniform1f(uniform.focusActive, focusIndex >= 0 ? 1 : 0)
     context.uniform1f(uniform.focusIndex, focusIndex >= 0 ? focusIndex : -99)
-    const fraction = Math.max(0.08, Math.min(1.25, density))
+    const fraction = Math.max(0.08, Math.min(1, density))
     context.drawArrays(context.POINTS, 0, Math.max(1, Math.floor(count * fraction)))
     context.bindVertexArray(null)
     void focusNodeActive

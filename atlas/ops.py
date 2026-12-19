@@ -247,6 +247,7 @@ def get_graph(
             "is_core_hub": PurePosixPath(path).name == "INDEX.md",
             "unresolved": False,
             "size_bytes": int(meta.get("size_bytes") or 0),
+            "updated": str(meta.get("updated") or ""),
         }
     edges: list[dict[str, Any]] = []
     for link in raw_links:
@@ -272,6 +273,7 @@ def get_graph(
                     "is_core_hub": False,
                     "unresolved": True,
                     "size_bytes": 0,
+                    "updated": "",
                 }
             target = ghost_id
             unresolved = True

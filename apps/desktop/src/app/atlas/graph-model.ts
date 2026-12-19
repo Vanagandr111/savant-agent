@@ -22,6 +22,7 @@ export interface GraphNode {
   is_core_hub: boolean
   unresolved: boolean
   size_bytes?: number
+  updated?: string
 }
 
 /** One link between nodes. `cross_core` spans cores; `unresolved` dangles. */

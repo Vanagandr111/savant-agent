@@ -38,6 +38,7 @@ export interface GalaxyPlanet {
   y: number
   z: number
   size: number
+  brightness: number
   tint: string
   angle: number
 }
@@ -136,9 +137,11 @@ export const FOCUS_RAY_FAR_ALPHA = 0.15
 
 const GOLDEN = 2.399963229728653
 const TAU = Math.PI * 2
-const MAX_POINTS_PER_RING_MAIN = 10
-const MAX_POINTS_PER_RING_SUB = 7
+const MAX_POINTS_PER_RING_MAIN = 12
+const MAX_POINTS_PER_RING_SUB = 26
 const DUST_TOTAL = 2100
+const GALAXY_ARMS = 3
+const GALAXY_TWIST = 0.55
 
 /** Calm system tints: warm sand, cold ice, muted mint, pale lavender, soft amber. */
 const SUB_TINTS = ['#e6d3ac', '#b8d2e4', '#b6d4c0', '#cfc2e4', '#e4c9a6', '#d7c1ad']
@@ -332,7 +335,7 @@ export function buildGalaxy(
     const categories = [...new Set(sysNotes.map(node => node.category || 'notes'))].sort()
     const rings: PendingRing[] = []
     const maxPerRing = isMain ? MAX_POINTS_PER_RING_MAIN : MAX_POINTS_PER_RING_SUB
-    const useSpiral = sysNotes.length >= SPIRAL_THRESHOLD
+    const useSpiral = false
     if (!useSpiral) {
       let ringOrder = 0
       for (const category of categories) {
@@ -407,8 +410,7 @@ export function buildGalaxy(
     })
   }
 
-  // Place the main system at the origin; put every sub-core sun on a wide
-  // golden-angle spiral, rejecting candidates whose orbital envelopes overlap.
+  // Place sub-core suns along broad global spiral arms around _core.
   const main = pending.find(system => system.isMain) ?? pending[0]!
   const placed: Array<{ x: number; z: number; extent: number }> = [{ x: 0, z: 0, extent: main.extent }]
   const systems: GalaxySystem[] = []
@@ -418,22 +420,25 @@ export function buildGalaxy(
       systemPositions.set(system.slug, { x: 0, y: 0, z: 0 })
       continue
     }
-    const order = orderedSlugs.indexOf(system.slug)
-    const baseAngle = 0.48 + (order - (pending[0]?.isMain ? 1 : 0)) * GOLDEN + (hashString(`arm:${system.slug}`) - 0.5) * 0.55
-    let distance = Math.max(1.8, main.extent + system.extent + 1.95)
-    let angle = baseAngle
-    for (let attempt = 0; attempt < 120; attempt += 1) {
+    const order = orderedSlugs.indexOf(system.slug) - (orderedSlugs[0] === '_core' ? 1 : 0)
+    const arm = Math.abs(order) % GALAXY_ARMS
+    const armPhase = (arm / GALAXY_ARMS) * TAU + 0.65
+    let distance = Math.max(main.extent + system.extent + 2.25, 3.4 + Math.abs(order) * 1.15)
+    let angle = armPhase + distance * GALAXY_TWIST
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      angle = armPhase + distance * GALAXY_TWIST + (hashString(`arm:${system.slug}`) - 0.5) * 0.22
       const candidate = { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance }
-      const clear = placed.every(other => Math.hypot(candidate.x - other.x, candidate.z - other.z) > other.extent + system.extent + 0.95)
+      const clear = placed.every(
+        other => Math.hypot(candidate.x - other.x, candidate.z - other.z) > other.extent + system.extent + 1.35
+      )
       if (clear) {
         break
       }
-      distance += 0.55
-      angle += 0.09
+      distance += 0.45
     }
     const position = {
       x: Math.cos(angle) * distance,
-      y: (hashString(`elevation:${system.slug}`) - 0.5) * 0.7,
+      y: (hashString(`elevation:${system.slug}`) - 0.5) * 0.55,
       z: Math.sin(angle) * distance
     }
     systemPositions.set(system.slug, position)
@@ -480,7 +485,7 @@ export function buildGalaxy(
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const size = (1.1 + 1.5 * normalized) * starSizeMultiplier(node.size_bytes)
+        const size = (0.9 + 1.0 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
           node,
           systemSlug: system.slug,
@@ -489,6 +494,7 @@ export function buildGalaxy(
           y: position.y + local.y,
           z: position.z + local.z,
           size,
+          brightness: 0.22,
           tint: system.tint,
           angle
         }
@@ -513,7 +519,7 @@ export function buildGalaxy(
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const size = (1.1 + 1.5 * normalized) * starSizeMultiplier(node.size_bytes)
+        const size = (0.9 + 1.0 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
           node,
           systemSlug: system.slug,
@@ -522,6 +528,7 @@ export function buildGalaxy(
           y: position.y + local.y,
           z: position.z + local.z,
           size,
+          brightness: 0.22,
           tint: system.tint,
           angle
         }
@@ -557,57 +564,67 @@ export function buildGalaxy(
     })
   }
 
-  // Dust sparkles: Gaussian scatter around every ring or along spiral arms.
-  // Dust budget grows with large documentation graphs without flooding small vaults.
-  const dustBudget = Math.min(6500, Math.max(DUST_TOTAL, noteNodes.length * 12))
-  const totalWeight =
-    ringDustWeights.reduce((sum, item) => sum + item.weight, 0) +
-      spiralDustWeights.reduce((sum, item) => sum + item.weight, 0) || 1
-  for (const item of ringDustWeights) {
-    const count = Math.max(12, Math.round((dustBudget * item.weight) / totalWeight))
-    const sun = systemPositions.get(item.system.slug) ?? { x: 0, y: 0, z: 0 }
-    const sigma = 0.025 + item.ring.radius * 0.032
-    for (let index = 0; index < count; index += 1) {
-      const radius = Math.max(item.system.sunRadius * 1.4, item.ring.radius + gaussian(rand) * sigma)
-      const angle = rand() * TAU
-      const localY = gaussian(rand) * (0.032 + item.ring.radius * 0.04)
-      const local = localOrbitPoint(item.ring, angle, radius, localY)
-      dust.push({
-        x: sun.x + local.x,
-        y: sun.y + local.y,
-        z: sun.z + local.z,
-        size: 0.62 + rand() * 0.88,
-        alpha: 0.08 + rand() * 0.37,
-        cool: item.system.cool ? rand() > 0.4 : rand() > 0.86,
-        systemSlug: item.system.slug
-      })
+  // Brightness hierarchy: 5% hubs, 20% mid, 75% quiet dust-like stars.
+  const rankedPlanets = [...planets].sort(
+    (a, b) => b.node.degree - a.node.degree || a.node.path.localeCompare(b.node.path)
+  )
+  const brightCount = Math.max(1, Math.ceil(rankedPlanets.length * 0.05))
+  const midCount = Math.max(brightCount, Math.ceil(rankedPlanets.length * 0.25))
+  rankedPlanets.forEach((planet, index) => {
+    planet.brightness = index < brightCount ? 0.88 : index < midCount ? 0.5 : 0.22
+  })
+
+  // Global galaxy dust: wide loose spiral arms (3 arms) plus a dim inter-arm
+  // field and darker gaps. No per-system spiral worms, no additive buildup.
+  const diskRadius =
+    Math.max(
+      main.extent,
+      ...placed.map(item => Math.hypot(item.x, item.z) + item.extent)
+    ) * 1.06
+  const minRadius = 0.55
+  const dustBudget = Math.min(7600, Math.max(3600, noteNodes.length * 16))
+  const nearestSystem = (x: number, z: number): string => {
+    let best = main.slug
+    let bestDistance = Number.POSITIVE_INFINITY
+    for (const system of systems) {
+      const distance = Math.hypot(system.x - x, system.z - z)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        best = system.slug
+      }
     }
+    return best
   }
-  for (const item of spiralDustWeights) {
-    const count = Math.max(12, Math.round((dustBudget * item.weight) / totalWeight))
-    const sun = systemPositions.get(item.system.slug) ?? { x: 0, y: 0, z: 0 }
-    const plane = { incl: 0, tiltX: item.spiral.tiltX, tiltZ: item.spiral.tiltZ }
-    for (let index = 0; index < count; index += 1) {
-      const radial = item.spiral.maxRadius * (0.06 + 0.94 * Math.pow(rand(), 0.62))
-      const arm = Math.floor(rand() * item.spiral.arms)
-      const angle =
-        item.spiral.phase +
-        arm * (TAU / item.spiral.arms) +
-        radial * item.spiral.twist +
-        gaussian(rand) * 0.16
-      const localRadial = radial * (1 + gaussian(rand) * 0.06)
-      const localY = gaussian(rand) * (0.025 + radial * 0.05)
-      const local = localOrbitPoint(plane, angle, localRadial, localY)
-      dust.push({
-        x: sun.x + local.x,
-        y: sun.y + local.y,
-        z: sun.z + local.z,
-        size: 0.62 + rand() * 0.88,
-        alpha: 0.08 + rand() * 0.37,
-        cool: item.system.cool ? rand() > 0.4 : rand() > 0.86,
-        systemSlug: item.system.slug
-      })
+  for (let index = 0; index < dustBudget; index += 1) {
+    const inArm = rand() < 0.84
+    let radius: number
+    let angle: number
+    if (inArm) {
+      radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.84)
+      const arm = Math.floor(rand() * GALAXY_ARMS)
+      const width = 0.25 + 0.12 * (radius / Math.max(1, diskRadius))
+      angle = (arm / GALAXY_ARMS) * TAU + radius * GALAXY_TWIST + gaussian(rand) * width
+    } else {
+      radius = minRadius + (diskRadius - minRadius) * Math.sqrt(rand())
+      angle = rand() * TAU + gaussian(rand) * 0.25
     }
+    radius *= 1 + gaussian(rand) * 0.07
+    const x = Math.cos(angle) * radius
+    const z = Math.sin(angle) * radius
+    const y = gaussian(rand) * (0.05 + radius * 0.032)
+    const tone = rand()
+    const baseAlpha = tone < 0.75 ? 0.1 + rand() * 0.18 : tone < 0.95 ? 0.35 + rand() * 0.2 : 0.75 + rand() * 0.15
+    const alpha = inArm ? baseAlpha : baseAlpha * 0.55
+    const size = tone < 0.75 ? 0.6 + rand() * 0.5 : tone < 0.95 ? 0.8 + rand() * 0.45 : 0.95 + rand() * 0.45
+    dust.push({
+      x,
+      y,
+      z,
+      size,
+      alpha,
+      cool: rand() > 0.45,
+      systemSlug: nearestSystem(x, z)
+    })
   }
 
   // Structural spines from the main sun to each sub-core sun, plus every
@@ -695,7 +712,8 @@ export function buildGalaxy(
 /** Fit the whole galaxy inside the canvas; camera target zoom is relative to this. */
 export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: number, height: number): number {
   const extent = Math.max(2.8, layout.maxExtent)
-  return Math.min(width / (extent * 2.35), height / (extent * 1.3)) * 1.25
+  // Fit the whole galaxy inside ~80% of the viewport: 10% breathing room per edge.
+  return Math.min((width * 0.8) / (extent * 2.05), (height * 0.8) / (extent * 1.25))
 }
 
 export function cameraTargetForOverview(): GalaxyCameraTarget {

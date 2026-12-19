@@ -83,9 +83,9 @@ describe('multi-star galaxy model', () => {
       }
     }
     expect(layout.planets).toHaveLength(35)
-    expect(layout.dust.length).toBeGreaterThanOrEqual(1500)
-    expect(layout.dust.length).toBeLessThanOrEqual(2500)
-    expect(layout.planets.every(planet => planet.size >= 1.6 && planet.size <= 3.8)).toBe(true)
+    expect(layout.dust.length).toBeGreaterThanOrEqual(3000)
+    expect(layout.dust.length).toBeLessThanOrEqual(7000)
+    expect(layout.planets.every(planet => planet.size >= 0.9 && planet.size <= 2.1)).toBe(true)
   })
 
   it('flies the camera to a system sun or a single star', () => {
