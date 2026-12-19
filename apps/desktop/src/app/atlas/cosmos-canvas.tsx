@@ -151,11 +151,13 @@ function buildGalaxyBackground(width: number, height: number, dpr: number, rim: 
   ctx.fillRect(0, 0, width, height)
 
   // Multi-layer Milky Way haze: cold graphite, deep indigo, dusty gold.
+  ctx.save()
+  ctx.globalCompositeOperation = 'screen'
   const bands: Array<[number, number, number, number, string, number]> = [
-    [0.45, 0.42, 0.72, -0.42, '48, 68, 98', 0.46],
-    [0.2, 0.8, 0.6, -0.36, '37, 42, 86', 0.42],
-    [0.8, 0.26, 0.56, -0.46, '128, 104, 62', 0.34],
-    [0.58, 0.86, 0.52, -0.34, '92, 74, 52', 0.28]
+    [0.45, 0.42, 0.72, -0.42, '72, 102, 154', 0.72],
+    [0.2, 0.8, 0.6, -0.36, '52, 60, 128', 0.65],
+    [0.8, 0.26, 0.56, -0.46, '172, 134, 78', 0.55],
+    [0.58, 0.86, 0.52, -0.34, '118, 92, 62', 0.48]
   ]
   for (const [cx, cy, radius, angle, rgb, alpha] of bands) {
     ctx.save()
@@ -172,12 +174,12 @@ function buildGalaxyBackground(width: number, height: number, dpr: number, rim: 
   }
   // Quiet blue-grey fog across the middle, warm olive-charcoal cloud top-right.
   const layers: Array<[number, number, number, string, number]> = [
-    [0.34, 0.5, 0.56, '30, 44, 62', 0.36],
-    [0.54, 0.32, 0.46, '25, 36, 54', 0.32],
-    [0.86, 0.2, 0.42, '78, 68, 52', 0.36],
-    [0.93, 0.34, 0.3, '58, 50, 38', 0.28],
-    [0.58, 0.88, 0.55, '24, 28, 38', 0.24],
-    [0.1, 0.84, 0.36, '18, 24, 36', 0.24]
+    [0.34, 0.5, 0.56, '30, 44, 62', 0.44],
+    [0.54, 0.32, 0.46, '25, 36, 54', 0.38],
+    [0.86, 0.2, 0.42, '78, 68, 52', 0.42],
+    [0.93, 0.34, 0.3, '58, 50, 38', 0.34],
+    [0.58, 0.88, 0.55, '24, 28, 38', 0.3],
+    [0.1, 0.84, 0.36, '18, 24, 36', 0.3]
   ]
   for (const [cx, cy, radius, rgb, alpha] of layers) {
     const grad = ctx.createRadialGradient(cx * width, cy * height, 0, cx * width, cy * height, radius * Math.max(width, height))
@@ -219,6 +221,7 @@ function buildGalaxyBackground(width: number, height: number, dpr: number, rim: 
   }
 
   // Dark perimeter vignette keeps the eye inside the galaxy.
+  ctx.restore()
   const rimStrength = clamp(rim / 100, 0, 1)
   const vignette = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.3, width * 0.5, height * 0.5, Math.max(width, height) * 0.72)
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
@@ -896,6 +899,37 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
+      // Spiral systems glow softly along each arm: a dust-and-gas nebula rather
+      // than a chain of isolated points. Cheap additive sprite stamps.
+      if (sprites) {
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        for (const system of current.systems) {
+          const shape = system.spiralShape
+          if (!shape) {
+            continue
+          }
+          const dim = systemDim(system.slug)
+          const plane = { incl: 0, tiltX: shape.tiltX, tiltZ: shape.tiltZ }
+          const sprite = system.cool ? sprites.cool : sprites.warm
+          const steps = 11
+          for (let arm = 0; arm < shape.arms; arm += 1) {
+            for (let step = 0; step < steps; step += 1) {
+              const t = (step + 0.5) / steps
+              const radial = shape.maxRadius * (0.14 + 0.86 * t)
+              const angle = shape.phase + arm * (TAU / shape.arms) + radial * shape.twist
+              const local = localOrbitPoint(plane, angle, radial, 0)
+              const p = proj(system.x + local.x, system.y + local.y, system.z + local.z)
+              const radiusPx = Math.max(10, shape.maxRadius * (0.42 + 0.18 * t) * camera.base * camera.zoom * p.scale)
+              const alpha = (0.16 + 0.075 * t) * dim * (0.72 + 0.28 * Math.sin(step * 0.9 + arm))
+              ctx.globalAlpha = clamp(alpha, 0, 1)
+              ctx.drawImage(sprite, p.x - radiusPx, p.y - radiusPx, radiusPx * 2, radiusPx * 2)
+            }
+          }
+        }
+        ctx.restore()
+      }
+
       // Suns: _core is a slowly rotating geodesic wireframe; sub-cores are tiny
       // tinted wireframe/glowing hearts. Sun names are quiet mono captions.
       if (!hideSunsRef.current) {
@@ -988,11 +1022,13 @@ export function AtlasCosmosCanvas({
               labelY = Math.min(h - 8, frontY + 11)
             }
             ctx.save()
-            ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+            ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace'
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0.12em'
             ctx.textAlign = 'center'
             ctx.textBaseline = 'middle'
-            ctx.fillStyle = `rgba(232, 228, 218, ${(isHover ? 0.9 : focusCore && system.slug !== focusCore ? 0.16 : 0.55) * dim})`
+            ctx.shadowColor = 'rgba(4, 6, 10, 0.95)'
+            ctx.shadowBlur = 5
+            ctx.fillStyle = `rgba(236, 232, 222, ${(isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim})`
             ctx.fillText(system.name.toUpperCase(), point.x, labelY)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
             ctx.restore()

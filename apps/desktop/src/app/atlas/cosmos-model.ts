@@ -55,6 +55,7 @@ export interface GalaxySystem {
   rings: GalaxyRing[]
   noteIds: string[]
   spiralArms?: number
+  spiralShape?: { arms: number; maxRadius: number; phase: number; twist: number; tiltX: number; tiltZ: number }
 }
 
 export interface GalaxyDust {
@@ -550,7 +551,8 @@ export function buildGalaxy(
       extent: system.extent,
       rings,
       noteIds: system.noteIds,
-      spiralArms: system.spiral?.arms
+      spiralArms: system.spiral?.arms,
+      spiralShape: system.spiral
     })
   }
 
