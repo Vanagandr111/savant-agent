@@ -92,7 +92,7 @@ export interface BeltRenderer {
     dpr: number
     focusCore: string | null
     focusNodeActive: boolean
-    density: 'low' | 'medium' | 'high'
+    density: number
   }): void
   dispose(): void
 }
@@ -247,7 +247,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     const focusIndex = focusCore ? layout.systems.findIndex(system => system.slug === focusCore) : -1
     context.uniform1f(uniform.focusActive, focusIndex >= 0 ? 1 : 0)
     context.uniform1f(uniform.focusIndex, focusIndex >= 0 ? focusIndex : -99)
-    const fraction = density === 'low' ? 0.38 : density === 'high' ? 1 : 0.68
+    const fraction = Math.max(0.08, Math.min(1.25, density))
     context.drawArrays(context.POINTS, 0, Math.max(1, Math.floor(count * fraction)))
     context.bindVertexArray(null)
     void focusNodeActive

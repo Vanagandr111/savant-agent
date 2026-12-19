@@ -37,10 +37,20 @@ export interface CosmosHudProps {
   onToggleSettings: () => void
   quality: 'high' | 'balanced' | 'performance'
   onQualityChange: (value: 'high' | 'balanced' | 'performance') => void
-  density: 'low' | 'medium' | 'high'
-  onDensityChange: (value: 'low' | 'medium' | 'high') => void
+  starDensity: number
+  onStarDensityChange: (value: number) => void
+  rim: number
+  onRimChange: (value: number) => void
+  ringTilt: number
+  onRingTiltChange: (value: number) => void
+  glow: number
+  onGlowChange: (value: number) => void
+  linkLines: number
+  onLinkLinesChange: (value: number) => void
+  comets: boolean
+  onCometsChange: (value: boolean) => void
   hideSuns: boolean
-  onToggleHideSuns: () => void
+  onHideSunsToggle: () => void
   explorerCollapsed: boolean
   telemetry: CosmosTelemetry
   onRecentSelect?: (path: string) => void
@@ -85,10 +95,20 @@ export function CosmosHud({
   onToggleSettings,
   quality,
   onQualityChange,
-  density,
-  onDensityChange,
+  starDensity,
+  onStarDensityChange,
+  rim,
+  onRimChange,
+  ringTilt,
+  onRingTiltChange,
+  glow,
+  onGlowChange,
+  linkLines,
+  onLinkLinesChange,
+  comets,
+  onCometsChange,
   hideSuns,
-  onToggleHideSuns,
+  onHideSunsToggle,
   explorerCollapsed,
   telemetry,
   onRecentSelect
@@ -97,11 +117,6 @@ export function CosmosHud({
     high: copy.galaxyQualityHigh,
     balanced: copy.galaxyQualityBalanced,
     performance: copy.galaxyQualityPerformance
-  }
-  const densityLabel = {
-    low: copy.galaxyDensityLow,
-    medium: copy.galaxyDensityMedium,
-    high: copy.galaxyDensityHigh
   }
 
   return (
@@ -151,6 +166,49 @@ export function CosmosHud({
         </button>
         {settingsOpen && (
           <div className='atlas-cosmos-settings' role='dialog'>
+            <label className='atlas-cosmos-setting-range'>
+              <span>
+                {copy.galaxyDarkRim}
+                <em>{Math.round(rim)}%</em>
+              </span>
+              <input max={100} min={0} onChange={event => onRimChange(Number(event.target.value))} type='range' value={rim} />
+            </label>
+            <label className='atlas-cosmos-setting-range'>
+              <span>
+                {copy.galaxyRingTilt}
+                <em>{Math.round(ringTilt)}%</em>
+              </span>
+              <input max={180} min={0} onChange={event => onRingTiltChange(Number(event.target.value))} step={5} type='range' value={ringTilt} />
+            </label>
+            <label className='atlas-cosmos-setting-range'>
+              <span>
+                {copy.galaxyStarDensity}
+                <em>{Math.round(starDensity * 100)}%</em>
+              </span>
+              <input max={1.2} min={0.2} onChange={event => onStarDensityChange(Number(event.target.value))} step={0.05} type='range' value={starDensity} />
+            </label>
+            <label className='atlas-cosmos-setting-range'>
+              <span>
+                {copy.galaxyGlow}
+                <em>{Math.round(glow)}%</em>
+              </span>
+              <input max={180} min={30} onChange={event => onGlowChange(Number(event.target.value))} step={5} type='range' value={glow} />
+            </label>
+            <label className='atlas-cosmos-setting-range'>
+              <span>
+                {copy.galaxyLinkLines}
+                <em>{Math.round(linkLines)}%</em>
+              </span>
+              <input max={100} min={0} onChange={event => onLinkLinesChange(Number(event.target.value))} type='range' value={linkLines} />
+            </label>
+            <label className='atlas-cosmos-setting-check'>
+              <input checked={comets} onChange={event => onCometsChange(event.target.checked)} type='checkbox' />
+              <span>{copy.galaxyComets}</span>
+            </label>
+            <label className='atlas-cosmos-setting-check'>
+              <input checked={hideSuns} onChange={onHideSunsToggle} type='checkbox' />
+              <span>{copy.galaxyHideSuns}</span>
+            </label>
             <label>
               <span>{copy.galaxyQuality}</span>
               <select value={quality} onChange={event => onQualityChange(event.target.value as typeof quality)}>
@@ -158,18 +216,6 @@ export function CosmosHud({
                 <option value='balanced'>{qualityLabel.balanced}</option>
                 <option value='performance'>{qualityLabel.performance}</option>
               </select>
-            </label>
-            <label>
-              <span>{copy.galaxyDensity}</span>
-              <select value={density} onChange={event => onDensityChange(event.target.value as typeof density)}>
-                <option value='low'>{densityLabel.low}</option>
-                <option value='medium'>{densityLabel.medium}</option>
-                <option value='high'>{densityLabel.high}</option>
-              </select>
-            </label>
-            <label className='atlas-cosmos-setting-check'>
-              <input checked={hideSuns} onChange={onToggleHideSuns} type='checkbox' />
-              <span>{copy.galaxyHideSuns}</span>
             </label>
           </div>
         )}

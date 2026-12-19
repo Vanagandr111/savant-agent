@@ -107,7 +107,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
             {controller.mode === 'edit' ? copy.preview : copy.edit}
           </button>
           <button
-            className='atlas-card-action'
+            className='atlas-card-action is-primary'
             disabled={!note}
             onClick={() => note && onOpenTab(note.path)}
             type='button'

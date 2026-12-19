@@ -259,6 +259,12 @@ export const en: Translations = {
     galaxyDensityLow: 'Low',
     galaxyDensityMedium: 'Medium',
     galaxyDensityHigh: 'High',
+    galaxyDarkRim: 'Dark rim',
+    galaxyRingTilt: 'Ring tilt',
+    galaxyStarDensity: 'Star density',
+    galaxyGlow: 'Glow',
+    galaxyLinkLines: 'Link lines',
+    galaxyComets: 'Comets',
     galaxyHideSuns: 'Hide suns',
     galaxyOpenShort: 'Open ↗'
   },

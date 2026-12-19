@@ -245,6 +245,12 @@ export const ruOverrides = {
     galaxyDensityLow: 'Мало',
     galaxyDensityMedium: 'Средне',
     galaxyDensityHigh: 'Много',
+    galaxyDarkRim: 'Тёмная рамка',
+    galaxyRingTilt: 'Наклон орбит',
+    galaxyStarDensity: 'Плотность звёзд',
+    galaxyGlow: 'Свечение',
+    galaxyLinkLines: 'Линии орбит',
+    galaxyComets: 'Кометы',
     galaxyHideSuns: 'Скрыть ядра',
     galaxyOpenShort: 'Открыть ↗'
   },

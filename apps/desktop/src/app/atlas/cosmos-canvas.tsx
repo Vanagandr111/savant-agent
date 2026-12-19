@@ -78,7 +78,6 @@ type HitTarget =
   | { kind: 'sun'; system: GalaxySystem; x: number; y: number; radius: number }
 
 type Quality = 'high' | 'balanced' | 'performance'
-type Density = 'low' | 'medium' | 'high'
 
 const WARM = '#d8c79a'
 const COOL = '#9fb2c8'
@@ -131,7 +130,7 @@ function buildGlowSprite(rgb: string, size = 64): HTMLCanvasElement {
   return canvas
 }
 
-function buildGalaxyBackground(width: number, height: number, dpr: number): HTMLCanvasElement {
+function buildGalaxyBackground(width: number, height: number, dpr: number, rim: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(width * dpr))
   canvas.height = Math.max(1, Math.round(height * dpr))
@@ -151,14 +150,34 @@ function buildGalaxyBackground(width: number, height: number, dpr: number): HTML
   ctx.fillStyle = base
   ctx.fillRect(0, 0, width, height)
 
+  // Multi-layer Milky Way haze: cold graphite, deep indigo, dusty gold.
+  const bands: Array<[number, number, number, number, string, number]> = [
+    [0.45, 0.42, 0.72, -0.42, '48, 68, 98', 0.46],
+    [0.2, 0.8, 0.6, -0.36, '37, 42, 86', 0.42],
+    [0.8, 0.26, 0.56, -0.46, '128, 104, 62', 0.34],
+    [0.58, 0.86, 0.52, -0.34, '92, 74, 52', 0.28]
+  ]
+  for (const [cx, cy, radius, angle, rgb, alpha] of bands) {
+    ctx.save()
+    ctx.translate(cx * width, cy * height)
+    ctx.rotate(angle)
+    ctx.scale(1.5, 0.62)
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * Math.max(width, height))
+    grad.addColorStop(0, `rgba(${rgb}, ${alpha})`)
+    grad.addColorStop(0.48, `rgba(${rgb}, ${alpha * 0.46})`)
+    grad.addColorStop(1, `rgba(${rgb}, 0)`)
+    ctx.fillStyle = grad
+    ctx.fillRect(-radius * Math.max(width, height), -radius * Math.max(width, height), radius * Math.max(width, height) * 2, radius * Math.max(width, height) * 2)
+    ctx.restore()
+  }
   // Quiet blue-grey fog across the middle, warm olive-charcoal cloud top-right.
   const layers: Array<[number, number, number, string, number]> = [
-    [0.34, 0.5, 0.56, '20, 31, 44', 0.24],
-    [0.54, 0.32, 0.46, '17, 26, 38', 0.2],
-    [0.86, 0.2, 0.42, '58, 53, 42', 0.24],
-    [0.93, 0.34, 0.3, '42, 37, 29', 0.18],
-    [0.58, 0.88, 0.55, '16, 20, 26', 0.16],
-    [0.1, 0.84, 0.36, '12, 17, 24', 0.16]
+    [0.34, 0.5, 0.56, '30, 44, 62', 0.36],
+    [0.54, 0.32, 0.46, '25, 36, 54', 0.32],
+    [0.86, 0.2, 0.42, '78, 68, 52', 0.36],
+    [0.93, 0.34, 0.3, '58, 50, 38', 0.28],
+    [0.58, 0.88, 0.55, '24, 28, 38', 0.24],
+    [0.1, 0.84, 0.36, '18, 24, 36', 0.24]
   ]
   for (const [cx, cy, radius, rgb, alpha] of layers) {
     const grad = ctx.createRadialGradient(cx * width, cy * height, 0, cx * width, cy * height, radius * Math.max(width, height))
@@ -200,9 +219,10 @@ function buildGalaxyBackground(width: number, height: number, dpr: number): HTML
   }
 
   // Dark perimeter vignette keeps the eye inside the galaxy.
+  const rimStrength = clamp(rim / 100, 0, 1)
   const vignette = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.3, width * 0.5, height * 0.5, Math.max(width, height) * 0.72)
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
-  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.7)')
+  vignette.addColorStop(1, `rgba(0, 0, 0, ${0.18 + rimStrength * 0.66})`)
   ctx.fillStyle = vignette
   ctx.fillRect(0, 0, width, height)
   return canvas
@@ -256,10 +276,6 @@ export function AtlasCosmosCanvas({
   const backgroundRef = useRef<HTMLCanvasElement | null>(null)
   const spritesRef = useRef<{ warm: HTMLCanvasElement; cool: HTMLCanvasElement } | null>(null)
   const hitsRef = useRef<HitTarget[]>([])
-  const layout = useMemo(() => buildGalaxy(nodes, edges, cores), [nodes, edges, cores])
-  const layoutRef = useRef(layout)
-  layoutRef.current = layout
-
   const [size, setSize] = useState<Size>({ w: 0, h: 0 })
   const sizeRef = useRef<Size>({ w: 0, h: 0 })
   const [query, setQuery] = useState('')
@@ -269,12 +285,21 @@ export function AtlasCosmosCanvas({
   const [hudVisible, setHudVisible] = useState(true)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [quality, setQuality] = useState<Quality>('balanced')
-  const [density, setDensity] = useState<Density>('medium')
+  const [starDensity, setStarDensity] = useState(0.75)
+  const [rim, setRim] = useState(70)
+  const [ringTilt, setRingTilt] = useState(100)
+  const [glow, setGlow] = useState(100)
+  const [linkLines, setLinkLines] = useState(60)
+  const [comets, setComets] = useState(true)
   const [hideSuns, setHideSuns] = useState(false)
   const [focusedCore, setFocusedCore] = useState<string | null>(null)
   const [recent, setRecent] = useState<CosmosRecentItem[]>([])
   const [sparkline, setSparkline] = useState<number[]>(() => Array.from({ length: 12 }, () => 0))
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+
+  const layout = useMemo(() => buildGalaxy(nodes, edges, cores, { ringTilt: ringTilt / 100 }), [nodes, edges, cores, ringTilt])
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
 
   const selectedIdRef = useRef<string | null>(selectedId)
   selectedIdRef.current = selectedId
@@ -289,11 +314,19 @@ export function AtlasCosmosCanvas({
   tourRef.current = tour
   const hideSunsRef = useRef(hideSuns)
   hideSunsRef.current = hideSuns
-  const densityRef = useRef(density)
-  densityRef.current = density
+  const starDensityRef = useRef(starDensity)
+  starDensityRef.current = starDensity
+  const glowRef = useRef(glow)
+  glowRef.current = glow
+  const linkLinesRef = useRef(linkLines)
+  linkLinesRef.current = linkLines
+  const cometsRef = useRef(comets)
+  cometsRef.current = comets
   const qualityRef = useRef(quality)
   qualityRef.current = quality
   const matchedIdsRef = useRef<Set<string>>(new Set())
+  const cometViewsRef = useRef<Array<{ sx: number; sy: number; sz: number; vx: number; vy: number; vz: number; born: number; life: number }>>([])
+  const nextCometAtRef = useRef(0)
 
   const matchedIds = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -420,8 +453,8 @@ export function AtlasCosmosCanvas({
     if (size.w <= 0 || size.h <= 0) {
       return
     }
-    backgroundRef.current = buildGalaxyBackground(size.w, size.h, dprFor(quality))
-  }, [size.w, size.h, quality])
+    backgroundRef.current = buildGalaxyBackground(size.w, size.h, dprFor(quality), rim)
+  }, [size.w, size.h, quality, rim])
 
   // Recent edits + activity sparkline from the existing Atlas logs.
   const coresKey = cores.map(core => core.slug).join('|')
@@ -625,11 +658,11 @@ export function AtlasCosmosCanvas({
           dpr,
           focusCore,
           focusNodeActive: Boolean(focusNodeId),
-          density: densityRef.current
+          density: starDensityRef.current
         })
       } else {
         // Canvas 2D fallback for environments without WebGL2.
-        const dustFraction = densityRef.current === 'low' ? 0.38 : densityRef.current === 'high' ? 1 : 0.68
+        const dustFraction = clamp(starDensityRef.current, 0.1, 1.2)
         const dustCount = Math.ceil(current.dust.length * dustFraction)
         const dustStep = current.dust.length / Math.max(1, dustCount)
         ctx.save()
@@ -650,12 +683,13 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
-      // Thin local orbits and a whisper of the galactic orbit around the main sun.
-      if (showOrbitsRef.current) {
+      // Thin local orbits: whisper-thin 3D-tilted guide rings controlled by Link Lines.
+      const orbitBase = 0.0065 * linkLinesRef.current
+      if (showOrbitsRef.current && orbitBase > 0.0005) {
         ctx.save()
         for (const system of current.systems) {
           const dim = systemDim(system.slug)
-          if (!system.isMain) {
+          if (!system.isMain && !system.spiralArms) {
             const galaxyRadius = Math.hypot(system.x, system.z)
             ctx.beginPath()
             for (let step = 0; step <= 72; step += 1) {
@@ -664,8 +698,8 @@ export function AtlasCosmosCanvas({
               if (step === 0) ctx.moveTo(point.x, point.y)
               else ctx.lineTo(point.x, point.y)
             }
-            ctx.strokeStyle = rgba(WARM, 0.028 * dim)
-            ctx.lineWidth = 0.6
+            ctx.strokeStyle = rgba(WARM, orbitBase * 0.45 * dim)
+            ctx.lineWidth = 0.55
             ctx.stroke()
           }
           for (const ring of system.rings) {
@@ -677,24 +711,85 @@ export function AtlasCosmosCanvas({
               if (step === 0) ctx.moveTo(point.x, point.y)
               else ctx.lineTo(point.x, point.y)
             }
-            ctx.strokeStyle = rgba(system.isMain ? WARM : system.tint, (ring.ambient ? 0.05 : 0.16) * dim * (focusCore === system.slug ? 1.55 : 1))
-            ctx.lineWidth = 0.7
+            ctx.strokeStyle = rgba(
+              system.isMain ? WARM : system.tint,
+              (ring.ambient ? orbitBase * 0.45 : orbitBase) * dim * (focusCore === system.slug ? 1.5 : 1)
+            )
+            ctx.lineWidth = 0.6
             ctx.stroke()
           }
         }
         ctx.restore()
       }
+      // Comets: rare tangent flybys, disabled for reduced motion and Low quality.
+      if (cometsRef.current && !reducedRef.current && qualityRef.current !== 'performance') {
+        if (now >= nextCometAtRef.current) {
+          nextCometAtRef.current = now + 8000 + Math.random() * 10000
+          const angle = Math.random() * TAU
+          const depth = (Math.random() - 0.5) * current.maxExtent * 1.4
+          const span = current.maxExtent * 1.35
+          const tx = Math.cos(angle + 1.2) * span
+          const tz = Math.sin(angle + 1.2) * span
+          cometViewsRef.current.push({
+            sx: Math.cos(angle) * span - tx,
+            sy: (Math.random() - 0.5) * current.maxExtent * 0.7,
+            sz: Math.sin(angle) * span - tz + depth * 0.2,
+            vx: tx * 2,
+            vy: (Math.random() - 0.5) * current.maxExtent * 0.45,
+            vz: tz * 2,
+            born: now,
+            life: 4200 + Math.random() * 2600
+          })
+          if (cometViewsRef.current.length > 2) {
+            cometViewsRef.current.shift()
+          }
+        }
+        const glowScale = glowRef.current / 100
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        cometViewsRef.current = cometViewsRef.current.filter(comet => now - comet.born < comet.life)
+        for (const comet of cometViewsRef.current) {
+          const t = (now - comet.born) / comet.life
+          const fade = Math.sin(Math.PI * clamp(t, 0, 1))
+          const px = comet.sx + comet.vx * t
+          const py = comet.sy + comet.vy * t
+          const pz = comet.sz + comet.vz * t
+          const head = proj(px, py, pz)
+          const tailT = clamp(t - 0.12, 0, 1)
+          const tail = proj(comet.sx + comet.vx * tailT, comet.sy + comet.vy * tailT, comet.sz + comet.vz * tailT)
+          const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y)
+          grad.addColorStop(0, 'rgba(180, 205, 230, 0)')
+          grad.addColorStop(0.72, `rgba(205, 222, 240, ${0.16 * fade * glowScale})`)
+          grad.addColorStop(1, `rgba(255, 244, 212, ${0.58 * fade * glowScale})`)
+          ctx.strokeStyle = grad
+          ctx.lineWidth = 1.1
+          ctx.beginPath()
+          ctx.moveTo(tail.x, tail.y)
+          ctx.lineTo(head.x, head.y)
+          ctx.stroke()
+          const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 4.5)
+          halo.addColorStop(0, `rgba(255, 250, 230, ${0.9 * fade})`)
+          halo.addColorStop(0.3, `rgba(220, 232, 245, ${0.4 * fade})`)
+          halo.addColorStop(1, 'rgba(220, 232, 245, 0)')
+          ctx.fillStyle = halo
+          ctx.beginPath()
+          ctx.arc(head.x, head.y, 4.5, 0, TAU)
+          ctx.fill()
+        }
+        ctx.restore()
+      }
 
       // Cross-core bridge arcs: soft at rest, lifted into view on sun/node hover.
+      const quietBridgeScale = Math.min(1, 110 / Math.max(1, current.bridges.length))
       const bridgeAlpha = (bridge: GalaxyBridge): number => {
         if (bridge.kind === 'spine') {
           const highlighted = hoverSun === bridge.toSystem || focusCore === bridge.toSystem
-          return highlighted ? 0.26 : 0.055
+          return highlighted ? 0.26 : 0.045
         }
         const highlighted =
           (focusNodeId && (bridge.sourceId === focusNodeId || bridge.targetId === focusNodeId)) ||
           (hoverSun && (bridge.fromSystem === hoverSun || bridge.toSystem === hoverSun))
-        return highlighted ? 0.2 : 0.05
+        return highlighted ? 0.2 : 0.05 * quietBridgeScale
       }
       ctx.save()
       for (const bridge of current.bridges) {
@@ -742,7 +837,7 @@ export function AtlasCosmosCanvas({
         const isFocus = planet.node.id === focusNodeId
         const isSelected = planet.node.id === selectedIdRef.current
         const alpha = depthNormAlpha(depthNorm) * dim * focusDim * neighborBright
-        const coreRadius = clamp(planet.size * (0.86 + 0.28 * depthNorm), 1.6, 3.8)
+        const coreRadius = clamp(planet.size * (0.86 + 0.28 * depthNorm), 1.1, 2.6)
         return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected }
       })
       const nodeProjection = new Map<string, ProjectedPoint>()
@@ -789,13 +884,14 @@ export function AtlasCosmosCanvas({
       }
 
       const sprites = spritesRef.current
+      const glowScale = clamp(glowRef.current / 100, 0.2, 2.2)
       const drawGlow = (sprite: HTMLCanvasElement | undefined, x: number, y: number, radius: number, alpha: number) => {
         if (!sprite || alpha <= 0.005 || radius <= 0.5) {
           return
         }
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
-        ctx.globalAlpha = clamp(alpha, 0, 1)
+        ctx.globalAlpha = clamp(alpha * glowScale, 0, 1)
         ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2)
         ctx.restore()
       }
@@ -813,14 +909,14 @@ export function AtlasCosmosCanvas({
             const coreRadius = radius * (system.isMain ? 1.15 : 1.55)
             const core = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, coreRadius)
             if (system.isMain) {
-              core.addColorStop(0, `rgba(255, 249, 232, ${0.52 * dim})`)
-              core.addColorStop(0.3, `rgba(237, 234, 226, ${0.24 * dim})`)
-              core.addColorStop(0.65, `rgba(237, 234, 226, ${0.07 * dim})`)
+              core.addColorStop(0, `rgba(255, 249, 232, ${clamp(0.52 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.3, `rgba(237, 234, 226, ${clamp(0.24 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.65, `rgba(237, 234, 226, ${clamp(0.07 * dim * glowScale, 0, 1)})`)
               core.addColorStop(1, 'rgba(237, 234, 226, 0)')
             } else {
-              core.addColorStop(0, `rgba(255, 250, 238, ${(isHover ? 0.98 : 0.88) * dim})`)
-              core.addColorStop(0.24, rgba(system.tint, (isHover ? 0.78 : 0.64) * dim))
-              core.addColorStop(0.55, rgba(system.tint, 0.22 * dim))
+              core.addColorStop(0, `rgba(255, 250, 238, ${clamp((isHover ? 0.98 : 0.88) * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.24, rgba(system.tint, clamp((isHover ? 0.78 : 0.64) * dim * glowScale, 0, 1)))
+              core.addColorStop(0.55, rgba(system.tint, clamp(0.22 * dim * glowScale, 0, 1)))
               core.addColorStop(1, rgba(system.tint, 0))
             }
             ctx.save()
@@ -864,8 +960,8 @@ export function AtlasCosmosCanvas({
           if (showNamesRef.current) {
             const outerRing = system.rings.reduce<GalaxyRing | null>((outer, ring) => (!outer || ring.radius > outer.radius ? ring : outer), null)
             let labelY = point.y + radius + 14
+            let frontY = Number.NEGATIVE_INFINITY
             if (outerRing) {
-              let frontY = Number.NEGATIVE_INFINITY
               for (let step = 0; step < 64; step += 1) {
                 const angle = (step / 64) * TAU
                 const local = localOrbitPoint(outerRing, angle, outerRing.radius)
@@ -874,9 +970,22 @@ export function AtlasCosmosCanvas({
                   frontY = sample.y
                 }
               }
-              if (Number.isFinite(frontY)) {
-                labelY = Math.min(h - 8, frontY + 11)
+            } else if (system.spiralArms && system.extent > 0) {
+              const labelRadius = system.extent * 0.72
+              for (let step = 0; step < 48; step += 1) {
+                const angle = (step / 48) * TAU
+                const sample = proj(
+                  system.x + Math.cos(angle) * labelRadius,
+                  system.y,
+                  system.z + Math.sin(angle) * labelRadius
+                )
+                if (sample.y > frontY) {
+                  frontY = sample.y
+                }
               }
+            }
+            if (Number.isFinite(frontY)) {
+              labelY = Math.min(h - 8, frontY + 11)
             }
             ctx.save()
             ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace'
@@ -1155,28 +1264,38 @@ export function AtlasCosmosCanvas({
       </div>
       {hudVisible ? (
         <CosmosHud
+          comets={comets}
           copy={copy}
-          density={density}
           explorerCollapsed={explorerCollapsed}
           hideSuns={hideSuns}
+          linkLines={linkLines}
           matchCount={matchedIds.size}
-          onDensityChange={setDensity}
-          onQualityChange={setQuality}
+          onCometsChange={setComets}
+          onGlowChange={setGlow}
+          onHideSunsToggle={() => setHideSuns(value => !value)}
+          onLinkLinesChange={setLinkLines}
           onQueryChange={setQuery}
           onRecentSelect={handleRecentSelect}
+          onRimChange={setRim}
+          onRingTiltChange={setRingTilt}
           onSearchKeyDown={handleSearchKeyDown}
-          onToggleHideSuns={() => setHideSuns(value => !value)}
+          onStarDensityChange={setStarDensity}
           onToggleHud={() => setHudVisible(false)}
           onToggleNames={() => setShowNames(value => !value)}
           onToggleOrbits={() => setShowOrbits(value => !value)}
           onToggleSettings={() => setSettingsOpen(value => !value)}
           onToggleTour={() => setTour(value => !value)}
+          onQualityChange={setQuality}
           quality={quality}
           query={query}
+          rim={rim}
+          ringTilt={ringTilt}
           searchInputRef={searchInputRef}
           settingsOpen={settingsOpen}
           showNames={showNames}
           showOrbits={showOrbits}
+          starDensity={starDensity}
+          glow={glow}
           telemetry={telemetry}
           tour={tour}
         />

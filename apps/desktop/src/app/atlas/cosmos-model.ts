@@ -23,6 +23,8 @@ export interface GalaxyRing {
   radius: number
   count: number
   incl: number
+  tiltX: number
+  tiltZ: number
   phase: number
   ambient?: boolean
 }
@@ -52,6 +54,7 @@ export interface GalaxySystem {
   extent: number
   rings: GalaxyRing[]
   noteIds: string[]
+  spiralArms?: number
 }
 
 export interface GalaxyDust {
@@ -123,7 +126,7 @@ export interface GeodesicMesh {
 
 export const COSMOS_MIN_ZOOM = 0.45
 export const COSMOS_MAX_ZOOM = 5.8
-export const COSMOS_DEFAULT_PITCH = 0.28
+export const COSMOS_DEFAULT_PITCH = 0.4
 export const COSMOS_FOCAL = 11.5
 export const IDLE_EDGE_ALPHA = 0.0
 export const FOCUS_RAY_NEAR_ALPHA = 0.65
@@ -228,15 +231,24 @@ export function buildGeodesicSphere(detail = 1): GeodesicMesh {
 
 export const GEODESIC_SPHERE = buildGeodesicSphere(1)
 
-/** A point on a tilted local orbit, relative to the system sun. */
-export function localOrbitPoint(ring: Pick<GalaxyRing, 'incl' | 'phase'>, angle: number, radius: number, localY = 0): Vec3 {
+/** A point on a 3D-tilted local orbit, relative to the system sun. */
+export function localOrbitPoint(
+  ring: Pick<GalaxyRing, 'incl'> & { tiltX?: number; tiltZ?: number },
+  angle: number,
+  radius: number,
+  localY = 0
+): Vec3 {
   const x0 = Math.cos(angle) * radius
   const z0 = Math.sin(angle) * radius
-  const ci = Math.cos(ring.incl)
-  const si = Math.sin(ring.incl)
-  const y1 = localY * ci - z0 * si
-  const z1 = localY * si + z0 * ci
-  return { x: x0, y: y1, z: z1 }
+  const tx = ring.tiltX ?? ring.incl
+  const tz = ring.tiltZ ?? 0
+  const cx = Math.cos(tx)
+  const sx = Math.sin(tx)
+  const y1 = localY * cx - z0 * sx
+  const z1 = localY * sx + z0 * cx
+  const cz = Math.cos(tz)
+  const sz = Math.sin(tz)
+  return { x: x0 * cz - y1 * sz, y: x0 * sz + y1 * cz, z: z1 }
 }
 
 function systemTint(slug: string, subIndex: number, meta: AtlasCoreMeta | undefined): string {
@@ -257,14 +269,19 @@ interface PendingRing extends GalaxyRing {
 interface PendingSystem extends Omit<GalaxySystem, 'x' | 'y' | 'z' | 'extent'> {
   rings: PendingRing[]
   extent: number
+  spiral?: { arms: number; maxRadius: number; phase: number; twist: number; tiltX: number; tiltZ: number }
 }
+
+const SPIRAL_THRESHOLD = 40
 
 /** Compose the whole multi-star galaxy for the current graph payload. */
 export function buildGalaxy(
   nodes: readonly GraphNode[],
   edges: readonly GraphEdge[],
-  cores: readonly AtlasCoreMeta[]
+  cores: readonly AtlasCoreMeta[],
+  options: { ringTilt?: number } = {}
 ): GalaxyLayout {
+  const tiltFactor = options.ringTilt ?? 1
   const byId = new Map(nodes.map(node => [node.id, node]))
   const metaBySlug = new Map(cores.map(core => [core.slug, core]))
   const noteNodes = nodes.filter(node => !node.is_core_hub && !node.unresolved)
@@ -313,41 +330,66 @@ export function buildGalaxy(
     const categories = [...new Set(sysNotes.map(node => node.category || 'notes'))].sort()
     const rings: PendingRing[] = []
     const maxPerRing = isMain ? MAX_POINTS_PER_RING_MAIN : MAX_POINTS_PER_RING_SUB
-    let ringOrder = 0
-    for (const category of categories) {
-      const members = sysNotes.filter(node => (node.category || 'notes') === category)
-      for (let start = 0; start < members.length; start += maxPerRing) {
-        const chunk = members.slice(start, start + maxPerRing)
-        const id = `${slug}:${category}:${ringOrder}`
-        const radius = (isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)
+    const useSpiral = sysNotes.length >= SPIRAL_THRESHOLD
+    if (!useSpiral) {
+      let ringOrder = 0
+      for (const category of categories) {
+        const members = sysNotes.filter(node => (node.category || 'notes') === category)
+        for (let start = 0; start < members.length; start += maxPerRing) {
+          const chunk = members.slice(start, start + maxPerRing)
+          const id = `${slug}:${category}:${ringOrder}`
+          const radius = (isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)
+          const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
+          const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
+          const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
+          const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
+          rings.push({
+            id,
+            systemSlug: slug,
+            category,
+            radius,
+            count: chunk.length,
+            incl: 0,
+            tiltX: (signX * tiltMagX * Math.PI) / 180,
+            tiltZ: (signZ * tiltMagZ * Math.PI) / 180,
+            phase: hashString(`phase:${id}`) * TAU,
+            nodes: chunk
+          })
+          ringOrder += 1
+        }
+      }
+      if (rings.length === 0) {
+        const id = `${slug}:ambient:0`
+        const tiltMagX = (8 + hashString(`tiltx:${id}`) * 12) * tiltFactor
         rings.push({
           id,
           systemSlug: slug,
-          category,
-          radius,
-          count: chunk.length,
-          incl: (hashString(`incl:${id}`) - 0.5) * 0.07,
+          category: 'ambient',
+          radius: isMain ? 1.2 : 0.62,
+          count: 0,
+          incl: 0,
+          tiltX: (tiltMagX * (hashString(`signx:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180,
+          tiltZ: ((8 + hashString(`tiltz:${id}`) * 12) * tiltFactor * (hashString(`signz:${id}`) > 0.5 ? 1 : -1) * Math.PI) / 180,
           phase: hashString(`phase:${id}`) * TAU,
-          nodes: chunk
+          ambient: true,
+          nodes: []
         })
-        ringOrder += 1
       }
     }
-    if (rings.length === 0) {
-      const id = `${slug}:ambient:0`
-      rings.push({
-        id,
-        systemSlug: slug,
-        category: 'ambient',
-        radius: isMain ? 1.2 : 0.62,
-        count: 0,
-        incl: (hashString(`incl:${id}`) - 0.5) * 0.05,
-        phase: hashString(`phase:${id}`) * TAU,
-        ambient: true,
-        nodes: []
-      })
-    }
-    const maxRing = Math.max(...rings.map(ring => ring.radius), sunRadius * 2)
+    const spiralMaxRadius = useSpiral ? 0.8 + Math.sqrt(sysNotes.length) * 0.14 : 0
+    const spiral = useSpiral
+      ? {
+          arms: sysNotes.length >= 100 ? 3 : 2,
+          maxRadius: spiralMaxRadius,
+          phase: hashString(`spiral:${slug}`) * TAU,
+          twist: 1.15 + hashString(`twist:${slug}`) * 0.35,
+          tiltX: ((10 + hashString(`spiraltx:${slug}`) * 10) * tiltFactor * Math.PI) / 180,
+          tiltZ: ((hashString(`spiraltz:${slug}`) - 0.5) * 12 * tiltFactor * Math.PI) / 180
+        }
+      : undefined
+    const maxRing = useSpiral
+      ? spiralMaxRadius
+      : Math.max(...rings.map(ring => ring.radius), sunRadius * 2)
     const extent = maxRing * 1.13 + 0.38
     pending.push({
       slug,
@@ -358,7 +400,8 @@ export function buildGalaxy(
       sunRadius,
       rings,
       noteIds: sysNotes.map(node => node.id),
-      extent
+      extent,
+      spiral
     })
   }
 
@@ -386,7 +429,11 @@ export function buildGalaxy(
       distance += 0.55
       angle += 0.09
     }
-    const position = { x: Math.cos(angle) * distance, y: 0, z: Math.sin(angle) * distance }
+    const position = {
+      x: Math.cos(angle) * distance,
+      y: (hashString(`elevation:${system.slug}`) - 0.5) * 0.7,
+      z: Math.sin(angle) * distance
+    }
     systemPositions.set(system.slug, position)
     placed.push({ x: position.x, z: position.z, extent: system.extent })
   }
@@ -394,6 +441,11 @@ export function buildGalaxy(
   const planets: GalaxyPlanet[] = []
   const dust: GalaxyDust[] = []
   const ringDustWeights: Array<{ system: PendingSystem; ring: PendingRing; weight: number }> = []
+  const spiralDustWeights: Array<{
+    system: PendingSystem
+    spiral: NonNullable<PendingSystem['spiral']>
+    weight: number
+  }> = []
   const rand = seeded(0x7a11e57)
   const planetByNodeId = new Map<string, GalaxyPlanet>()
   const systemByNodeId = new Map<string, string>()
@@ -409,6 +461,8 @@ export function buildGalaxy(
         radius: ring.radius,
         count: ring.count,
         incl: ring.incl,
+        tiltX: ring.tiltX,
+        tiltZ: ring.tiltZ,
         phase: ring.phase,
         ambient: ring.ambient
       })
@@ -424,7 +478,7 @@ export function buildGalaxy(
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const size = 1.6 + 2.2 * normalized
+        const size = 1.1 + 1.5 * normalized
         const planet: GalaxyPlanet = {
           node,
           systemSlug: system.slug,
@@ -440,6 +494,40 @@ export function buildGalaxy(
         planetByNodeId.set(node.id, planet)
         systemByNodeId.set(node.id, system.slug)
       })
+    }
+    if (system.spiral) {
+      const spiral = system.spiral
+      const plane = { incl: 0, tiltX: spiral.tiltX, tiltZ: spiral.tiltZ }
+      const members = system.noteIds.map(id => byId.get(id)).filter((node): node is GraphNode => Boolean(node))
+      members.forEach((node, index) => {
+        const t = (index + 0.5) / Math.max(1, members.length)
+        const radial = spiral.maxRadius * (0.1 + 0.9 * Math.pow(t, 0.72))
+        const arm = index % spiral.arms
+        const scatter = gaussian(rand) * (0.09 + 0.08 * t)
+        const angle = spiral.phase + arm * (TAU / spiral.arms) + radial * spiral.twist + scatter
+        const localRadial = radial * (1 + gaussian(rand) * 0.06)
+        const localY = gaussian(rand) * (0.035 + radial * 0.055)
+        const local = localOrbitPoint(plane, angle, localRadial, localY)
+        const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
+        const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
+        const normalized = Math.min(1, weight / Math.log1p(16))
+        const size = 1.1 + 1.5 * normalized
+        const planet: GalaxyPlanet = {
+          node,
+          systemSlug: system.slug,
+          ringId: `${system.slug}:spiral:${arm}`,
+          x: position.x + local.x,
+          y: position.y + local.y,
+          z: position.z + local.z,
+          size,
+          tint: system.tint,
+          angle
+        }
+        planets.push(planet)
+        planetByNodeId.set(node.id, planet)
+        systemByNodeId.set(node.id, system.slug)
+      })
+      spiralDustWeights.push({ system, spiral, weight: Math.max(8, members.length * 1.35) })
     }
     for (const noteId of system.noteIds) {
       systemByNodeId.set(noteId, system.slug)
@@ -461,14 +549,19 @@ export function buildGalaxy(
       sunRadius: system.sunRadius,
       extent: system.extent,
       rings,
-      noteIds: system.noteIds
+      noteIds: system.noteIds,
+      spiralArms: system.spiral?.arms
     })
   }
 
-  // Dust sparkles: Gaussian scatter around every ring, ~2100 total.
-  const totalWeight = ringDustWeights.reduce((sum, item) => sum + item.weight, 0) || 1
+  // Dust sparkles: Gaussian scatter around every ring or along spiral arms.
+  // Dust budget grows with large documentation graphs without flooding small vaults.
+  const dustBudget = Math.min(6500, Math.max(DUST_TOTAL, noteNodes.length * 12))
+  const totalWeight =
+    ringDustWeights.reduce((sum, item) => sum + item.weight, 0) +
+      spiralDustWeights.reduce((sum, item) => sum + item.weight, 0) || 1
   for (const item of ringDustWeights) {
-    const count = Math.max(12, Math.round((DUST_TOTAL * item.weight) / totalWeight))
+    const count = Math.max(12, Math.round((dustBudget * item.weight) / totalWeight))
     const sun = systemPositions.get(item.system.slug) ?? { x: 0, y: 0, z: 0 }
     const sigma = 0.025 + item.ring.radius * 0.032
     for (let index = 0; index < count; index += 1) {
@@ -476,6 +569,32 @@ export function buildGalaxy(
       const angle = rand() * TAU
       const localY = gaussian(rand) * (0.032 + item.ring.radius * 0.04)
       const local = localOrbitPoint(item.ring, angle, radius, localY)
+      dust.push({
+        x: sun.x + local.x,
+        y: sun.y + local.y,
+        z: sun.z + local.z,
+        size: 0.62 + rand() * 0.88,
+        alpha: 0.08 + rand() * 0.37,
+        cool: item.system.cool ? rand() > 0.4 : rand() > 0.86,
+        systemSlug: item.system.slug
+      })
+    }
+  }
+  for (const item of spiralDustWeights) {
+    const count = Math.max(12, Math.round((dustBudget * item.weight) / totalWeight))
+    const sun = systemPositions.get(item.system.slug) ?? { x: 0, y: 0, z: 0 }
+    const plane = { incl: 0, tiltX: item.spiral.tiltX, tiltZ: item.spiral.tiltZ }
+    for (let index = 0; index < count; index += 1) {
+      const radial = item.spiral.maxRadius * (0.06 + 0.94 * Math.pow(rand(), 0.62))
+      const arm = Math.floor(rand() * item.spiral.arms)
+      const angle =
+        item.spiral.phase +
+        arm * (TAU / item.spiral.arms) +
+        radial * item.spiral.twist +
+        gaussian(rand) * 0.16
+      const localRadial = radial * (1 + gaussian(rand) * 0.06)
+      const localY = gaussian(rand) * (0.025 + radial * 0.05)
+      const local = localOrbitPoint(plane, angle, localRadial, localY)
       dust.push({
         x: sun.x + local.x,
         y: sun.y + local.y,

@@ -212,6 +212,12 @@ export interface AtlasTranslations {
   galaxyDensityLow: string
   galaxyDensityMedium: string
   galaxyDensityHigh: string
+  galaxyDarkRim: string
+  galaxyRingTilt: string
+  galaxyStarDensity: string
+  galaxyGlow: string
+  galaxyLinkLines: string
+  galaxyComets: string
   galaxyHideSuns: string
   galaxyOpenShort: string
 }
