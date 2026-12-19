@@ -13,7 +13,24 @@ from typing import Any, Callable, Optional
 
 from atlas.vault import AtlasVault, core_of_path
 
-_GUIDE_TASKS_FALLBACK = ("Core registry and matching notes are below. Use only this context.")
+
+class GuideError(RuntimeError):
+    """The guide must answer through the real auxiliary model, never a stub."""
+
+
+_CONVERSATIONAL_RE = re.compile(
+    r"^\s*(привет|здравствуй|здравствуйте|хай|добрый|hi|hello|hey)\b"
+    r"|как ты работаешь|чем (ты )?можешь помочь|что умеешь|кто ты|расскажи о себе"
+    r"|какие (тут|здесь|есть) команды|что такое атлас знаний|\bhelp\b|помощь",
+    re.IGNORECASE,
+)
+
+
+def is_conversational_query(query: str) -> bool:
+    text = str(query or "").strip()
+    if not text:
+        return False
+    return bool(_CONVERSATIONAL_RE.search(text))
 
 
 def call_aux_model(system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
@@ -65,13 +82,15 @@ def _title_matches(meta: list[dict[str, Any]], query: str, limit: int = 8) -> li
 
 
 def _search(vault: AtlasVault, query: str, active_core: Optional[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from atlas.index import expand_search_query
+
     cores = _cores(vault)
     meta = vault.index.all_note_meta()
     try:
         fts = vault.index.search_hybrid(query, active_core=active_core, limit=8)
     except Exception:
         fts = []
-    title_hits = _title_matches(meta, query, limit=8)
+    title_hits = _title_matches(meta, expand_search_query(query), limit=8)
     seen: set[str] = set()
     merged: list[dict[str, Any]] = []
     for item in [*fts, *title_hits]:
@@ -191,13 +210,22 @@ def guide_answer(
             "references": [],
         }
     vault.index.ensure_current()
-    hits, cores = _search(vault, text, active_core)
+    from atlas.aux_route import describe_atlas_aux_route
+    from atlas.index import expand_search_query
+
+    conversational = is_conversational_query(text)
+    hits: list[dict[str, Any]] = []
+    nav_focus: Optional[dict[str, Any]] = None
+    if not conversational:
+        hits, _ = _search(vault, text, active_core)
+    cores = _cores(vault)
     all_meta = vault.index.all_note_meta()
     meta_by_path = {str(item["path"]): item for item in all_meta}
     title_to_path = {str(item.get("title") or "").lower(): str(item["path"]) for item in all_meta if item.get("title")}
     core_lookup = {str(core["slug"]).lower(): str(core["slug"]) for core in cores}
     core_lookup.update({str(core["name"]).lower(): str(core["slug"]) for core in cores})
-    nav_focus = _navigation_focus(vault, text, hits, cores, meta_by_path)
+    if not conversational:
+        nav_focus = _navigation_focus(vault, text, hits, cores, meta_by_path)
     concise_history = []
     for item in (history or [])[-6:]:
         if isinstance(item, dict) and item.get("content"):
@@ -212,60 +240,61 @@ def guide_answer(
         }
         for item in hits
     ]
+    expanded_query = expand_search_query(text)
+    note_count = sum(int(core.get("notes") or 0) for core in cores)
     system_prompt = (
-        "You are the Savant Atlas Librarian and AI guide. Answer using ONLY the provided Atlas search hits and core registry. "
-        "Be concise. If the user asks to show/open a core or note, set focus accordingly. "
+        "You are the Savant Atlas Librarian and AI guide inside the knowledge Atlas. "
+        "Mode 'conversation' means the user greets you or asks about your capabilities, the Atlas itself or its commands: "
+        "answer naturally and concisely in the user's language using the core registry, note count and command list; "
+        "do NOT force note search, do NOT invent note cards, and return focus type 'none' with empty highlights/references. "
+        "Mode 'search' means the user asks a knowledge or navigation question: use the provided Atlas search hits as evidence, "
+        "synthesize a clear answer in the user's language, cite relevant note titles, and set focus to the requested node/core "
+        "when the user asks to show/open/go to something. If a suggested_focus is present, prefer it for navigation. "
+        "Use the recent history for follow-up questions. Never mention hidden context or raw prompt internals. "
         "Return ONLY strict JSON: {\"answer\": string, \"focus\": {\"type\": \"node\"|\"core\"|\"none\", \"path\": string, \"core\": string}, "
         "\"highlights\": [path strings], \"references\": [{\"path\": string, \"title\": string, \"core\": string}]}. "
-        "All paths must come from the hits. Use focus type none when no single target is requested."
+        "All paths must come from the hits (or be empty)."
     )
     user_prompt = json.dumps(
         {
+            "mode": "conversation" if conversational else "search",
             "query": text,
+            "expanded_query": expanded_query,
             "history": concise_history,
             "active_core": active_core or "",
             "active_path": active_path or "",
             "cores": cores,
+            "note_count": note_count,
+            "commands": [
+                "/atlas scan — сканировать проект",
+                "/atlas ingest — компиляция новых знаний",
+                "/atlas lint — ревизия графа",
+                "/atlas evolve — самосовершенствование и self-heal",
+                "/atlas pending — предложения правок",
+                "/atlas status — состояние базы и задачи Библиотекаря",
+            ],
             "hits": context_hits,
+            "suggested_focus": nav_focus,
         },
         ensure_ascii=False,
     )
-    parsed: Any = None
-    error: Optional[str] = None
-    if nav_focus and nav_focus["type"] == "core":
-        parsed = {
-            "answer": f"Открываю ядро {next((c['name'] for c in cores if c['slug'] == nav_focus['core']), nav_focus['core'])}.",
-            "focus": nav_focus,
-            "highlights": [],
-            "references": [],
-        }
-    elif context_hits or nav_focus:
-        try:
-            if aux_call is None:
-                raw = call_aux_model(system_prompt, user_prompt, max_tokens=900, timeout=60.0)
-            else:
-                raw = aux_call(system_prompt, user_prompt, max_tokens=900, timeout=60.0)
-            parsed = _parse_json(raw)
-        except Exception as exc:  # model unavailable -> deterministic fallback
-            error = str(exc)
+    try:
+        if aux_call is None:
+            raw = call_aux_model(system_prompt, user_prompt, max_tokens=1200, timeout=90.0)
+        else:
+            raw = aux_call(system_prompt, user_prompt, max_tokens=1200, timeout=90.0)
+    except Exception as exc:
+        raise GuideError(f"ИИ-гид не смог получить ответ модели: {exc}") from exc
+    parsed = _parse_json(raw)
     if not isinstance(parsed, dict):
-        top = context_hits[0] if context_hits else None
-        focus = nav_focus or (
-            {"type": "node", "path": str(top["path"]), "core": str(top.get("core") or "")}
-            if top
-            else {"type": "none", "path": "", "core": ""}
-        )
-        answer = (
-            f"Нашёл {len(context_hits)} заметок по запросу «{text}»."
-            if context_hits
-            else f"В Атласе пока нет заметок по запросу «{text}»."
-        )
-        if top:
-            answer += f" Ближайшая: {top['title'] or top['path']}."
-        parsed = {"answer": answer, "focus": focus, "highlights": [str(item["path"]) for item in context_hits[:5]], "references": context_hits[:5]}
-    answer = str(parsed.get("answer") or "").strip() or "Готово."
+        raise GuideError("ИИ-гид получил некорректный ответ модели (ожидался JSON)")
+    answer = str(parsed.get("answer") or "").strip()
+    if not answer:
+        raise GuideError("ИИ-гид получил пустой ответ модели")
     focus = _sanitize_focus(parsed.get("focus"), meta_by_path, title_to_path, cores, core_lookup)
-    if focus["type"] == "none" and nav_focus:
+    if conversational:
+        focus = {"type": "none", "path": "", "core": ""}
+    elif focus["type"] == "none" and nav_focus:
         focus = nav_focus
     highlight_raw = parsed.get("highlights") if isinstance(parsed.get("highlights"), list) else []
     highlights: list[str] = []
@@ -275,7 +304,7 @@ def guide_answer(
             path = title_to_path.get(path.lower(), "")
         if path in meta_by_path and path not in highlights:
             highlights.append(path)
-    if not highlights:
+    if not conversational and not highlights:
         highlights = [str(item["path"]) for item in context_hits[:5]]
     references: list[dict[str, str]] = []
     raw_refs = parsed.get("references") if isinstance(parsed.get("references"), list) else []
@@ -295,7 +324,7 @@ def guide_answer(
         }
         if reference not in references:
             references.append(reference)
-    if not references:
+    if not conversational and not references:
         references = [
             {
                 "path": str(item["path"]),
@@ -304,6 +333,9 @@ def guide_answer(
             }
             for item in context_hits[:6]
         ]
+    if conversational:
+        highlights = []
+        references = []
     return {
         "ok": True,
         "query": text,
@@ -311,5 +343,8 @@ def guide_answer(
         "focus": focus,
         "highlights": highlights[:20],
         "references": references[:10],
-        "model_error": error,
+        "conversational": conversational,
+        "expanded_query": expanded_query,
+        "model_id": describe_atlas_aux_route("atlas_librarian"),
+        "model_error": None,
     }

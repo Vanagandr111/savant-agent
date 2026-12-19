@@ -147,13 +147,16 @@ async def api_atlas_guide(body: GuideBody, profile: Optional[str] = None):
     """Answer a question about the knowledge base without touching chat state.db."""
 
     def _work():
-        return guide.guide_answer(
-            ops.open_atlas(),
-            body.query,
-            history=body.history,
-            active_core=body.active_core,
-            active_path=body.active_path,
-        )
+        try:
+            return guide.guide_answer(
+                ops.open_atlas(),
+                body.query,
+                history=body.history,
+                active_core=body.active_core,
+                active_path=body.active_path,
+            )
+        except guide.GuideError as exc:
+            raise AtlasError(502, str(exc)) from exc
 
     return await _run(profile, _work)
 
@@ -168,6 +171,8 @@ async def api_atlas_note_translate(body: TranslateBody, profile: Optional[str] =
             return translator.translate_note(instance, body.path, body.lang, force=bool(body.force))
         except FileNotFoundError as exc:
             raise AtlasError(404, str(exc)) from exc
+        except translator.TranslationError as exc:
+            raise AtlasError(502, str(exc)) from exc
 
     return await _run(profile, _work)
 

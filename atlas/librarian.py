@@ -422,7 +422,20 @@ def call_aux_model(
 ) -> str:
     """Single aux-model completion (sync). Tests monkeypatch this function."""
     from agent.auxiliary_client import call_llm, extract_content_or_reasoning
+    from atlas.aux_route import resolve_atlas_aux_route
 
+    route = resolve_atlas_aux_route(task)
+    call_kwargs: dict[str, Any] = {}
+    if route.get("provider") and route["provider"] != "auto":
+        call_kwargs["provider"] = route["provider"]
+        if route.get("model"):
+            call_kwargs["model"] = route["model"]
+        if route.get("base_url"):
+            call_kwargs["base_url"] = route["base_url"]
+        if route.get("api_key"):
+            call_kwargs["api_key"] = route["api_key"]
+        if route.get("api_mode"):
+            call_kwargs["api_mode"] = route["api_mode"]
     response = call_llm(
         task=task,
         messages=[
@@ -432,6 +445,7 @@ def call_aux_model(
         temperature=0,
         max_tokens=max_tokens,
         timeout=timeout,
+        **call_kwargs,
     )
     if hasattr(response, "choices"):
         try:

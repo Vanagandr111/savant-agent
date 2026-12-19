@@ -30,6 +30,10 @@ PLACEHOLDER_RE = re.compile(r"⟦(\d+)⟧")
 _LOCK = threading.RLock()
 
 
+class TranslationError(RuntimeError):
+    """Real translation call failed; surfaced to the UI instead of a fake copy."""
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -71,10 +75,9 @@ def _open_existing(vault: AtlasVault) -> Optional[sqlite3.Connection]:
 
 def model_id_for_task() -> str:
     try:
-        from agent.auxiliary_client import _get_auxiliary_task_config
+        from atlas.aux_route import describe_atlas_aux_route
 
-        cfg = _get_auxiliary_task_config("atlas_translator") or {}
-        return f"{cfg.get('provider') or 'auto'}:{cfg.get('model') or 'main'}"
+        return describe_atlas_aux_route("atlas_translator")
     except Exception:
         return "auto:main"
 
@@ -175,18 +178,7 @@ def _reconstruct(segments: list[tuple[str, str]], translations: dict[str, str]) 
     return "".join(parts)
 
 
-def _llm_translate(blocks: list[str], lang: str) -> list[str]:
-    if not blocks:
-        return []
-    system_prompt = (
-        "You are a precise technical translator for Savant Agent documentation. "
-        "Translate each Markdown block into the requested target language. "
-        "Keep Markdown structure, headings, lists, tables, links and placeholders like ⟦0⟧ unchanged. "
-        "Never translate code, URLs or technical identifiers. "
-        "Return ONLY JSON: {\"blocks\": [\"translated block 1\", ...]} in the same order."
-    )
-    user_prompt = json.dumps({"target_lang": lang, "blocks": blocks}, ensure_ascii=False)
-    raw = call_aux_model(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
+def _parse_translated_blocks(raw: str, expected: int) -> list[str]:
     text = str(raw or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
@@ -207,10 +199,29 @@ def _llm_translate(blocks: list[str], lang: str) -> list[str]:
         items = parsed
     else:
         items = []
-    if len(items) != len(blocks):
-        # Fail soft: keep original blocks instead of corrupting structure.
-        return list(blocks)
+    if len(items) != expected:
+        raise TranslationError(
+            f"LLM returned {len(items)} blocks instead of {expected}; translation was not saved"
+        )
     return [str(item) for item in items]
+
+
+def _llm_translate(blocks: list[str], lang: str) -> list[str]:
+    if not blocks:
+        return []
+    system_prompt = (
+        "You are a precise technical translator for Savant Agent documentation. "
+        "Translate each Markdown block into the requested target language. "
+        "Keep Markdown structure, headings, lists, tables, links and placeholders like ⟦0⟧ unchanged. "
+        "Never translate code, URLs or technical identifiers. "
+        "Return ONLY JSON: {\"blocks\": [\"translated block 1\", ...]} in the same order."
+    )
+    user_prompt = json.dumps({"target_lang": lang, "blocks": blocks}, ensure_ascii=False)
+    try:
+        raw = call_aux_model(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
+    except Exception as exc:
+        raise TranslationError(f"LLM translation request failed: {exc}") from exc
+    return _parse_translated_blocks(raw, len(blocks))
 
 
 def _translate_needed(
@@ -232,18 +243,11 @@ def _translate_needed(
     else:
         system_prompt = "Translate Markdown blocks to target language and return JSON {\"blocks\": [...]}."
         user_prompt = json.dumps({"target_lang": lang, "blocks": masked}, ensure_ascii=False)
-        raw = aux_call(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
-        text = str(raw or "").strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
-            text = re.sub(r"\s*```$", "", text)
         try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = {}
-        translated = parsed.get("blocks") if isinstance(parsed, dict) else parsed
-        if not isinstance(translated, list) or len(translated) != len(masked):
-            translated = masked
+            raw = aux_call(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
+        except Exception as exc:
+            raise TranslationError(f"LLM translation request failed: {exc}") from exc
+        translated = _parse_translated_blocks(raw, len(masked))
     return {
         _block_hash(original): restore_inline(str(item), token_sets[index])
         for index, (original, item) in enumerate(zip(needed, translated, strict=False))

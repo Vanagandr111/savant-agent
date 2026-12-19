@@ -44,6 +44,54 @@ FTS_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _SYSTEM_SEARCH_NAMES = ("LOG.md", "SCHEMA.md")
 _META_FIELDS = ("id", "type", "core", "title", "reviewed", "source_session", "commit", "updated")
 _SKIP_INDEX_FILES = {f"{CORE_DIR}/SCHEMA.md"}
+# Light EN expansion for Russian queries: guide/agent can find English docs
+# with the same FTS5 call without a separate translation round trip.
+_EN_EXPANSIONS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("цикл агент", "агентск"), ("agent loop", "agent", "loop")),
+    (("сжат",), ("compression", "compress", "context")),
+    (("контекст",), ("context", "compression")),
+    (("провайдер",), ("provider", "providers")),
+    (("api-ключ", "api ключ", "ключ"), ("api key", "keys", "credentials")),
+    (("настро", "конфиг"), ("settings", "configuration", "config")),
+    (("скилл", "навык"), ("skills", "skill")),
+    (("разработ",), ("development", "developer", "guide")),
+    (("память", "хранилищ"), ("memory", "vault")),
+    (("поиск", "искать"), ("search", "fts")),
+    (("ядр",), ("core", "cores")),
+    (("заметк",), ("note", "notes")),
+    (("модел",), ("model", "models")),
+    (("инструмент",), ("tool", "tools")),
+    (("плагин",), ("plugin", "plugins")),
+    (("сесси",), ("session", "sessions")),
+    (("канал",), ("channel", "channels")),
+    (("телеграм",), ("telegram",)),
+    (("установ", "настройк"), ("installation", "install", "setup")),
+    (("запуск",), ("run", "start", "launch")),
+    (("ошибк",), ("error", "troubleshooting", "debug")),
+    (("терминал",), ("terminal", "shell", "cli")),
+    (("голос", "озвуч"), ("voice", "tts", "audio")),
+    (("изображен", "картинк"), ("image", "vision")),
+    (("файл",), ("file", "files")),
+    (("хук",), ("hook", "hooks")),
+    (("регулярн", "крон"), ("cron", "schedule")),
+    (("канбан",), ("kanban",)),
+    (("исследован",), ("research",)),
+)
+
+
+def expand_search_query(query: str) -> str:
+    """Append compact English synonyms when a query contains Russian terms."""
+    raw = str(query or "").strip()
+    lowered = raw.casefold()
+    additions: list[str] = []
+    for keys, english in _EN_EXPANSIONS:
+        if any(key in lowered for key in keys):
+            for term in english:
+                if term not in additions:
+                    additions.append(term)
+    if not additions:
+        return raw
+    return f"{raw} {' '.join(additions)}"
 
 
 def _tags_list(value: Any) -> list[str]:
@@ -71,7 +119,13 @@ def _escape_fts_query(query: str) -> str:
     if not tokens:
         return ""
     unique = list(dict.fromkeys(tokens))
-    return " OR ".join('"' + token.replace('"', '""') + '"' for token in unique)
+    quoted = ['"' + token.replace('"', '""') + '"' for token in unique]
+    parts = list(quoted)
+    if len(unique) > 1:
+        # Phrase matches rank identifier-like adjacent tokens (HERMES_HOME, agent loop)
+        # above incidental single-token hits while OR keeps recall broad.
+        parts.insert(0, '"' + " ".join(token.replace('"', '""') for token in unique) + '"')
+    return " OR ".join(parts)
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -628,9 +682,11 @@ class AtlasIndex:
         limit: int = 8,
         include_system: bool = False,
     ) -> list[dict[str, Any]]:
-        match = _escape_fts_query(query)
+        expanded = expand_search_query(query)
+        match = _escape_fts_query(expanded)
         if not match:
             return []
+        query_tokens = set(_query_tokens(expanded))
         limit = max(1, min(int(limit or 8), 50))
         params: list[Any] = [match]
         core_clause = ""
@@ -668,7 +724,25 @@ class AtlasIndex:
                 boost = 0.5
             access_count = int(row["access_count"] or 0) if "access_count" in row.keys() else 0
             boost += min(0.35, access_count * 0.03)
+            title_text = str(row["title"] or "").casefold()
+            tags_text = " ".join(json.loads(row["tags"] or "[]")).casefold()
+            path_text = str(row["path"] or "").casefold()
+            title_hits = sum(1 for token in query_tokens if len(token) >= 3 and token in title_text)
+            tag_hits = sum(1 for token in query_tokens if len(token) >= 3 and token in tags_text)
+            path_hits = sum(1 for token in query_tokens if len(token) >= 3 and token in path_text)
+            boost += min(7.5, title_hits * 2.6) + min(3.5, tag_hits * 1.6) + min(2.0, path_hits * 0.8)
             snippet = " ".join(str(row["snip"] or "").split())
+            if not snippet:
+                snippet = _snippet_from_text(title_text or path_text)
+            raw_query = str(query or "").strip().casefold()
+            identifier_like = bool(re.search(r"[_./:-]", raw_query)) or (
+                raw_query.isascii() and raw_query.isupper() and len(raw_query) >= 3
+            )
+            if identifier_like and raw_query:
+                if raw_query in title_text or raw_query in path_text:
+                    boost += 8.0
+                if raw_query in snippet.casefold():
+                    boost += 5.0
             results.append(
                 {
                     "path": row["path"],

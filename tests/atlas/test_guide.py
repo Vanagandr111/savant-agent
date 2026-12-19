@@ -68,13 +68,69 @@ def test_guide_navigation_focus_on_core_and_invalid_paths_are_filtered(tmp_path,
 
 
 def test_guide_fallback_without_aux_model(tmp_path, monkeypatch):
+    import pytest
+
     vault = _vault(tmp_path)
 
     def boom(*args, **kwargs):
         raise RuntimeError("aux offline")
 
     monkeypatch.setattr(guide, "call_aux_model", boom)
-    result = guide.guide_answer(vault, "Omega protocol")
-    assert result["ok"] is True and result["answer"]
-    assert result["highlights"]
+    with pytest.raises(guide.GuideError):
+        guide.guide_answer(vault, "Omega protocol")
     assert ops.get_graph(vault, scope="all")["ok"] is True
+
+
+def test_guide_conversation_mode_skips_search_and_returns_no_cards(tmp_path):
+    vault = _vault(tmp_path)
+
+    def fake_aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        payload = json.loads(user_prompt)
+        assert payload["mode"] == "conversation"
+        assert payload["hits"] == []
+        return json.dumps(
+            {
+                "answer": "Привет! Я ИИ-гид Атласа и могу помочь искать заметки.",
+                "focus": {"type": "node", "path": "cores/alpha/wiki/concepts/guide.md", "core": "alpha"},
+                "highlights": ["cores/alpha/wiki/concepts/guide.md"],
+                "references": [{"path": "cores/alpha/wiki/concepts/guide.md"}],
+            }
+        )
+
+    result = guide.guide_answer(vault, "Привет, как ты работаешь и чем можешь помочь в Атласе?", aux_call=fake_aux)
+    assert result["ok"] is True
+    assert result["conversational"] is True
+    assert result["focus"] == {"type": "none", "path": "", "core": ""}
+    assert result["highlights"] == [] and result["references"] == []
+    assert "ИИ-гид" in result["answer"]
+
+
+def test_search_expands_russian_terms_and_returns_en_notes(tmp_path):
+    vault = _vault(tmp_path)
+    vault.write_note(
+        "cores/alpha/wiki/concepts/loop.md",
+        "---\nid: alpha/loop\ntitle: Agent Loop Internals\ntype: concept\ncore: alpha\ntags: [agent, compression]\n---\n\n# Agent Loop Internals\n\nContext compression keeps the agent loop bounded.\n",
+    )
+    vault.write_note(
+        "cores/alpha/wiki/concepts/config.md",
+        "---\nid: alpha/config\ntitle: Provider Settings\ntype: concept\ncore: alpha\ntags: [provider, api key]\n---\n\n# Provider Settings\n\nConfigure provider API keys in the settings page.\n",
+    )
+    vault.index.sync()
+    result = guide.guide_answer(
+        vault,
+        "Как работает сжатие контекста и цикл агента?",
+        aux_call=lambda system_prompt, user_prompt, **kwargs: json.dumps(
+            {"answer": "Сжатие контекста ограничивает цикл агента.", "focus": {"type": "none"}, "highlights": [], "references": []}
+        ),
+    )
+    assert result["conversational"] is False
+    assert "compression" in result["expanded_query"]
+    assert any(item["path"].endswith("/loop.md") for item in result["references"])
+    result2 = guide.guide_answer(
+        vault,
+        "Где настроить провайдера и API-ключи?",
+        aux_call=lambda system_prompt, user_prompt, **kwargs: json.dumps(
+            {"answer": "В настройках провайдера.", "focus": {"type": "none"}, "highlights": [], "references": []}
+        ),
+    )
+    assert any(item["path"].endswith("/config.md") for item in result2["references"])

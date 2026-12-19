@@ -120,3 +120,52 @@ def test_invalid_language_and_missing_note(tmp_path):
         translator.translate_note(vault, "cores/demo/wiki/entities/missing.md", "de")
     with pytest.raises(FileNotFoundError):
         translator.get_cached_translation(vault, "cores/demo/wiki/entities/missing.md", "ru")
+
+
+def test_translation_error_is_reported_not_faked(tmp_path, monkeypatch):
+    vault = _vault(tmp_path)
+    rel = "cores/demo/wiki/entities/parser.md"
+    vault.write_note(rel, _note_body())
+
+    def boom(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        raise RuntimeError("provider timeout")
+
+    monkeypatch.setattr(translator, "call_aux_model", boom)
+    with pytest.raises(translator.TranslationError):
+        translator.translate_note(vault, rel, "ru")
+    # Nothing was stored under a fake translation.
+    stored = translator.get_cached_translation(vault, rel, "ru")
+    assert stored["cached"] is False
+
+
+def test_aux_route_follows_smart_mode_when_slot_empty(monkeypatch):
+    from atlas import aux_route
+
+    monkeypatch.setattr(aux_route, "_get_auxiliary_route_own", lambda task: {}, raising=False)
+
+    def fake_own(task):
+        return {}
+
+    monkeypatch.setattr("agent.auxiliary_task_config._get_auxiliary_task_config", fake_own)
+    monkeypatch.setattr(
+        aux_route,
+        "_load_config",
+        lambda: {
+            "auxiliary": {
+                "compression": {"provider": "custom", "model": "deepseek-v4.1-flash"},
+                "title_generation": {"provider": "custom", "model": "deepseek-v4.1-flash"},
+                "atlas_librarian": {"provider": "auto", "model": ""},
+            }
+        },
+    )
+    route = aux_route.resolve_atlas_aux_route("atlas_librarian")
+    assert route["source"] == "smart"
+    assert (route["provider"], route["model"]) == ("custom", "deepseek-v4.1-flash")
+    explicit = aux_route.resolve_atlas_aux_route("other")
+    assert explicit["source"] == "smart"
+    monkeypatch.setattr(
+        "agent.auxiliary_task_config._get_auxiliary_task_config",
+        lambda task: {"provider": "custom", "model": "my-model"} if task == "atlas_translator" else {},
+    )
+    picked = aux_route.resolve_atlas_aux_route("atlas_translator")
+    assert picked["source"] == "explicit" and picked["model"] == "my-model"
