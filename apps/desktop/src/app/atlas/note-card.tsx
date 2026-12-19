@@ -95,7 +95,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged }: AtlasNote
             onClick={() => note && onOpenTab(note.path)}
             type='button'
           >
-            {copy.openInTab} ↗
+            {copy.galaxyOpenShort}
           </button>
           <button
             aria-label={copy.reviewed}

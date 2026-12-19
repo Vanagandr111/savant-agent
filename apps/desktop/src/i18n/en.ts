@@ -259,7 +259,8 @@ export const en: Translations = {
     galaxyDensityLow: 'Low',
     galaxyDensityMedium: 'Medium',
     galaxyDensityHigh: 'High',
-    galaxyHideSuns: 'Hide suns'
+    galaxyHideSuns: 'Hide suns',
+    galaxyOpenShort: 'Open ↗'
   },
   simplifiedAgents: simplifiedAgentsCopy['en'],
   externalOpenFailed: enExternalOpenFailed,

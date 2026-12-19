@@ -5,7 +5,7 @@
  * cosmos renderer and glass note card live behind this narrow contract.
  */
 
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useI18n } from '@/i18n'
 
@@ -40,6 +40,21 @@ export function AtlasGraphViewport({
   const nodes = graph?.nodes ?? []
   const edges = graph?.edges ?? []
   const cores = graph?.cores ?? []
+  const [webglModule, setWebglModule] = useState<typeof import('./cosmos-webgl') | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    import('./cosmos-webgl')
+      .then(module => {
+        if (!cancelled) {
+          setWebglModule(module)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const selectedId = useMemo(() => {
     if (!selectedPath) {
@@ -90,6 +105,7 @@ export function AtlasGraphViewport({
         onOpen={handleOpen}
         onSelectNode={handleSelectNode}
         selectedId={selectedId}
+        webglModule={webglModule}
       />
       {selectedPath && (
         <AtlasNoteCard

@@ -123,7 +123,7 @@ export interface GeodesicMesh {
 
 export const COSMOS_MIN_ZOOM = 0.45
 export const COSMOS_MAX_ZOOM = 5.8
-export const COSMOS_DEFAULT_PITCH = 0.5
+export const COSMOS_DEFAULT_PITCH = 0.28
 export const COSMOS_FOCAL = 11.5
 export const IDLE_EDGE_ALPHA = 0.0
 export const FOCUS_RAY_NEAR_ALPHA = 0.65

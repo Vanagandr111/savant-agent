@@ -52,6 +52,7 @@ import {
   type Vec3
 } from './cosmos-model'
 import { type GraphEdge, type GraphNode } from './graph-model'
+import type { BeltRenderer } from './cosmos-webgl'
 
 export interface AtlasCosmosCanvasProps {
   nodes: GraphNode[]
@@ -63,6 +64,7 @@ export interface AtlasCosmosCanvasProps {
   onOpen: (node: GraphNode) => void
   onFocusCore: (core: string) => void
   onClearSelection?: () => void
+  webglModule?: typeof import('./cosmos-webgl') | null
 }
 
 interface Size {
@@ -77,8 +79,14 @@ type HitTarget =
 type Quality = 'high' | 'balanced' | 'performance'
 type Density = 'low' | 'medium' | 'high'
 
-const WARM = '#edeae2'
-const COOL = '#e4edf2'
+const WARM = '#d8c79a'
+const COOL = '#9fb2c8'
+const BODY_WARM = '#e9d8ae'
+const BODY_COOL = '#dfe7ea'
+const BRIGHT_CORE = '#fff3d0'
+const SELECT_COLOR = '#f2c879'
+const TEXT_PRIMARY = '#e8e4da'
+const TEXT_MUTED = '#66707a'
 const ICOSAHEDRON = buildGeodesicSphere(0)
 const TAU = Math.PI * 2
 
@@ -96,7 +104,7 @@ function rgba(color: string, alpha: number): string {
       return `rgba(${(number >> 16) & 255}, ${(number >> 8) & 255}, ${number & 255}, ${alpha})`
     }
   }
-  return `rgba(237, 234, 226, ${alpha})`
+  return `rgba(232, 228, 218, ${alpha})`
 }
 
 function dprFor(quality: Quality): number {
@@ -131,21 +139,30 @@ function buildGalaxyBackground(width: number, height: number, dpr: number): HTML
     return canvas
   }
   ctx.scale(dpr, dpr)
-  ctx.fillStyle = '#050607'
+  ctx.fillStyle = '#05070b'
   ctx.fillRect(0, 0, width, height)
 
-  // Three quiet nebula layers: blue-graphite, warm charcoal and a faint wash.
+  // Deep blue-graphite base: slightly lighter center, almost black rim.
+  const base = ctx.createRadialGradient(width * 0.54, height * 0.5, 0, width * 0.54, height * 0.5, Math.max(width, height) * 0.72)
+  base.addColorStop(0, '#0a1018')
+  base.addColorStop(0.52, '#070b11')
+  base.addColorStop(1, '#040609')
+  ctx.fillStyle = base
+  ctx.fillRect(0, 0, width, height)
+
+  // Quiet blue-grey fog across the middle, warm olive-charcoal cloud top-right.
   const layers: Array<[number, number, number, string, number]> = [
-    [0.2, 0.25, 0.58, '17, 22, 29', 0.08],
-    [0.84, 0.24, 0.5, '24, 22, 20', 0.07],
-    [0.58, 0.88, 0.62, '18, 19, 22', 0.06],
-    [0.12, 0.86, 0.42, '14, 17, 22', 0.05],
-    [0.72, 0.62, 0.44, '15, 18, 21', 0.045]
+    [0.34, 0.5, 0.56, '20, 31, 44', 0.24],
+    [0.54, 0.32, 0.46, '17, 26, 38', 0.2],
+    [0.86, 0.2, 0.42, '58, 53, 42', 0.24],
+    [0.93, 0.34, 0.3, '42, 37, 29', 0.18],
+    [0.58, 0.88, 0.55, '16, 20, 26', 0.16],
+    [0.1, 0.84, 0.36, '12, 17, 24', 0.16]
   ]
   for (const [cx, cy, radius, rgb, alpha] of layers) {
     const grad = ctx.createRadialGradient(cx * width, cy * height, 0, cx * width, cy * height, radius * Math.max(width, height))
     grad.addColorStop(0, `rgba(${rgb}, ${alpha})`)
-    grad.addColorStop(0.55, `rgba(${rgb}, ${alpha * 0.4})`)
+    grad.addColorStop(0.55, `rgba(${rgb}, ${alpha * 0.42})`)
     grad.addColorStop(1, `rgba(${rgb}, 0)`)
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, width, height)
@@ -157,13 +174,13 @@ function buildGalaxyBackground(width: number, height: number, dpr: number): HTML
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed / 4294967296
   }
-  for (let index = 0; index < 460; index += 1) {
+  for (let index = 0; index < 620; index += 1) {
     const x = rand() * width
     const y = rand() * height
-    const radius = 0.25 + rand() * 0.75
-    const alpha = 0.12 + rand() * 0.46
+    const radius = 0.3 + rand() * 0.95
+    const alpha = 0.12 + rand() * 0.42
     ctx.beginPath()
-    ctx.fillStyle = rand() > 0.82 ? `rgba(205, 220, 234, ${alpha})` : `rgba(237, 234, 226, ${alpha})`
+    ctx.fillStyle = rand() > 0.78 ? `rgba(159, 178, 200, ${alpha})` : `rgba(232, 228, 218, ${alpha})`
     ctx.arc(x, y, radius, 0, TAU)
     ctx.fill()
   }
@@ -184,7 +201,7 @@ function buildGalaxyBackground(width: number, height: number, dpr: number): HTML
   // Dark perimeter vignette keeps the eye inside the galaxy.
   const vignette = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.3, width * 0.5, height * 0.5, Math.max(width, height) * 0.72)
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
-  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.66)')
+  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.7)')
   ctx.fillStyle = vignette
   ctx.fillRect(0, 0, width, height)
   return canvas
@@ -226,12 +243,15 @@ export function AtlasCosmosCanvas({
   onSelectNode,
   onOpen,
   onFocusCore,
-  onClearSelection
+  onClearSelection,
+  webglModule
 }: AtlasCosmosCanvasProps) {
   const { locale, t } = useI18n()
   const copy = t.atlas
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const webglRendererRef = useRef<BeltRenderer | null>(null)
   const backgroundRef = useRef<HTMLCanvasElement | null>(null)
   const spritesRef = useRef<{ warm: HTMLCanvasElement; cool: HTMLCanvasElement } | null>(null)
   const hitsRef = useRef<HitTarget[]>([])
@@ -352,10 +372,31 @@ export function AtlasCosmosCanvas({
   useEffect(() => {
     reducedRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     spritesRef.current = {
-      warm: buildGlowSprite('237, 234, 226'),
-      cool: buildGlowSprite('205, 220, 234')
+      warm: buildGlowSprite('245, 226, 170'),
+      cool: buildGlowSprite('176, 200, 224')
     }
   }, [])
+
+  // Lazy WebGL2 asteroid-belt renderer; falls back to Canvas 2D dust if absent.
+  useEffect(() => {
+    const canvas = webglCanvasRef.current
+    if (!webglModule || !canvas) {
+      return
+    }
+    let renderer: BeltRenderer | null = null
+    try {
+      renderer = webglModule.createBeltRenderer(canvas)
+    } catch {
+      renderer = null
+    }
+    webglRendererRef.current = renderer
+    return () => {
+      renderer?.dispose()
+      if (webglRendererRef.current === renderer) {
+        webglRendererRef.current = null
+      }
+    }
+  }, [webglModule])
 
   useEffect(() => {
     const wrap = wrapRef.current
@@ -556,7 +597,7 @@ export function AtlasCosmosCanvas({
         camera.yaw += dt * 0.085
       }
       camera.cx = w * 0.5
-      camera.cy = h * 0.52
+      camera.cy = h * 0.54
       const current = layoutRef.current
       camera.base = galaxyBaseScale(current, w, h)
       const focusCore = focusedCoreRef.current
@@ -573,27 +614,40 @@ export function AtlasCosmosCanvas({
         ctx.fillRect(0, 0, w, h)
       }
 
-      const dustFraction = densityRef.current === 'low' ? 0.38 : densityRef.current === 'high' ? 1 : 0.68
-      const dustCount = Math.ceil(current.dust.length * dustFraction)
-      const dustStep = current.dust.length / Math.max(1, dustCount)
-
-      // Dust sparkles — tiny additive points, depth-faded and never blurred rings.
-      ctx.save()
-      ctx.globalCompositeOperation = 'lighter'
-      for (let index = 0; index < dustCount; index += 1) {
-        const dust = current.dust[Math.min(current.dust.length - 1, Math.floor(index * dustStep))]!
-        const point = proj(dust.x, dust.y, dust.z)
-        if (point.x < -4 || point.y < -4 || point.x > w + 4 || point.y > h + 4) {
-          continue
+      const glRenderer = webglRendererRef.current
+      if (glRenderer) {
+        glRenderer.draw({
+          camera,
+          layout: current,
+          width: w,
+          height: h,
+          dpr,
+          focusCore,
+          focusNodeActive: Boolean(focusNodeId),
+          density: densityRef.current
+        })
+      } else {
+        // Canvas 2D fallback for environments without WebGL2.
+        const dustFraction = densityRef.current === 'low' ? 0.38 : densityRef.current === 'high' ? 1 : 0.68
+        const dustCount = Math.ceil(current.dust.length * dustFraction)
+        const dustStep = current.dust.length / Math.max(1, dustCount)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        for (let index = 0; index < dustCount; index += 1) {
+          const dust = current.dust[Math.min(current.dust.length - 1, Math.floor(index * dustStep))]!
+          const point = proj(dust.x, dust.y, dust.z)
+          if (point.x < -4 || point.y < -4 || point.x > w + 4 || point.y > h + 4) {
+            continue
+          }
+          const depthNorm = clamp((point.depth + current.maxExtent) / (2 * current.maxExtent), 0, 1)
+          const alpha = dust.alpha * (0.5 + 0.58 * depthNorm) * systemDim(dust.systemSlug) * (focusNodeId ? 0.72 : 1)
+          const dot = clamp(dust.size * (0.78 + 0.42 * depthNorm), 0.8, 1.9)
+          ctx.globalAlpha = alpha
+          ctx.fillStyle = dust.cool ? '#9fb2c8' : '#d8c79a'
+          ctx.fillRect(point.x - dot / 2, point.y - dot / 2, dot, dot)
         }
-        const depthNorm = clamp((point.depth + current.maxExtent) / (2 * current.maxExtent), 0, 1)
-        const alpha = dust.alpha * (0.38 + 0.62 * depthNorm) * systemDim(dust.systemSlug) * (focusNodeId ? 0.72 : 1)
-        const dot = clamp(dust.size * (0.72 + 0.4 * depthNorm), 0.7, 1.6)
-        ctx.globalAlpha = alpha
-        ctx.fillStyle = dust.cool ? '#cddcea' : '#edeae2'
-        ctx.fillRect(point.x - dot / 2, point.y - dot / 2, dot, dot)
+        ctx.restore()
       }
-      ctx.restore()
 
       // Thin local orbits and a whisper of the galactic orbit around the main sun.
       if (showOrbitsRef.current) {
@@ -720,8 +774,8 @@ export function AtlasCosmosCanvas({
               continue
             }
             const gradient = ctx.createLinearGradient(from.x, from.y, to.x, to.y)
-            gradient.addColorStop(0, `rgba(237, 234, 226, ${FOCUS_RAY_NEAR_ALPHA})`)
-            gradient.addColorStop(1, `rgba(237, 234, 226, ${FOCUS_RAY_FAR_ALPHA})`)
+            gradient.addColorStop(0, `rgba(245, 226, 170, ${FOCUS_RAY_NEAR_ALPHA})`)
+            gradient.addColorStop(1, `rgba(245, 226, 170, ${FOCUS_RAY_FAR_ALPHA})`)
             ctx.beginPath()
             ctx.moveTo(from.x, from.y)
             ctx.lineTo(to.x, to.y)
@@ -805,7 +859,7 @@ export function AtlasCosmosCanvas({
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0.12em'
             ctx.textAlign = 'center'
             ctx.textBaseline = 'middle'
-            ctx.fillStyle = `rgba(237, 234, 226, ${(isHover ? 0.86 : focusCore && system.slug !== focusCore ? 0.16 : 0.55) * dim})`
+            ctx.fillStyle = `rgba(232, 228, 218, ${(isHover ? 0.9 : focusCore && system.slug !== focusCore ? 0.16 : 0.55) * dim})`
             ctx.fillText(system.name.toUpperCase(), point.x, point.y + radius + 14)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
             ctx.restore()
@@ -824,9 +878,9 @@ export function AtlasCosmosCanvas({
       for (const view of planetViews) {
         const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch } = view
         const system = current.systems.find(item => item.slug === planet.systemSlug)
-        const bloom = coreRadius * (isFocus ? 6.5 : searchMatch ? 5.8 : 4.8) * (0.82 + 0.38 * depthNorm) * (isFocus ? 1.25 : 1)
-        drawGlow(system?.cool ? sprites?.cool : sprites?.warm, point.x, point.y, bloom, alpha * (isFocus ? 0.95 : searchMatch ? 0.85 : 0.62))
-        const bodyColor = system?.cool ? COOL : WARM
+        const bloom = coreRadius * (isSelected ? 8.2 : isFocus ? 6.5 : searchMatch ? 5.8 : 4.8) * (0.82 + 0.38 * depthNorm) * (isFocus ? 1.25 : 1)
+        drawGlow(system?.cool ? sprites?.cool : sprites?.warm, point.x, point.y, bloom, alpha * (isSelected || isFocus ? 0.95 : searchMatch ? 0.85 : 0.62))
+        const bodyColor = isSelected ? '#ffe0a0' : system?.cool ? BODY_COOL : BODY_WARM
         ctx.save()
         ctx.globalAlpha = clamp(alpha, 0, 1)
         ctx.fillStyle = bodyColor
@@ -838,12 +892,29 @@ export function AtlasCosmosCanvas({
         ctx.arc(point.x - coreRadius * 0.22, point.y - coreRadius * 0.24, Math.max(0.45, coreRadius * 0.36), 0, TAU)
         ctx.fill()
         ctx.restore()
+        if (isSelected) {
+          ctx.save()
+          ctx.globalCompositeOperation = 'lighter'
+          const sparkCount = 8 + Math.floor(hashStringRuntime(planet.node.id) * 5)
+          for (let spark = 0; spark < sparkCount; spark += 1) {
+            const angle = (spark / sparkCount) * TAU + hashStringRuntime(`${planet.node.id}:${spark}`) * 0.5
+            const inner = coreRadius + 3.4
+            const length = 6 + hashStringRuntime(`${planet.node.id}:len:${spark}`) * 13
+            ctx.beginPath()
+            ctx.moveTo(point.x + Math.cos(angle) * inner, point.y + Math.sin(angle) * inner)
+            ctx.lineTo(point.x + Math.cos(angle) * (inner + length), point.y + Math.sin(angle) * (inner + length))
+            ctx.strokeStyle = rgba(SELECT_COLOR, 0.14 + hashStringRuntime(`${planet.node.id}:a:${spark}`) * 0.16)
+            ctx.lineWidth = 1
+            ctx.stroke()
+          }
+          ctx.restore()
+        }
         if (isFocus || isSelected || searchMatch) {
           ctx.save()
-          ctx.strokeStyle = `rgba(${searchMatch ? '237, 234, 226' : '237, 234, 226'}, ${isFocus || isSelected ? 0.75 : 0.45})`
+          ctx.strokeStyle = rgba(isSelected ? SELECT_COLOR : '#e8e4da', isSelected ? 0.68 : isFocus ? 0.55 : 0.38)
           ctx.lineWidth = 0.75
           ctx.beginPath()
-          ctx.arc(point.x, point.y, coreRadius + (isFocus ? 5 : 3.4), 0, TAU)
+          ctx.arc(point.x, point.y, coreRadius + (isSelected ? 4.2 : isFocus ? 5 : 3.4), 0, TAU)
           ctx.stroke()
           ctx.restore()
         }
@@ -873,7 +944,7 @@ export function AtlasCosmosCanvas({
           return false
         }
         occupied.push({ x, y: y - 7, w: width, h: 14 })
-        ctx.fillStyle = `rgba(237, 234, 226, ${alpha})`
+        ctx.fillStyle = `rgba(231, 213, 170, ${alpha})`
         ctx.fillText(label, x, y)
         return true
       }
@@ -1056,6 +1127,7 @@ export function AtlasCosmosCanvas({
           ref={canvasRef}
           role='img'
         />
+        <canvas aria-hidden='true' className='atlas-cosmos-webgl' ref={webglCanvasRef} />
       </div>
       {hudVisible ? (
         <CosmosHud

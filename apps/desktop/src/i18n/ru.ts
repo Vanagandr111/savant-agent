@@ -245,7 +245,8 @@ export const ruOverrides = {
     galaxyDensityLow: 'Мало',
     galaxyDensityMedium: 'Средне',
     galaxyDensityHigh: 'Много',
-    galaxyHideSuns: 'Скрыть ядра'
+    galaxyHideSuns: 'Скрыть ядра',
+    galaxyOpenShort: 'Открыть ↗'
   },
   simplifiedAgents: simplifiedAgentsCopy['ru'],
   gatewayGroupOpen: {

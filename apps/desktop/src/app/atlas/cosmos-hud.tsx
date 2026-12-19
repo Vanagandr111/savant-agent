@@ -132,12 +132,12 @@ export function CosmosHud({
           {copy.galaxyNames}
         </button>
         <i>·</i>
-        <button aria-pressed={tour} className={cn(tour && 'is-active')} onClick={onToggleTour} type='button'>
-          {copy.galaxyTour}
-        </button>
-        <i>·</i>
         <button onClick={onToggleHud} title='O' type='button'>
           {copy.galaxyHud}
+        </button>
+        <i>·</i>
+        <button aria-pressed={tour} className={cn(tour && 'is-active')} onClick={onToggleTour} type='button'>
+          {copy.galaxyTour}
         </button>
         <i>·</i>
         <button
