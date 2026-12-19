@@ -270,6 +270,9 @@ export interface GeodesicMesh {
 export const COSMOS_MIN_ZOOM = 0.22
 export const COSMOS_MAX_ZOOM = 5.8
 export const COSMOS_FOCAL = 11.5
+/** Spatial breathing room: scales orbits, core belt, disk radius and dust spacing together. */
+export const GALAXY_SPREAD = 1.85
+const SUN_SPREAD = 1.35
 export const COSMOS_DEFAULT_AZIMUTH = -0.35
 export const COSMOS_DEFAULT_ELEVATION = (67 * Math.PI) / 180
 
@@ -510,7 +513,7 @@ export function buildGalaxy(
     const meta = metaBySlug.get(slug)
     const tint = isMain ? '#edeae2' : systemTint(slug, subIndex++, meta)
     const cool = !isMain && subIndex % 2 === 0
-    const sunRadius = isMain ? 0.26 : 0.18
+    const sunRadius = (isMain ? 0.26 : 0.18) * SUN_SPREAD
     const sysNotes = noteNodes
       .filter(node => node.core === slug && Number(node.degree || 0) > 0)
       .sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))
@@ -534,7 +537,7 @@ export function buildGalaxy(
         for (let start = 0; start < members.length; start += maxPerRing) {
           const chunk = members.slice(start, start + maxPerRing)
           const id = `${slug}:${category}:${ringOrder}`
-          const radius = (isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)
+          const radius = ((isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)) * GALAXY_SPREAD
           const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
           const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
           const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
@@ -565,7 +568,7 @@ export function buildGalaxy(
           id,
           systemSlug: slug,
           category: 'ambient',
-          radius: isMain ? 1.2 : 0.62,
+          radius: (isMain ? 1.2 : 0.62) * GALAXY_SPREAD,
           count: 0,
           incl: 0,
           tiltX: isMain
@@ -580,7 +583,7 @@ export function buildGalaxy(
         })
       }
     }
-    const spiralMaxRadius = useSpiral ? 0.8 + Math.sqrt(sysNotes.length) * 0.14 : 0
+    const spiralMaxRadius = useSpiral ? (0.8 + Math.sqrt(sysNotes.length) * 0.14) * GALAXY_SPREAD : 0
     const spiral = useSpiral
       ? {
           arms: sysNotes.length >= 100 ? 3 : 2,
@@ -598,7 +601,7 @@ export function buildGalaxy(
     const maxRing = useSpiral
       ? spiralMaxRadius
       : Math.max(...rings.map(ring => ring.radius), sunRadius * 2)
-    const extent = maxRing * 1.13 + 0.38
+    const extent = maxRing * 1.13 + 0.38 * GALAXY_SPREAD
     pending.push({
       slug,
       name: meta?.name || (isMain ? 'Main core' : slug),

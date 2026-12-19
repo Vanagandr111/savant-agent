@@ -27,7 +27,8 @@ import {
   quatAngleBetween,
   COSMOS_DEFAULT_ELEVATION,
   COSMOS_FOCAL,
-  COSMOS_MIN_ZOOM
+  COSMOS_MIN_ZOOM,
+  GALAXY_SPREAD
 } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
@@ -188,10 +189,21 @@ describe('multi-star galaxy model', () => {
     }
     expect(quatAngleBetween(orbited, quat)).toBeLessThan(0.02)
     let under = quat
-    for (let step = 0; step < 60; step += 1) {
-      under = dragCameraQuat(under, 0, (Math.PI / 60) / 0.0055)
+    let crossedPole = false
+    for (let step = 0; step < 120; step += 1) {
+      under = dragCameraQuat(under, 0, (2 * Math.PI / 120) / 0.0055)
+      if (step % 10 === 0) {
+        expect(Math.hypot(under.x, under.y, under.z, under.w)).toBeCloseTo(1, 6)
+        const loopRig = cosmosCameraRig({ ...camera, quat: under })
+        expect(Number.isFinite(loopRig.position.x + loopRig.position.y + loopRig.position.z)).toBe(true)
+        expect(loopRig.right.x * loopRig.up.x + loopRig.right.y * loopRig.up.y + loopRig.right.z * loopRig.up.z).toBeCloseTo(0, 6)
+        if (loopRig.forward.y > 0) {
+          crossedPole = true
+        }
+      }
     }
-    expect(quatAngleBetween(under, quat)).toBeGreaterThan(2.8)
+    expect(crossedPole).toBe(true)
+    expect(quatAngleBetween(under, quat)).toBeLessThan(0.05)
   })
 
   it('gives every sub-core a symmetric 3D floor and tilted local orbit plane', () => {
@@ -223,8 +235,27 @@ describe('multi-star galaxy model', () => {
         expect(tilt).toBeLessThanOrEqual(24.2)
       }
     }
+    const ys = subs.map(system => system.y)
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.1 * layout.galaxyRadius)
     const meanDustY = layout.dust.reduce((sum, star) => sum + Math.abs(star.y), 0) / layout.dust.length
     expect(meanDustY).toBeGreaterThan(0.35)
+    expect(GALAXY_SPREAD).toBeGreaterThanOrEqual(1.7)
+    const stars = layout.planets.filter(planet => !planet.meteor)
+    let nearestSum = 0
+    for (const star of stars) {
+      let nearest = Number.POSITIVE_INFINITY
+      for (const other of stars) {
+        if (other === star) {
+          continue
+        }
+        const distance = Math.hypot(other.x - star.x, other.y - star.y, other.z - star.z)
+        if (distance < nearest) {
+          nearest = distance
+        }
+      }
+      nearestSum += Number.isFinite(nearest) ? nearest : 0
+    }
+    expect(nearestSum / Math.max(1, stars.length)).toBeGreaterThan(1.0)
   })
 
   it('pans the camera target in screen space with RMB semantics', () => {

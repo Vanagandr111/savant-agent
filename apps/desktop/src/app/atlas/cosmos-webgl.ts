@@ -258,7 +258,7 @@ void main() {
       diskVert * (arms * 0.62 + 0.035 + center * 0.1)
       + bulgeVert * bulge * 0.5
     );
-    float aStep = 1.0 - exp(-density * 0.018 * dt);
+    float aStep = 1.0 - exp(-density * 0.0098 * dt);
     vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2, 0.0, 1.0));
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
