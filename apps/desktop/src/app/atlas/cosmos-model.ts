@@ -843,7 +843,7 @@ export function cameraTargetForSystem(
     return cameraTargetForOverview()
   }
   const base = Math.max(1, galaxyBaseScale(layout, width, height))
-  const focusRadiusPx = Math.min(width, height) * 0.32
+  const focusRadiusPx = Math.min(width, height) * 0.68
   const zoom = clamp(focusRadiusPx / (base * Math.max(0.72, system.extent) * 1.05), 1.05, 4.8)
   return { tx: system.x, ty: system.y, tz: system.z, zoom, focusCore: system.slug }
 }
