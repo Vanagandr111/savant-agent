@@ -1165,7 +1165,7 @@ export function AtlasView() {
 
       <AtlasDock
         guideOpen={guideOpen}
-        hidden={cleanView || activeTab !== 'graph'}
+        hidden={cleanView}
         onOpenAudit={() => openSecondary('audit')}
         onOpenScan={() => setScanOpen(true)}
         onRefresh={refresh}
