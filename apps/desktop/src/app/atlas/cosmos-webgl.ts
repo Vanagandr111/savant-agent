@@ -5,7 +5,13 @@
  * dust fallback. `dispose()` releases every GL resource on unmount.
  */
 
-import { type GalaxyCamera, type GalaxyLayout, projectCosmosPoint } from './cosmos-model'
+import {
+  COSMOS_FOCAL,
+  type GalaxyCamera,
+  type GalaxyLayout,
+  cosmosCameraRig,
+  projectCosmosPoint
+} from './cosmos-model'
 
 const VERTEX_SHADER = `#version 300 es
 precision highp float;
@@ -138,39 +144,28 @@ void main() {
 }
 `
 
-const GALAXY_PLANE_VERTEX = `#version 300 es
+const GALAXY_VOLUME_VERTEX = `#version 300 es
+precision highp float;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  gl_Position = vec4(pos, 0.0, 1.0);
+}
+`
+
+const GALAXY_VOLUME_FRAGMENT = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
+uniform float uDpr;
+uniform vec3 uCamPos;
+uniform vec3 uCamRight;
+uniform vec3 uCamUp;
+uniform vec3 uCamForward;
+uniform float uFocal;
 uniform float uBase;
 uniform float uZoom;
 uniform float uCx;
 uniform float uCy;
-uniform float uYaw;
-uniform float uPitch;
-uniform vec3 uTarget;
 uniform float uGalaxyRadius;
-out vec2 vUv;
-void main() {
-  float sx = (gl_VertexID == 0 || gl_VertexID == 3) ? -1.0 : 1.0;
-  float sz = (gl_VertexID >= 2) ? 1.0 : -1.0;
-  vec3 world = vec3(sx * uGalaxyRadius, 0.0, sz * uGalaxyRadius);
-  vec3 p = world - uTarget;
-  float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
-  float xr = p.x * cy - p.z * sy;
-  float zr = p.x * sy + p.z * cy;
-  float yr = p.y * cp - zr * sp;
-  float depth = p.y * sp + zr * cp;
-  float persp = 11.5 / max(2.5, 11.5 - depth);
-  float scale = uBase * uZoom * persp;
-  vec2 screen = vec2(uCx + xr * scale, uCy + yr * scale);
-  gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
-  vUv = vec2(sx, sz);
-}
-`
-
-const GALAXY_PLANE_FRAGMENT = `#version 300 es
-precision highp float;
-in vec2 vUv;
 uniform float uZoomFade;
 uniform float uTime;
 out vec4 outColor;
@@ -192,8 +187,8 @@ float vnoise(vec2 p) {
 }
 float fbm(vec2 p) {
   float v = 0.0;
-  float amp = 0.5;
-  for (int i = 0; i < 4; i++) {
+  float amp = 0.55;
+  for (int i = 0; i < 3; i++) {
     v += amp * vnoise(p);
     p = p * 2.03 + vec2(13.7, 7.1);
     amp *= 0.5;
@@ -201,23 +196,81 @@ float fbm(vec2 p) {
   return v;
 }
 void main() {
-  vec2 p = vUv;
-  float r = length(p);
-  if (r > 1.0) discard;
-  float theta = atan(p.y, p.x);
+  vec2 px = vec2(gl_FragCoord.x / uDpr, uRes.y - gl_FragCoord.y / uDpr);
+  vec2 screen = (px - vec2(uCx, uCy)) / max(0.0001, uBase * uZoom);
+  vec3 rd = normalize(
+    uCamRight * (screen.x / uFocal) + uCamUp * (screen.y / uFocal) + uCamForward
+  );
+  vec3 ro = uCamPos;
+
+  // Bounding 3D ellipsoid with soft zero density well before its boundary.
+  float R = uGalaxyRadius * 1.15;
+  float H = 0.16 * R;
+  float a = dot(rd.xz, rd.xz) / (R * R) + (rd.y * rd.y) / (H * H);
+  float b = 2.0 * (dot(ro.xz, rd.xz) / (R * R) + (ro.y * rd.y) / (H * H));
+  float c = dot(ro.xz, ro.xz) / (R * R) + (ro.y * ro.y) / (H * H) - 1.0;
+  float disc = b * b - 4.0 * a * c;
+  if (disc <= 0.0) {
+    discard;
+  }
+  float sq = sqrt(disc);
+  float t0 = (-b - sq) / (2.0 * a);
+  float t1 = (-b + sq) / (2.0 * a);
+  if (t1 <= 0.0) {
+    discard;
+  }
+  t0 = max(t0, 0.0);
+
+  // Eight lightweight samples through the galactic volume (uniformly spread
+  // across the ellipsoid chord; thicker vertical profile keeps edge-on samples dense).
+  float dt = (t1 - t0) / 8.0;
+  float trans = 1.0;
+  vec3 acc = vec3(0.0);
   float twist = 5.2 + sin(uTime * 0.03) * 0.12;
-  float baseWave = 0.5 + 0.5 * cos(3.0 * theta - twist * log(r + 0.085));
-  float spiral = pow(baseWave, 1.7);
-  float turbulence = fbm(p * 3.6 + vec2(uTime * 0.0012, -uTime * 0.0008));
-  float arms = smoothstep(0.22, 0.88, spiral + (turbulence - 0.5) * 0.42);
-  float radial = smoothstep(1.02, 0.16, r) * smoothstep(0.015, 0.1, r);
-  float center = smoothstep(0.38, 0.0, r);
-  vec3 cold = vec3(26.0, 38.0, 56.0) / 255.0;
-  vec3 warm = vec3(66.0, 54.0, 36.0) / 255.0;
-  vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08, 0.0, 1.0));
-  float alpha = radial * (arms * 0.34 + 0.05 + center * 0.14);
-  alpha = clamp(alpha * uZoomFade, 0.0, 0.42);
-  outColor = vec4(col, alpha);
+  vec3 cold = vec3(86.0, 112.0, 148.0) / 255.0;
+  vec3 warm = vec3(176.0, 128.0, 78.0) / 255.0;
+  for (int i = 0; i < 8; i++) {
+    float t = t0 + (float(i) + 0.5) * dt;
+    vec3 p = ro + rd * t;
+    float rr = length(p.xz) / R;
+    if (rr >= 1.0) {
+      continue;
+    }
+    float radial = smoothstep(1.0, 0.55, rr);
+    if (radial <= 0.001) {
+      continue;
+    }
+    float theta = atan(p.z, p.x);
+    float wave = 0.5 + 0.5 * cos(3.0 * theta - twist * log(rr + 0.085));
+    float spiral = pow(wave, 1.7);
+    vec2 np = (p.xz / max(1.0, R)) * 3.6 + vec2(uTime * 0.0012, -uTime * 0.0008);
+    float turbulence = fbm(np);
+    float arms = smoothstep(0.22, 0.88, spiral + (turbulence - 0.5) * 0.42);
+    float center = smoothstep(0.38, 0.0, rr);
+    float bulge = exp(-(rr * rr) / 0.055);
+    float taper = mix(0.3, 0.68, 1.0 - smoothstep(0.0, 0.8, rr));
+    float sigma = H * taper;
+    float edgeFade = smoothstep(1.0, 0.72, abs(p.y) / H);
+    float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
+    float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
+    float density = radial * (
+      diskVert * (arms * 0.44 + 0.05 + center * 0.18)
+      + bulgeVert * bulge * 0.85
+    );
+    float aStep = 1.0 - exp(-density * 0.034 * dt);
+    vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2, 0.0, 1.0));
+    acc += trans * col * aStep;
+    trans *= (1.0 - aStep);
+    if (trans < 0.03) {
+      break;
+    }
+  }
+  float alpha = (1.0 - trans) * uZoomFade;
+  if (alpha < 0.001) {
+    discard;
+  }
+  vec3 col = acc / max(0.0001, 1.0 - trans);
+  outColor = vec4(col, clamp(alpha, 0.0, 0.55));
 }
 `
 
@@ -310,37 +363,40 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     parallax: context.getUniformLocation(nebulaProgram, 'uParallax'),
     rim: context.getUniformLocation(nebulaProgram, 'uRim')
   }
-  const planeVertex = compile(context, context.VERTEX_SHADER, GALAXY_PLANE_VERTEX)
-  const planeFragment = compile(context, context.FRAGMENT_SHADER, GALAXY_PLANE_FRAGMENT)
-  const planeProgram = context.createProgram()
-  if (!planeVertex || !planeFragment || !planeProgram) {
-    if (planeVertex) context.deleteShader(planeVertex)
-    if (planeFragment) context.deleteShader(planeFragment)
-    if (planeProgram) context.deleteProgram(planeProgram)
+  const volumeVertex = compile(context, context.VERTEX_SHADER, GALAXY_VOLUME_VERTEX)
+  const volumeFragment = compile(context, context.FRAGMENT_SHADER, GALAXY_VOLUME_FRAGMENT)
+  const volumeProgram = context.createProgram()
+  if (!volumeVertex || !volumeFragment || !volumeProgram) {
+    if (volumeVertex) context.deleteShader(volumeVertex)
+    if (volumeFragment) context.deleteShader(volumeFragment)
+    if (volumeProgram) context.deleteProgram(volumeProgram)
     return null
   }
-  context.attachShader(planeProgram, planeVertex)
-  context.attachShader(planeProgram, planeFragment)
-  context.linkProgram(planeProgram)
-  context.deleteShader(planeVertex)
-  context.deleteShader(planeFragment)
-  if (!context.getProgramParameter(planeProgram, context.LINK_STATUS)) {
-    context.deleteProgram(planeProgram)
+  context.attachShader(volumeProgram, volumeVertex)
+  context.attachShader(volumeProgram, volumeFragment)
+  context.linkProgram(volumeProgram)
+  context.deleteShader(volumeVertex)
+  context.deleteShader(volumeFragment)
+  if (!context.getProgramParameter(volumeProgram, context.LINK_STATUS)) {
+    context.deleteProgram(volumeProgram)
     return null
   }
-  const planeVao = context.createVertexArray()
-  const planeUniform = {
-    res: context.getUniformLocation(planeProgram, 'uRes'),
-    base: context.getUniformLocation(planeProgram, 'uBase'),
-    zoom: context.getUniformLocation(planeProgram, 'uZoom'),
-    cx: context.getUniformLocation(planeProgram, 'uCx'),
-    cy: context.getUniformLocation(planeProgram, 'uCy'),
-    yaw: context.getUniformLocation(planeProgram, 'uYaw'),
-    pitch: context.getUniformLocation(planeProgram, 'uPitch'),
-    target: context.getUniformLocation(planeProgram, 'uTarget'),
-    radius: context.getUniformLocation(planeProgram, 'uGalaxyRadius'),
-    fade: context.getUniformLocation(planeProgram, 'uZoomFade'),
-    time: context.getUniformLocation(planeProgram, 'uTime')
+  const volumeVao = context.createVertexArray()
+  const volumeUniform = {
+    res: context.getUniformLocation(volumeProgram, 'uRes'),
+    dpr: context.getUniformLocation(volumeProgram, 'uDpr'),
+    camPos: context.getUniformLocation(volumeProgram, 'uCamPos'),
+    camRight: context.getUniformLocation(volumeProgram, 'uCamRight'),
+    camUp: context.getUniformLocation(volumeProgram, 'uCamUp'),
+    camForward: context.getUniformLocation(volumeProgram, 'uCamForward'),
+    focal: context.getUniformLocation(volumeProgram, 'uFocal'),
+    base: context.getUniformLocation(volumeProgram, 'uBase'),
+    zoom: context.getUniformLocation(volumeProgram, 'uZoom'),
+    cx: context.getUniformLocation(volumeProgram, 'uCx'),
+    cy: context.getUniformLocation(volumeProgram, 'uCy'),
+    radius: context.getUniformLocation(volumeProgram, 'uGalaxyRadius'),
+    fade: context.getUniformLocation(volumeProgram, 'uZoomFade'),
+    time: context.getUniformLocation(volumeProgram, 'uTime')
   }
   context.attachShader(program, vertex)
   context.attachShader(program, fragment)
@@ -466,24 +522,29 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     context.drawArrays(context.TRIANGLES, 0, 3)
     context.bindVertexArray(null)
 
-    // Continuous in-plane spiral nebulosity (y = 0), faded out when zooming in.
+    // Volumetric fullscreen galaxy pass: real 3D camera rays through a raymarched
+    // disk (no ground quad, so no geometry/UV/zFar clipping at any zoom or pan).
     if (zoomFade > 0.01) {
+      const rig = cosmosCameraRig(camera)
       context.enable(context.BLEND)
       context.blendFunc(context.SRC_ALPHA, context.ONE_MINUS_SRC_ALPHA)
-      context.useProgram(planeProgram)
-      context.bindVertexArray(planeVao)
-      context.uniform2f(planeUniform.res, width, height)
-      context.uniform1f(planeUniform.base, camera.base)
-      context.uniform1f(planeUniform.zoom, camera.zoom)
-      context.uniform1f(planeUniform.cx, camera.cx)
-      context.uniform1f(planeUniform.cy, camera.cy)
-      context.uniform1f(planeUniform.yaw, camera.yaw)
-      context.uniform1f(planeUniform.pitch, camera.pitch)
-      context.uniform3f(planeUniform.target, camera.tx, camera.ty, camera.tz)
-      context.uniform1f(planeUniform.radius, Math.max(1, layout.galaxyRadius || layout.maxExtent))
-      context.uniform1f(planeUniform.fade, zoomFade)
-      context.uniform1f(planeUniform.time, time)
-      context.drawArrays(context.TRIANGLE_STRIP, 0, 4)
+      context.useProgram(volumeProgram)
+      context.bindVertexArray(volumeVao)
+      context.uniform2f(volumeUniform.res, width, height)
+      context.uniform1f(volumeUniform.dpr, dpr)
+      context.uniform3f(volumeUniform.camPos, rig.position.x, rig.position.y, rig.position.z)
+      context.uniform3f(volumeUniform.camRight, rig.right.x, rig.right.y, rig.right.z)
+      context.uniform3f(volumeUniform.camUp, rig.up.x, rig.up.y, rig.up.z)
+      context.uniform3f(volumeUniform.camForward, rig.forward.x, rig.forward.y, rig.forward.z)
+      context.uniform1f(volumeUniform.focal, COSMOS_FOCAL)
+      context.uniform1f(volumeUniform.base, camera.base)
+      context.uniform1f(volumeUniform.zoom, camera.zoom)
+      context.uniform1f(volumeUniform.cx, camera.cx)
+      context.uniform1f(volumeUniform.cy, camera.cy)
+      context.uniform1f(volumeUniform.radius, Math.max(1, layout.galaxyRadius || layout.maxExtent))
+      context.uniform1f(volumeUniform.fade, zoomFade)
+      context.uniform1f(volumeUniform.time, time)
+      context.drawArrays(context.TRIANGLES, 0, 3)
       context.bindVertexArray(null)
       context.disable(context.BLEND)
     }
@@ -524,10 +585,10 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       context.deleteBuffer(buffer)
       context.deleteVertexArray(vao)
       context.deleteVertexArray(nebulaVao)
-      context.deleteVertexArray(planeVao)
+      context.deleteVertexArray(volumeVao)
       context.deleteProgram(program)
       context.deleteProgram(nebulaProgram)
-      context.deleteProgram(planeProgram)
+      context.deleteProgram(volumeProgram)
       context.getExtension('WEBGL_lose_context')?.loseContext()
     } catch {
       // context already gone

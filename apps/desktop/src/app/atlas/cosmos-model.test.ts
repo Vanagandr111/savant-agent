@@ -17,7 +17,11 @@ import {
   stepCameraValue,
   doubleClickCameraTarget,
   galaxyRotationSpeed,
-  galaxyZoomFade
+  galaxyZoomFade,
+  cosmosCameraRig,
+  cosmosCameraRayDirection,
+  COSMOS_FOCAL,
+  COSMOS_MIN_ZOOM
 } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
@@ -169,6 +173,62 @@ describe('multi-star galaxy model', () => {
     expect(nodeTarget.tx).toBe(planet.x)
     const sunTarget = doubleClickCameraTarget(layout, { kind: 'sun', slug: 'cluster' }, 1257, 827)
     expect(sunTarget.focusCore).toBe('cluster')
+  })
+
+  it('keeps the full galaxy finite and unclipped at zoom 0.3 with pan', () => {
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    const camera = {
+      yaw: 0.7,
+      pitch: 0.35,
+      zoom: 0.3,
+      tx: 0.9,
+      ty: 0.25,
+      tz: -0.6,
+      cx: 640,
+      cy: 400,
+      base: 120
+    }
+    expect(COSMOS_MIN_ZOOM).toBeGreaterThan(0)
+    const rig = cosmosCameraRig(camera)
+    expect(Math.hypot(rig.right.x, rig.right.y, rig.right.z)).toBeCloseTo(1, 6)
+    expect(Math.hypot(rig.up.x, rig.up.y, rig.up.z)).toBeCloseTo(1, 6)
+    expect(Math.hypot(rig.forward.x, rig.forward.y, rig.forward.z)).toBeCloseTo(1, 6)
+    expect(rig.right.x * rig.up.x + rig.right.y * rig.up.y + rig.right.z * rig.up.z).toBeCloseTo(0, 6)
+    for (const planet of layout.planets) {
+      if (planet.meteor) {
+        continue
+      }
+      const projected = projectCosmosPoint(planet.x, planet.y, planet.z, camera)
+      expect(Number.isFinite(projected.x)).toBe(true)
+      expect(Number.isFinite(projected.y)).toBe(true)
+      expect(Number.isFinite(projected.scale)).toBe(true)
+      expect(Number.isFinite(projected.depth)).toBe(true)
+    }
+    for (const star of layout.dust) {
+      const projected = projectCosmosPoint(star.x, star.y, star.z, camera)
+      expect(Number.isFinite(projected.x)).toBe(true)
+      expect(Number.isFinite(projected.y)).toBe(true)
+      expect(Number.isFinite(projected.scale)).toBe(true)
+    }
+    for (const planet of layout.planets.filter(item => item.meteor)) {
+      const projected = projectCosmosPoint(planet.x, planet.y, planet.z, camera)
+      expect(Number.isFinite(projected.x)).toBe(true)
+      expect(Number.isFinite(projected.y)).toBe(true)
+    }
+    const centerTarget = { ...camera, yaw: 0, pitch: 0, tx: 0, ty: 0, tz: 0, zoom: 1 }
+    const rigCenter = cosmosCameraRig(centerTarget)
+    const world = { x: 1.2, y: 0.4, z: -0.8 }
+    const projected = projectCosmosPoint(world.x, world.y, world.z, centerTarget)
+    expect(COSMOS_FOCAL - projected.depth).toBeGreaterThan(2.5)
+    const direction = cosmosCameraRayDirection(centerTarget, projected.x, projected.y)
+    const toPoint = {
+      x: world.x - rigCenter.position.x,
+      y: world.y - rigCenter.position.y,
+      z: world.z - rigCenter.position.z
+    }
+    const length = Math.hypot(toPoint.x, toPoint.y, toPoint.z)
+    expect((direction.x * toPoint.x + direction.y * toPoint.y + direction.z * toPoint.z) / length).toBeCloseTo(1, 6)
   })
 
   it('places degree-zero notes in the outer meteor belt, outside local rings', () => {

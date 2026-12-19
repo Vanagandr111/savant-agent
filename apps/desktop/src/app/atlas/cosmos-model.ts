@@ -929,6 +929,49 @@ export function panCameraTarget(
   }
 }
 
+export interface CosmosCameraRig {
+  position: Vec3
+  right: Vec3
+  up: Vec3
+  forward: Vec3
+  focal: number
+}
+
+/**
+ * Real 3D camera rig matching `projectCosmosPoint` (same focal, yaw, pitch and
+ * target). Used by the fullscreen volume pass and by sync tests.
+ */
+export function cosmosCameraRig(camera: GalaxyCamera): CosmosCameraRig {
+  const cosY = Math.cos(camera.yaw)
+  const sinY = Math.sin(camera.yaw)
+  const cosP = Math.cos(camera.pitch)
+  const sinP = Math.sin(camera.pitch)
+  const focal = COSMOS_FOCAL
+  return {
+    position: {
+      x: camera.tx + focal * cosP * sinY,
+      y: camera.ty + focal * sinP,
+      z: camera.tz + focal * cosP * cosY
+    },
+    right: { x: cosY, y: 0, z: -sinY },
+    up: { x: -sinP * sinY, y: cosP, z: -sinP * cosY },
+    forward: { x: -cosP * sinY, y: -sinP, z: -cosP * cosY },
+    focal
+  }
+}
+
+export function cosmosCameraRayDirection(camera: GalaxyCamera, px: number, py: number): Vec3 {
+  const rig = cosmosCameraRig(camera)
+  const inv = 1 / Math.max(0.0001, camera.base * camera.zoom)
+  const sx = ((px - camera.cx) * inv) / rig.focal
+  const sy = ((py - camera.cy) * inv) / rig.focal
+  const dx = rig.right.x * sx + rig.up.x * sy + rig.forward.x
+  const dy = rig.right.y * sx + rig.up.y * sy + rig.forward.y
+  const dz = rig.right.z * sx + rig.up.z * sy + rig.forward.z
+  const len = Math.hypot(dx, dy, dz) || 1
+  return { x: dx / len, y: dy / len, z: dz / len }
+}
+
 export function projectCosmosPoint(x: number, y: number, z: number, camera: GalaxyCamera): ProjectedPoint {
   const lx = x - camera.tx
   const ly = y - camera.ty
