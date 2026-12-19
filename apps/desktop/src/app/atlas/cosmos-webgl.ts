@@ -41,10 +41,10 @@ void main() {
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
   float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.35 : 1.0;
-  vAlpha = aAlpha * (0.82 + 0.22 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.55 : 1.0);
+  vAlpha = aAlpha * (0.8 + 0.3 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.6 : 1.0);
   vCool = aCool;
-  float px = aSize * (0.8 + 0.3 * depthNorm);
-  gl_PointSize = clamp(px, 0.65, 1.75) * uDpr;
+  float px = aSize * (1.5 + 0.45 * depthNorm);
+  gl_PointSize = clamp(px, 1.3, 2.8) * uDpr;
 }
 `
 
@@ -58,9 +58,9 @@ void main() {
   float dist = length(d);
   if (dist > 0.5) discard;
   float soft = smoothstep(0.5, 0.14, dist);
-  // Full star palette: warm ivory (#e3d3a5) and cold blue-grey (#9fb2c8).
-  vec3 warm = vec3(0.89, 0.827, 0.647);
-  vec3 cool = vec3(0.624, 0.698, 0.784);
+  // Warm ivory (#efe0b0) and cold blue (#a8bed8) for readable spiral streams.
+  vec3 warm = vec3(0.937, 0.878, 0.690);
+  vec3 cool = vec3(0.659, 0.745, 0.847);
   vec3 color = mix(warm, cool, clamp(vCool, 0.0, 1.0));
   float alpha = clamp(vAlpha * soft, 0.0, 0.92);
   outColor = vec4(color, alpha);

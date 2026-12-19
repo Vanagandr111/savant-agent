@@ -42,7 +42,9 @@ import {
   focusNeighborIds,
   galaxyBaseScale,
   galaxyOverviewFrame,
-  GEODESIC_SPHERE,
+  GALAXY_ARM_COUNT,
+  GALAXY_ARM_TWIST,
+  GRID_SPHERE,
   incidentEdges,
   localOrbitPoint,
   panCameraTarget,
@@ -93,7 +95,7 @@ const WARM = '#a99f86'
 const COOL = '#8a95a8'
 const BODY_WARM = '#a99f86'
 const BODY_COOL = '#8a95a8'
-const BRIGHT_CORE = '#ede6d6'
+const BRIGHT_CORE = '#f4ecd8'
 const SELECT_COLOR = '#f2c879'
 const TEXT_PRIMARY = '#e8e4da'
 const TEXT_MUTED = '#66707a'
@@ -233,7 +235,7 @@ export function AtlasCosmosCanvas({
   const [starDensity, setStarDensity] = useState(0.75)
   const [rim, setRim] = useState(90)
   const [ringTilt, setRingTilt] = useState(100)
-  const [glow, setGlow] = useState(35)
+  const [glow, setGlow] = useState(70)
   const [linkLines, setLinkLines] = useState(6)
   const [showCrossLinks, setShowCrossLinks] = useState(true)
   const [comets, setComets] = useState(true)
@@ -670,6 +672,73 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
+      // Warm spiral-arm gas: small soft clouds strictly along the arms and core.
+      {
+        const diskR = Math.max(...current.systems.map(system => Math.hypot(system.x, system.z) + system.extent)) * 0.94
+        const drift = reducedRef.current ? 0 : now * 0.000004
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        const steps = 20
+        for (let arm = 0; arm < GALAXY_ARM_COUNT; arm += 1) {
+          for (let step = 0; step < steps; step += 1) {
+            const t = (step + 0.5) / steps
+            const radius = diskR * (0.06 + 0.9 * t)
+            const angle = (arm / GALAXY_ARM_COUNT) * TAU + radius * GALAXY_ARM_TWIST + drift
+            const px = Math.cos(angle) * radius
+            const pz = Math.sin(angle) * radius
+            const py = Math.sin(step * 1.7 + arm) * 0.16
+            const point = proj(px, py, pz)
+            const cloudRadius = Math.max(8, diskR * (0.16 + 0.12 * t) * camera.base * camera.zoom * point.scale)
+            const alpha = (0.09 + 0.05 * (1 - t)) * (0.8 + 0.2 * Math.sin(step * 1.3 + arm))
+            const grad = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, cloudRadius)
+            const rgb = t < 0.45 ? '239, 224, 176' : '140, 168, 202'
+            grad.addColorStop(0, `rgba(${rgb}, ${alpha})`)
+            grad.addColorStop(0.55, `rgba(${rgb}, ${alpha * 0.45})`)
+            grad.addColorStop(1, `rgba(${rgb}, 0)`)
+            ctx.fillStyle = grad
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, cloudRadius, 0, TAU)
+            ctx.fill()
+          }
+        }
+        // Soft central bulge haze, strictly inside the disk.
+        {
+          const core = proj(0, 0, 0)
+          const coreRadius = Math.max(14, diskR * 0.34 * camera.base * camera.zoom * core.scale)
+          const grad = ctx.createRadialGradient(core.x, core.y, 0, core.x, core.y, coreRadius)
+          grad.addColorStop(0, 'rgba(239, 224, 176, 0.13)')
+          grad.addColorStop(0.5, 'rgba(239, 224, 176, 0.06)')
+          grad.addColorStop(1, 'rgba(239, 224, 176, 0)')
+          ctx.fillStyle = grad
+          ctx.beginPath()
+          ctx.arc(core.x, core.y, coreRadius, 0, TAU)
+          ctx.fill()
+        }
+        ctx.restore()
+      }
+
+      // Deep-space background stars: tiny, twinkling, slow parallax.
+      {
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        const count = 430
+        const pax = reducedRef.current ? 0 : camera.yaw * 24 + camera.tx * 5
+        const pay = reducedRef.current ? 0 : camera.pitch * 18 + camera.ty * 5
+        for (let index = 0; index < count; index += 1) {
+          const h1 = hashStringRuntime(`bgx:${index}`)
+          const h2 = hashStringRuntime(`bgy:${index}`)
+          const h3 = hashStringRuntime(`bgl:${index}`)
+          const x = ((h1 * w + pax) % w + w) % w
+          const y = ((h2 * h + pay) % h + h) % h
+          const twinkle = reducedRef.current ? 1 : 0.72 + 0.28 * Math.sin(now * 0.00045 + index * 1.9)
+          const alpha = (0.12 + 0.38 * h3) * twinkle
+          const size = 1 + (index % 3 === 0 ? 0.5 : 0)
+          ctx.fillStyle = h3 > 0.5 ? `rgba(168, 190, 216, ${alpha})` : `rgba(239, 224, 176, ${alpha})`
+          ctx.fillRect(x, y, size, size)
+        }
+        ctx.restore()
+      }
+
       // Thin local orbits: whisper-thin 3D-tilted guide rings controlled by Link Lines.
       const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current)
       if (showOrbitsRef.current && orbitBase > 0.0005) {
@@ -821,7 +890,7 @@ export function AtlasCosmosCanvas({
       }
       const sunViews: SunView[] = current.systems.map(system => {
         const point = proj(system.x, system.y, system.z)
-        const radius = Math.max(6, system.sunRadius * camera.base * point.scale * 1.25)
+        const radius = Math.max(4.5, system.sunRadius * camera.base * point.scale * 1.25)
         return { system, point, radius, dim: systemDim(system.slug) }
       })
       const sunBySlug = new Map(sunViews.map(view => [view.system.slug, view]))
@@ -850,7 +919,7 @@ export function AtlasCosmosCanvas({
           0,
           0.94
         )
-        const coreRadius = clamp(planet.size * (0.8 + 0.2 * depthNorm), 0.9, 2.0) * (guided ? 1.08 : 1)
+        const coreRadius = clamp(planet.size * (1.35 + 0.25 * depthNorm), 1.8, 3.2) * (guided ? 1.08 : 1)
         return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected, guided }
       })
       const nodeProjection = new Map<string, ProjectedPoint>()
@@ -920,11 +989,11 @@ export function AtlasCosmosCanvas({
         if (!sprite || alpha <= 0.004 || radius <= 0.5) {
           return
         }
-        // Micro-halo only: capped size and alpha, normal alpha blending.
-        const safeRadius = Math.min(radius, 4)
+        // Soft halo and readable alpha, source-over to avoid additive blobs.
+        const safeRadius = Math.max(1, Math.min(radius, 16))
         ctx.save()
         ctx.globalCompositeOperation = 'source-over'
-        ctx.globalAlpha = clamp(alpha * glowScale, 0, 0.14)
+        ctx.globalAlpha = clamp(alpha * glowScale, 0, 0.42)
         ctx.drawImage(sprite, x - safeRadius, y - safeRadius, safeRadius * 2, safeRadius * 2)
         ctx.restore()
       }
@@ -936,22 +1005,15 @@ export function AtlasCosmosCanvas({
           const { system, point, radius, dim } = view
           const isHover = hoverSun === system.slug
           const sprite = system.isMain ? sprites?.warm : system.cool ? sprites?.cool : sprites?.warm
-          drawGlow(sprite, point.x, point.y, radius * (system.isMain ? 2.4 : 2.1), (isHover ? 0.28 : 0.2) * dim)
-          // Soft stellar core behind the wireframe: bright centre fading to transparent.
+          drawGlow(sprite, point.x, point.y, radius * 3.1, (isHover ? 0.42 : 0.34) * dim)
+          // Soft living star core: radial glow 2.1× the wireframe radius.
           {
-            const coreRadius = radius * (system.isMain ? 1.15 : 1.55)
+            const coreRadius = radius * 2.1
             const core = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, coreRadius)
-            if (system.isMain) {
-              core.addColorStop(0, `rgba(237, 230, 214, ${clamp(0.3 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.3, `rgba(210, 205, 192, ${clamp(0.12 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.65, `rgba(190, 186, 176, ${clamp(0.04 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(1, 'rgba(190, 186, 176, 0)')
-            } else {
-              core.addColorStop(0, `rgba(237, 230, 214, ${clamp((isHover ? 0.45 : 0.36) * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.24, rgba(system.tint, clamp((isHover ? 0.34 : 0.26) * dim * glowScale, 0, 1)))
-              core.addColorStop(0.55, rgba(system.tint, clamp(0.09 * dim * glowScale, 0, 1)))
-              core.addColorStop(1, rgba(system.tint, 0))
-            }
+            core.addColorStop(0, `rgba(255, 244, 214, ${clamp(0.62 * dim * glowScale, 0, 1)})`)
+            core.addColorStop(0.28, `rgba(244, 224, 176, ${clamp(0.3 * dim * glowScale, 0, 1)})`)
+            core.addColorStop(0.62, `rgba(210, 190, 150, ${clamp(0.08 * dim * glowScale, 0, 1)})`)
+            core.addColorStop(1, 'rgba(210, 190, 150, 0)')
             ctx.save()
             ctx.globalCompositeOperation = 'source-over'
             ctx.fillStyle = core
@@ -960,9 +1022,10 @@ export function AtlasCosmosCanvas({
             ctx.fill()
             ctx.restore()
           }
-          const mesh = system.isMain ? GEODESIC_SPHERE : ICOSAHEDRON
-          const spin = system.isMain ? now * 0.00011 : -now * 0.00016 + hashStringRuntime(system.slug) * 2
-          const tilt = system.isMain ? 0.28 : 0.45
+          // Every sun uses the same smooth geodesic wireframe sphere (no D20 polyhedra).
+          const mesh = GRID_SPHERE
+          const spin = system.isMain ? now * 0.00011 : now * 0.00011 + hashStringRuntime(system.slug) * 1.4
+          const tilt = 0.28
           const projected = mesh.vertices.map(vertex => {
             const spun = rotateY(vertex, spin)
             const tilted = rotateX(spun, tilt)
@@ -973,10 +1036,8 @@ export function AtlasCosmosCanvas({
             )
           })
           ctx.save()
-          ctx.strokeStyle = system.isMain
-            ? `rgba(237, 234, 226, ${(isHover ? 0.5 : 0.28) * dim})`
-            : rgba(system.tint, (isHover ? 0.85 : 0.58) * dim)
-          ctx.lineWidth = 0.75
+          ctx.strokeStyle = rgba(system.tint, (isHover ? 0.85 : 0.52) * dim)
+          ctx.lineWidth = 0.85
           ctx.beginPath()
           for (const [from, to] of mesh.edges) {
             const a = projected[from]
@@ -1046,13 +1107,17 @@ export function AtlasCosmosCanvas({
       for (const view of planetViews) {
         const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch, guided } = view
         const system = current.systems.find(item => item.slug === planet.systemSlug)
-        const bloom = Math.min(4, coreRadius + 1.3 + (isSelected || guided ? 0.7 : 0))
+        // Short readable radial halo (7–13 px, alpha 0.22–0.42 after glow slider).
+        const haloRadius = planet.meteor
+          ? 3.2
+          : 7 + (planet.brightness >= 0.75 ? 5.5 : planet.brightness >= 0.45 ? 2.2 : 0) + depthNorm * 1.1
+        const haloAlpha = planet.meteor ? 0.14 : planet.brightness >= 0.75 ? 0.46 : planet.brightness >= 0.45 ? 0.36 : 0.26
         drawGlow(
           system?.cool ? sprites?.cool : sprites?.warm,
           point.x,
           point.y,
-          bloom,
-          isSelected || isFocus ? 0.11 : searchMatch || guided ? 0.09 : 0.065
+          haloRadius,
+          haloAlpha * (isSelected || isFocus ? 1.08 : 1) * (guided ? 1.08 : 1)
         )
         const bodyColor =
           isSelected ? '#ffe0a0' : planet.brightness >= 0.75 ? BRIGHT_CORE : system?.cool ? BODY_COOL : BODY_WARM
@@ -1081,10 +1146,17 @@ export function AtlasCosmosCanvas({
           ctx.beginPath()
           ctx.arc(point.x, point.y, coreRadius, 0, TAU)
           ctx.fill()
-          if (planet.brightness >= 0.75) {
-            ctx.fillStyle = `rgba(237, 230, 214, ${clamp(alpha * 0.7, 0, 0.85)})`
+          const sparkRadius =
+            planet.brightness >= 0.75 || isSelected
+              ? Math.max(1.95, coreRadius * 0.64)
+              : planet.brightness >= 0.55
+                ? Math.max(1.3, coreRadius * 0.36)
+                : 0
+          if (sparkRadius > 0) {
+            // Tiny white spark in bright/mid hubs; clipped pixels stay punctual, not blobby.
+            ctx.fillStyle = `rgba(255, 255, 255, ${clamp(isSelected ? 0.98 : alpha * 0.98, 0, 0.98)})`
             ctx.beginPath()
-            ctx.arc(point.x - coreRadius * 0.2, point.y - coreRadius * 0.22, Math.max(0.4, coreRadius * 0.32), 0, TAU)
+            ctx.arc(point.x, point.y, sparkRadius, 0, TAU)
             ctx.fill()
           }
           ctx.restore()

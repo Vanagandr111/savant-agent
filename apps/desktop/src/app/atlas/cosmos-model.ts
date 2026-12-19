@@ -141,8 +141,8 @@ const TAU = Math.PI * 2
 const MAX_POINTS_PER_RING_MAIN = 12
 const MAX_POINTS_PER_RING_SUB = 26
 const DUST_TOTAL = 2100
-const GALAXY_ARMS = 3
-const GALAXY_TWIST = 0.55
+export const GALAXY_ARM_COUNT = 3
+export const GALAXY_ARM_TWIST = 0.55
 
 /** Calm system tints: warm sand, cold ice, muted mint, pale lavender, soft amber. */
 const SUB_TINTS = ['#e6d3ac', '#b8d2e4', '#b6d4c0', '#cfc2e4', '#e4c9a6', '#d7c1ad']
@@ -237,6 +237,42 @@ export function buildGeodesicSphere(detail = 1): GeodesicMesh {
 
 export const GEODESIC_SPHERE = buildGeodesicSphere(1)
 
+/** Smooth lat-long wireframe globe: meridians and parallels (no D20 faces). */
+export function buildLatLongSphere(latBands = 8, lonCount = 14): GeodesicMesh {
+  const vertices: Vec3[] = []
+  const edges: Array<[number, number]> = []
+  const rings: number[][] = []
+  const top = vertices.push({ x: 0, y: 1, z: 0 }) - 1
+  for (let lat = 1; lat < latBands; lat += 1) {
+    const phi = -Math.PI / 2 + (Math.PI * lat) / latBands
+    const ring: number[] = []
+    for (let lon = 0; lon < lonCount; lon += 1) {
+      const theta = (Math.PI * 2 * lon) / lonCount
+      ring.push(vertices.push({ x: Math.cos(phi) * Math.cos(theta), y: Math.sin(phi), z: Math.cos(phi) * Math.sin(theta) }) - 1)
+    }
+    rings.push(ring)
+  }
+  const bottom = vertices.push({ x: 0, y: -1, z: 0 }) - 1
+  for (const ring of rings) {
+    for (let lon = 0; lon < lonCount; lon += 1) {
+      const next = (lon + 1) % lonCount
+      edges.push([ring[lon]!, ring[next]!])
+    }
+  }
+  for (let r = 0; r < rings.length - 1; r += 1) {
+    for (let lon = 0; lon < lonCount; lon += 1) {
+      edges.push([rings[r]![lon]!, rings[r + 1]![lon]!])
+    }
+  }
+  for (let lon = 0; lon < lonCount; lon += 1) {
+    edges.push([top, rings[0]![lon]!])
+    edges.push([rings[rings.length - 1]![lon]!, bottom])
+  }
+  return { vertices, edges }
+}
+
+export const GRID_SPHERE = buildLatLongSphere(8, 14)
+
 /** A point on a 3D-tilted local orbit, relative to the system sun. */
 export function localOrbitPoint(
   ring: Pick<GalaxyRing, 'incl'> & { tiltX?: number; tiltZ?: number },
@@ -329,7 +365,7 @@ export function buildGalaxy(
     const meta = metaBySlug.get(slug)
     const tint = isMain ? '#edeae2' : systemTint(slug, subIndex++, meta)
     const cool = !isMain && subIndex % 2 === 0
-    const sunRadius = isMain ? 0.26 : 0.16
+    const sunRadius = isMain ? 0.26 : 0.18
     const sysNotes = noteNodes
       .filter(node => node.core === slug && Number(node.degree || 0) > 0)
       .sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))
@@ -422,13 +458,13 @@ export function buildGalaxy(
       continue
     }
     const order = orderedSlugs.indexOf(system.slug) - (orderedSlugs[0] === '_core' ? 1 : 0)
-    // Five soft sectors of one disk: balanced spread keeps every core in frame.
-    const sector = Math.abs(order) % 5
-    const armPhase = (sector / 5) * TAU + 0.5
-    let distance = Math.max(main.extent + system.extent + 2.15, 4.7 + Math.abs(order) * 1.05)
-    let angle = armPhase + distance * 0.12
+    // Sub-core suns sit on the same 3 broad spiral arms as the dust streams.
+    const sector = Math.abs(order) % GALAXY_ARM_COUNT
+    const armPhase = (sector / GALAXY_ARM_COUNT) * TAU + 0.55
+    let distance = Math.max(main.extent + system.extent + 2.15, 4.4 + Math.abs(order) * 1.0)
+    let angle = armPhase + distance * GALAXY_ARM_TWIST
     for (let attempt = 0; attempt < 160; attempt += 1) {
-      angle = armPhase + distance * 0.12 + (hashString(`arm:${system.slug}`) - 0.5) * 0.18
+      angle = armPhase + distance * GALAXY_ARM_TWIST + (hashString(`arm:${system.slug}`) - 0.5) * 0.16
       const candidate = { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance }
       const clear = placed.every(
         other => Math.hypot(candidate.x - other.x, candidate.z - other.z) > other.extent + system.extent + 1.35
@@ -601,14 +637,14 @@ export function buildGalaxy(
   const brightCount = Math.max(1, Math.ceil(rankedPlanets.length * 0.05))
   const midCount = Math.max(brightCount, Math.ceil(rankedPlanets.length * 0.25))
   rankedPlanets.forEach((planet, index) => {
-    planet.brightness = index < brightCount ? 0.88 : index < midCount ? 0.5 : 0.22
+    planet.brightness = index < brightCount ? 0.92 : index < midCount ? 0.6 : 0.34
   })
 
   // Global galaxy dust: wide loose spiral arms (3 arms) plus a dim inter-arm
   // field and darker gaps. No per-system spiral worms, no additive buildup.
   const diskRadius = placedRadius * 1.06
   const minRadius = 0.55
-  const dustBudget = Math.min(5600, Math.max(4000, noteNodes.length * 12))
+  const dustBudget = Math.min(6500, Math.max(4500, noteNodes.length * 14))
   const nearestSystem = (x: number, z: number): string => {
     let best = main.slug
     let bestDistance = Number.POSITIVE_INFINITY
@@ -622,14 +658,14 @@ export function buildGalaxy(
     return best
   }
   for (let index = 0; index < dustBudget; index += 1) {
-    const inArm = rand() < 0.84
+    const inArm = rand() < 0.85
     let radius: number
     let angle: number
     if (inArm) {
-      radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.84)
-      const arm = Math.floor(rand() * GALAXY_ARMS)
-      const width = 0.25 + 0.12 * (radius / Math.max(1, diskRadius))
-      angle = (arm / GALAXY_ARMS) * TAU + radius * GALAXY_TWIST + gaussian(rand) * width
+      radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.8)
+      const arm = Math.floor(rand() * GALAXY_ARM_COUNT)
+      const width = 0.18 + 0.09 * (radius / Math.max(1, diskRadius))
+      angle = (arm / GALAXY_ARM_COUNT) * TAU + radius * GALAXY_ARM_TWIST + gaussian(rand) * width
     } else {
       radius = minRadius + (diskRadius - minRadius) * Math.sqrt(rand())
       angle = rand() * TAU + gaussian(rand) * 0.25
@@ -639,8 +675,8 @@ export function buildGalaxy(
     const z = Math.sin(angle) * radius
     const y = gaussian(rand) * (0.05 + radius * 0.032)
     const tone = rand()
-    const baseAlpha = tone < 0.75 ? 0.1 + rand() * 0.18 : tone < 0.95 ? 0.35 + rand() * 0.2 : 0.75 + rand() * 0.15
-    const alpha = inArm ? baseAlpha : baseAlpha * 0.55
+    const baseAlpha = tone < 0.75 ? 0.28 + rand() * 0.2 : tone < 0.95 ? 0.52 + rand() * 0.14 : 0.75 + rand() * 0.1
+    const alpha = inArm ? baseAlpha : baseAlpha * 0.7
     const size = tone < 0.75 ? 0.6 + rand() * 0.5 : tone < 0.95 ? 0.8 + rand() * 0.45 : 0.95 + rand() * 0.45
     dust.push({
       x,
