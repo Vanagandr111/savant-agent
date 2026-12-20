@@ -467,11 +467,17 @@ export function AtlasCosmosCanvas({
   }, [guideFocus])
 
   useEffect(() => {
-    reducedRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const syncReduced = () => {
+      reducedRef.current = media.matches
+    }
+    syncReduced()
+    media.addEventListener('change', syncReduced)
     spritesRef.current = {
       warm: buildGlowSprite('245, 226, 170'),
       cool: buildGlowSprite('176, 200, 224')
     }
+    return () => media.removeEventListener('change', syncReduced)
   }, [])
 
   // Lazy WebGL2 asteroid-belt renderer; falls back to Canvas 2D dust if absent.
