@@ -1184,6 +1184,50 @@ export function AtlasCosmosCanvas({
       // Suns: MAIN CORE is the galactic hub — a compact warm heart with a dark
       // gold accretion ring, a 1.4× geodesic sphere and a slow counter-rotating
       // astrolabe ring with delicate arcs. Sub-cores stay simple smooth spheres.
+      if (macroLod > 0.01) {
+        // Macro LOD: soft 3-arm spiral across the whole sub-core region so every
+        // local system sits inside the arms of one distant galaxy.
+        const armRadius = current.galaxyRadius * 0.74
+        const sampleScale = camera.base * camera.zoom
+        const arms = 3
+        const blobs = 20
+        for (let arm = 0; arm < arms; arm += 1) {
+          const sprite = arm % 2 === 0 ? sprites?.warm : sprites?.cool
+          for (let step = 0; step < blobs; step += 1) {
+            const t = step / (blobs - 1)
+            const radius = armRadius * (0.1 + 0.92 * t)
+            const angle = (arm / arms) * TAU + 0.5 + 2.35 * Math.log(1 + 2.6 * t)
+            const point = proj(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
+            const blobRadius = Math.max(5, armRadius * 0.15 * sampleScale * point.scale * (0.72 + 0.38 * t))
+            drawGlow(
+              sprite,
+              point.x,
+              point.y,
+              blobRadius,
+              macroLod * (0.2 - 0.07 * t) * glowScale
+            )
+          }
+        }
+        const corePoint = proj(0, 0, 0)
+        const coreRadius = Math.max(8, armRadius * 0.2 * sampleScale)
+        const bulgeGlow = ctx.createRadialGradient(
+          corePoint.x,
+          corePoint.y,
+          0,
+          corePoint.x,
+          corePoint.y,
+          coreRadius
+        )
+        bulgeGlow.addColorStop(0, `rgba(245, 228, 188, ${0.16 * macroLod})`)
+        bulgeGlow.addColorStop(0.45, `rgba(214, 190, 148, ${0.07 * macroLod})`)
+        bulgeGlow.addColorStop(1, 'rgba(214, 190, 148, 0)')
+        ctx.save()
+        ctx.fillStyle = bulgeGlow
+        ctx.beginPath()
+        ctx.arc(corePoint.x, corePoint.y, coreRadius, 0, TAU)
+        ctx.fill()
+        ctx.restore()
+      }
       if (!hideSunsRef.current && macroLod > 0.01) {
         // Macro LOD: each local system merges into one soft spectral cluster glow.
         for (const view of sunViews) {
