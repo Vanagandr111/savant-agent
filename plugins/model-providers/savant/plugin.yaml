@@ -1,0 +1,5 @@
+name: savant
+kind: model-provider
+version: 0.1.0
+description: "Savant: одна модель в /model, скрытая лестница уровней с роутером и режимами plan/grill"
+author: hermes
