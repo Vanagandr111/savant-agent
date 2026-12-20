@@ -59,6 +59,7 @@ import {
   galaxyRotationSpeed,
   galaxyZoomFade,
   doubleClickCameraTarget,
+  clampSunScreenRadius,
   COSMOS_FOCAL,
   incidentEdges,
   localOrbitPoint,
@@ -1049,15 +1050,18 @@ export function AtlasCosmosCanvas({
         system: GalaxySystem
         point: ProjectedPoint
         radius: number
+        rawRadius: number
         dim: number
       }
       const sunViews: SunView[] = current.systems.map(system => {
         const point = proj(system.x, system.y, system.z)
-        const radius = Math.max(4.5, system.sunRadius * camera.base * point.scale * 1.25)
+        const rawRadius = Math.max(4.5, system.sunRadius * camera.base * point.scale * 1.25)
+        const radius = clampSunScreenRadius(rawRadius, system.isMain, system.spectral.radiusScale)
         return {
           system,
           point,
           radius,
+          rawRadius,
           dim: systemDim(system.slug) * (system.isMain ? 1 - macroLod * 0.65 : 1)
         }
       })
@@ -1239,28 +1243,28 @@ export function AtlasCosmosCanvas({
       }
       if (!hideSunsRef.current) {
         for (const view of sunViews) {
-          const { system, point, radius, dim } = view
+          const { system, point, radius, rawRadius, dim } = view
           const isHover = hoverSun === system.slug
           const isMain = system.isMain
+          const ringScale = radius / Math.max(0.001, rawRadius)
           const sprite = isMain ? sprites?.warm : system.cool ? sprites?.cool : sprites?.warm
-          drawGlow(sprite, point.x, point.y, radius * (isMain ? 3.3 : 3.0), (isHover ? 0.42 : isMain ? 0.36 : 0.32) * dim)
-          // Soft living star core: multi-step gradient without a hard edge.
+          drawGlow(sprite, point.x, point.y, radius * (isMain ? 2.6 : 2.35), (isHover ? 0.42 : isMain ? 0.36 : 0.32) * dim)
+          // Soft living star core: compact bright body + spherical tinted corona.
           {
-            const coreRadius = radius * (isMain ? 2.35 : 1.9)
+            const coreRadius = radius * (isMain ? 1.05 : 0.96)
             const core = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, coreRadius)
             if (isMain) {
-              core.addColorStop(0, `rgba(255, 247, 224, ${clamp(0.56 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.16, `rgba(250, 232, 188, ${clamp(0.4 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.34, `rgba(239, 214, 164, ${clamp(0.2 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.56, `rgba(214, 184, 138, ${clamp(0.08 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.8, `rgba(180, 154, 116, ${clamp(0.025 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(1, 'rgba(180, 154, 116, 0)')
+              core.addColorStop(0, `rgba(255, 248, 228, ${clamp(0.82 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.24, `rgba(250, 230, 184, ${clamp(0.58 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.5, `rgba(239, 214, 164, ${clamp(0.26 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(0.78, `rgba(214, 184, 138, ${clamp(0.08 * dim * glowScale, 0, 1)})`)
+              core.addColorStop(1, 'rgba(214, 184, 138, 0)')
             } else {
               const hot = mixHex(system.tint, '#fff7e6', 0.55)
-              core.addColorStop(0, rgba(hot, clamp(0.5 * dim * glowScale, 0, 1)))
-              core.addColorStop(0.26, rgba(mixHex(system.tint, '#ffffff', 0.2), clamp(0.32 * dim * glowScale, 0, 1)))
-              core.addColorStop(0.56, rgba(system.tint, clamp(0.14 * dim * glowScale, 0, 1)))
-              core.addColorStop(0.82, rgba(system.tint, clamp(0.04 * dim * glowScale, 0, 1)))
+              core.addColorStop(0, rgba(hot, clamp(0.76 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.26, rgba(mixHex(system.tint, '#ffffff', 0.2), clamp(0.48 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.56, rgba(system.tint, clamp(0.2 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.82, rgba(system.tint, clamp(0.05 * dim * glowScale, 0, 1)))
               core.addColorStop(1, rgba(system.tint, 0))
             }
             ctx.save()
@@ -1275,7 +1279,7 @@ export function AtlasCosmosCanvas({
             // Thin dark-gold accretion ring in the galaxy disk plane.
             drawSunArc(
               system,
-              system.sunRadius * 2.35,
+              ringScale * system.sunRadius * 2.35,
               0,
               0,
               0,
@@ -1288,7 +1292,7 @@ export function AtlasCosmosCanvas({
             )
             drawSunArc(
               system,
-              system.sunRadius * 2.05,
+              ringScale * system.sunRadius * 2.05,
               0,
               0,
               0,
@@ -1302,7 +1306,7 @@ export function AtlasCosmosCanvas({
           }
           // Smooth lat-long wireframe sphere. Each meridian/parallel is its own
           // closed path, so no segment can bridge across the sphere interior.
-          const meshRadius = system.sunRadius * (isMain ? 1 : 0.72)
+          const meshRadius = (radius * (isMain ? 0.92 : 0.86)) / Math.max(0.0001, camera.base * point.scale)
           const spin = isMain ? now * 0.00011 : now * 0.00011 + hashStringRuntime(system.slug) * 1.4
           const tilt = 0.28
           const camDistMesh = camera.camDist ?? COSMOS_FOCAL
@@ -1339,8 +1343,8 @@ export function AtlasCosmosCanvas({
           ctx.save()
           ctx.globalCompositeOperation = 'source-over'
           ctx.strokeStyle = isMain ? '#efe0b0' : rgba(system.tint, (isHover ? 0.8 : 0.5) * dim)
-          ctx.globalAlpha = isMain ? clamp(0.42 * dim, 0, 1) : 0.55 * dim
-          ctx.lineWidth = isMain ? 0.72 : 0.68
+          ctx.globalAlpha = isMain ? clamp(0.26 * dim, 0, 0.3) : clamp(0.24 * dim, 0, 0.3)
+          ctx.lineWidth = isMain ? 0.62 : 0.58
           const meridians = isMain ? 4 : 3
           for (let m = 0; m < meridians; m += 1) {
             const lon = (m / meridians) * Math.PI
@@ -1372,7 +1376,7 @@ export function AtlasCosmosCanvas({
             for (const ring of closedRings) {
               drawSunArc(
                 system,
-                system.sunRadius * ring.radius,
+                ringScale * system.sunRadius * ring.radius,
                 ring.tiltX,
                 ring.tiltZ,
                 ringSpin,

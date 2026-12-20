@@ -338,6 +338,13 @@ export function cosmosCameraDistance(galaxyRadius: number): number {
 export function nodeZoomScale(zoom: number): number {
   return Math.min(1.85, Math.max(1, Math.pow(Math.max(1, zoom), 0.35)))
 }
+
+/** Hard cap on a sun's on-screen radius: MAIN CORE 34-46px, sub-cores 20-30px by spectral class. */
+export function clampSunScreenRadius(rawRadius: number, isMain: boolean, radiusScale = 1): number {
+  const maxSub = 20 + ((clamp(radiusScale, 0.72, 1.3) - 0.72) / (1.3 - 0.72)) * 10
+  const maxRadius = isMain ? 40 : maxSub
+  return clamp(rawRadius, 4.5, maxRadius)
+}
 /** Disk spacing factor relative to local system extents; effective galaxyRadius is ~1.56× previous. */
 export const GALAXY_SPREAD = 3.2
 /** Local solar-system scale: 2.01× more compact than the previous 1.85. */
@@ -881,7 +888,7 @@ export function buildGalaxy(
   // field and darker gaps. No per-system spiral worms, no additive buildup.
   const diskRadius = galaxyRadius
   const minRadius = 0.55
-  const dustBudget = Math.min(6500, Math.max(4500, noteNodes.length * 14))
+  const dustBudget = Math.min(9000, Math.max(6000, noteNodes.length * 18))
   const nearestSystem = (x: number, z: number): string => {
     let best = main.slug
     let bestDistance = Number.POSITIVE_INFINITY
@@ -901,8 +908,12 @@ export function buildGalaxy(
     if (inArm) {
       radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.8)
       const arm = Math.floor(rand() * GALAXY_ARM_COUNT)
-      const width = 0.18 + 0.09 * (radius / Math.max(1, diskRadius))
-      angle = (arm / GALAXY_ARM_COUNT) * TAU + radius * GALAXY_ARM_TWIST + gaussian(rand) * width
+      const width = 0.16 + 0.07 * (radius / Math.max(1, diskRadius))
+      // Match the volume shader's log-spiral arms so every dust star sits on a filament.
+      angle =
+        (arm / GALAXY_ARM_COUNT) * TAU +
+        1.733 * Math.log(radius / Math.max(1, diskRadius) + 0.085) +
+        gaussian(rand) * width
     } else {
       radius = minRadius + (diskRadius - minRadius) * Math.sqrt(rand())
       angle = rand() * TAU + gaussian(rand) * 0.25
@@ -922,7 +933,7 @@ export function buildGalaxy(
       z,
       size,
       alpha,
-      cool: rand() > 0.45,
+      cool: rand() > 0.18,
       systemSlug: nearestSystem(x, z)
     })
   }

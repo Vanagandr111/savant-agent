@@ -50,10 +50,10 @@ void main() {
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
   float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.35 : 1.0;
-  vAlpha = aAlpha * (0.8 + 0.3 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.6 : 1.0) * (1.0 - uMacroLod * 0.88);
+  vAlpha = aAlpha * (0.8 + 0.3 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.6 : 1.0) * (0.72 + 0.52 * uMacroLod);
   vCool = aCool;
-  float px = aSize * (1.5 + 0.45 * depthNorm);
-  gl_PointSize = clamp(px, 1.3, 2.8) * uDpr;
+  float px = aSize * (1.15 + 0.35 * depthNorm) * (1.0 + uMacroLod * 0.12);
+  gl_PointSize = clamp(px, 1.0, 2.2) * uDpr;
 }
 `
 
@@ -67,11 +67,11 @@ void main() {
   float dist = length(d);
   if (dist > 0.5) discard;
   float soft = smoothstep(0.5, 0.14, dist);
-  // Warm ivory (#efe0b0) and cold blue (#a8bed8) for readable spiral streams.
-  vec3 warm = vec3(0.937, 0.878, 0.690);
-  vec3 cool = vec3(0.659, 0.745, 0.847);
+  // Cool blue-white grains dominate; rare warm golden star knots.
+  vec3 warm = vec3(0.91, 0.72, 0.43);
+  vec3 cool = vec3(0.64, 0.75, 0.92);
   vec3 color = mix(warm, cool, clamp(vCool, 0.0, 1.0));
-  float alpha = clamp(vAlpha * soft, 0.0, 0.92);
+  float alpha = clamp(vAlpha * soft, 0.0, 0.78);
   outColor = vec4(color, alpha);
 }
 `
@@ -211,8 +211,8 @@ float vnoise(vec2 p) {
 }
 float fbm(vec2 p) {
   float v = 0.0;
-  float amp = 0.55;
-  for (int i = 0; i < 3; i++) {
+  float amp = 0.5;
+  for (int i = 0; i < 4; i++) {
     v += amp * vnoise(p);
     p = p * 2.03 + vec2(13.7, 7.1);
     amp *= 0.5;
@@ -247,49 +247,60 @@ void main() {
   }
   t0 = max(t0, 0.0);
 
-  // Sixteen lightweight samples through the galactic volume; finer steps keep
-  // outer spiral arms legible at far macro distance.
-  float dt = (t1 - t0) / 16.0;
+  // Loose fibrous spiral: 12 samples, domain-warped 4-octave fBm filaments,
+  // subtractive dark dust lanes on the inner arm edges, restrained opacity.
+  float dt = (t1 - t0) / 12.0;
   float trans = 1.0;
   vec3 acc = vec3(0.0);
   float twist = 5.2 + sin(uTime * 0.03) * 0.12;
-  vec3 cold = vec3(140.0, 166.0, 201.0) / 255.0;
-  vec3 slate = vec3(110.0, 141.0, 181.0) / 255.0;
-  vec3 warm = vec3(216.0, 194.0, 150.0) / 255.0;
-  for (int i = 0; i < 16; i++) {
+  vec3 warm = vec3(240.0, 207.0, 146.0) / 255.0;   // #f0cf92 bulge
+  vec3 amber = vec3(184.0, 146.0, 98.0) / 255.0;   // dusty amber transition
+  vec3 cool = vec3(106.0, 142.0, 199.0) / 255.0;   // #6a8ec7
+  vec3 coolHi = vec3(163.0, 192.0, 235.0) / 255.0; // #a3c0eb
+  vec2 drift = vec2(uTime * 0.002, -uTime * 0.0015);
+  for (int i = 0; i < 12; i++) {
     float t = t0 + (float(i) + 0.5) * dt;
     vec3 p = ro + rd * t;
     float rr = length(p.xz) / R;
     if (rr >= 1.0) {
       continue;
     }
-    float radial = smoothstep(1.0, mix(0.28, 0.16, uMacroLod), rr);
+    float radial = smoothstep(1.0, mix(0.24, 0.14, uMacroLod), rr);
     if (radial <= 0.001) {
       continue;
     }
+    vec2 q = p.xz / max(1.0, R);
+    float f1 = fbm(q * 3.2 + vec2(3.1, 1.7) + drift);
+    float f2 = fbm(q * 7.4 + vec2(f1 * 2.4, -f1 * 1.8) + vec2(-2.3, 5.9));
+    float warp = (f1 - 0.5) * 1.8;
     float theta = atan(p.z, p.x);
-    float wave = 0.5 + 0.5 * cos(3.0 * theta - twist * log(rr + 0.085));
-    float spiral = pow(wave, mix(2.2, 1.22, uMacroLod));
-    vec2 np = (p.xz / max(1.0, R)) * 3.6 + vec2(uTime * 0.0012, -uTime * 0.0008);
-    float turbulence = fbm(np);
-    float arms = smoothstep(0.28, 0.78, spiral + (turbulence - 0.5) * 0.38);
-    float center = smoothstep(0.38, 0.0, rr);
-    float bulge = exp(-(rr * rr) / 0.055);
-    float taper = mix(0.34, 0.72, 1.0 - smoothstep(0.0, 0.8, rr)) + uMacroLod * 0.12;
+    float phase = 3.0 * theta - twist * log(rr + 0.085) + warp;
+    float wave = 0.5 + 0.5 * cos(phase);
+    float arm = smoothstep(0.42, 0.88, wave + (f2 - 0.5) * 0.5);
+    float filaments = smoothstep(0.34, 0.78, f2 + arm * 0.32);
+    float dustWave = 0.5 + 0.5 * cos(phase + 1.25);
+    float dustLane = smoothstep(0.58, 0.92, dustWave) * smoothstep(0.18, 0.55, rr);
+    float center = smoothstep(0.3, 0.0, rr);
+    float bulge = exp(-(rr * rr) / 0.06);
+    float taper = mix(0.34, 0.72, 1.0 - smoothstep(0.0, 0.8, rr)) + uMacroLod * 0.1;
     float sigma = H * taper;
     float edgeFade = smoothstep(1.0, 0.72, abs(p.y) / H);
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
+    float clouds = filaments * arm * (0.72 + 0.4 * (1.0 - rr)) + 0.025;
+    float dustCut = 1.0 - 0.85 * dustLane;
     float density = radial * (
-      diskVert * (arms * mix(0.62, 1.65, uMacroLod) + 0.035 + center * mix(0.1, 0.018, uMacroLod))
-      + bulgeVert * bulge * mix(0.5, 0.26, uMacroLod)
+      diskVert * clouds * dustCut
+      + bulgeVert * bulge * 0.34
     );
-    float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 3.4) * dt);
-    vec3 col = mix(warm, mix(cold, slate, smoothstep(0.62, 1.0, rr)), smoothstep(0.06, 0.78, rr));
-    col *= 1.0 + uMacroLod * 0.45;
+    float aStep = 1.0 - exp(-density * 0.011 * (1.0 + uMacroLod * 0.2) * dt);
+    vec3 armCol = mix(cool, coolHi, smoothstep(0.3, 0.85, filaments));
+    vec3 outer = mix(amber, armCol, smoothstep(0.25, 0.62, rr));
+    vec3 col = mix(warm, outer, smoothstep(0.05, 0.4, rr));
+    col *= 0.85 + 0.15 * filaments;
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
-    if (trans < 0.03) {
+    if (trans < 0.02) {
       break;
     }
   }
@@ -298,7 +309,7 @@ void main() {
     discard;
   }
   vec3 col = acc / max(0.0001, 1.0 - trans);
-  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 1.0), 0.0, 0.82));
+  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 0.1), 0.0, 0.55));
 }
 `
 
