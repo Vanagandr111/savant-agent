@@ -277,7 +277,6 @@ void main() {
     float theta = atan(p.z, p.x);
     float spin = twist * log(rr + 0.085);
     float armField = 0.0;
-    float dustWave = 0.0;
     // Five main log-spiral arms with per-arm density asymmetry.
     for (int k = 0; k < 5; k++) {
       float ak = float(k);
@@ -286,8 +285,9 @@ void main() {
       float waveK = 0.5 + 0.5 * cos(phaseK);
       float armK = smoothstep(0.62, 0.94, waveK + (f2 - 0.5) * 0.38) * weight;
       armField = max(armField, armK);
-      dustWave = max(dustWave, smoothstep(0.62, 0.94, 0.5 + 0.5 * cos(phaseK + 1.25)));
     }
+    // Dark dust lane on the inner edge of the dominant spiral, not max over arms.
+    float dustWave = smoothstep(0.62, 0.94, 0.5 + 0.5 * cos(5.0 * theta - spin + warp + 1.25));
     // Fainter secondary spurs/branches between the main arms.
     float spurPhase = 6.0 * theta - spurTwist * log(rr + 0.085) + warp * 1.4 + 1.7;
     float spurWave = smoothstep(0.86, 0.99, 0.5 + 0.5 * cos(spurPhase))
@@ -303,7 +303,7 @@ void main() {
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     float clouds = filaments * arm * (0.72 + 0.4 * (1.0 - rr)) + 0.025;
-    float dustCut = 1.0 - 0.85 * dustLane;
+    float dustCut = 1.0 - 0.9 * dustLane;
     float density = radial * (
       diskVert * clouds * dustCut
       + bulgeVert * bulge * 0.34
