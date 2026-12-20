@@ -556,17 +556,21 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
         read_reasoning_catalog = _reasoning_catalog_reader(slug.lower())
         for model in row.get("models") or []:
             reasoning = True
+            supports_vision = False
             if get_model_capabilities is not None and slug:
                 try:
                     meta = get_model_capabilities(slug, model, config=metadata_config)
-                    if meta is not None and meta.supports_reasoning is not None:
-                        reasoning = meta.supports_reasoning
+                    if meta is not None:
+                        if meta.supports_reasoning is not None:
+                            reasoning = meta.supports_reasoning
+                        if meta.supports_vision is not None:
+                            supports_vision = bool(meta.supports_vision)
                 except Exception:
                     reasoning = True
 
             fast = resolve_fast_mode_overrides(
                 model, provider=slug, base_url=row.get("api_url")) is not None
-            entry: dict[str, Any] = {"fast": fast, "reasoning": reasoning}
+            entry: dict[str, Any] = {"fast": fast, "reasoning": reasoning, "supports_vision": supports_vision}
             if fast and model_supports_ultrafast(model) and ultrafast_offered(
                     model, provider=slug, base_url=row.get("api_url")):
                 entry["ultrafast"] = True
@@ -589,6 +593,9 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
                     entry["reasoning"] = False
                 elif detail:
                     entry["can_disable_reasoning"] = not detail.get("mandatory")
+                if isinstance(detail, dict) and isinstance(detail.get("supports_vision"), bool):
+                    # Aggregator's own /v1/models modalities are authoritative for the vision flag.
+                    entry["supports_vision"] = detail["supports_vision"]
 
             caps[model] = entry
 

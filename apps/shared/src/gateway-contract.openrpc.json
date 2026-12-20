@@ -11018,6 +11018,36 @@
             "default": null,
             "title": "Fast"
           },
+          "generation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Generation"
+          },
+          "vision_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "aux_fast",
+                  "aux_detailed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vision Mode"
+          },
           "title": {
             "anyOf": [
               {
@@ -14122,6 +14152,10 @@
               },
               {
                 "type": "boolean"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
@@ -26486,6 +26520,11 @@
           },
           "reasoning": {
             "title": "Reasoning",
+            "type": "boolean"
+          },
+          "supports_vision": {
+            "default": false,
+            "title": "Supports Vision",
             "type": "boolean"
           },
           "can_disable_reasoning": {
@@ -40693,6 +40732,28 @@
             "title": "Fast",
             "type": "boolean"
           },
+          "generation": {
+            "additionalProperties": true,
+            "title": "Generation",
+            "type": "object"
+          },
+          "vision_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "aux_fast",
+                  "aux_detailed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vision Mode"
+          },
           "yolo": {
             "default": false,
             "title": "Yolo",
@@ -41724,6 +41785,28 @@
             "default": false,
             "title": "Fast",
             "type": "boolean"
+          },
+          "generation": {
+            "additionalProperties": true,
+            "title": "Generation",
+            "type": "object"
+          },
+          "vision_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "aux_fast",
+                  "aux_detailed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Vision Mode"
           },
           "yolo": {
             "default": false,

@@ -620,6 +620,14 @@ def local_session_info(authority, ref):
             **({'edit_approval_policy': policy.edit_approval_policy} if policy and policy.source == 'acp' else {})}
     peek = getattr(authority.runner, '_peek_session_state', None)
     state = peek(live.route) if peek is not None else None
+    try:
+        from hermes_cli.generation_config import configured_generation
+        from hermes_cli.vision_config import resolve_vision_mode
+        info['generation'] = configured_generation()
+        info['vision_mode'] = resolve_vision_mode()
+    except Exception:
+        info['generation'] = {}
+        info['vision_mode'] = 'native'
     override = state.conversation.reasoning_override if state is not None else None  # a typed /reasoning
     info.update(_resolve_session_effort_fields(
         authority, live, agent, policy, model=info['model'], reasoning_override=override,

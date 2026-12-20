@@ -282,6 +282,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
     },
 
+    # Dynamic LLM generation overrides for the main chat (Brain sliders). `null` = provider
+    # default: the key is omitted from the API request entirely. Read per request by
+    # agent/fast_mode.py:effective_request_overrides (never baked into the cached agent).
+    "generation": {
+        "temperature": None,        # 0.0 .. 2.0
+        "top_p": None,              # 0.0 .. 1.0
+        "frequency_penalty": None,  # -2.0 .. 2.0
+        "presence_penalty": None,   # -2.0 .. 2.0
+        "max_tokens": None,         # int > 0
+    },
+
     "terminal": {
         "backend": "local",
         "modal_mode": "auto",
@@ -761,8 +772,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Per-task blocks share one shape (_aux): provider "auto" = inherit the main model; base_url
         # overrides provider; api_key falls back to OPENAI_API_KEY (OpenAI hosts only); reasoning_effort:
         # none|minimal|low|medium|high|xhigh|max|ultra ("" = provider default); extra_body =
-        # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s).
-        "vision": _aux(120, download_timeout=30),
+        # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s);
+        # prompt_mode "fast" = concise answer to the question only, "detailed" = full structured
+        # image description then the answer (default, backward compatible); system_prompt replaces
+        # the default analyst system message when set.
+        "vision": _aux(120, download_timeout=30, prompt_mode="detailed", system_prompt=None),
         # web_extract, session_search, skills_hub: no aux LLM any more, leftover blocks are ignored.
         # Compression: raise timeout for local models. no_progress_timeout: seconds a streamed call
         # goes without a substantive chunk before it fails fast into retry/fallback; None = built-in

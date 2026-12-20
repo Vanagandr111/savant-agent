@@ -68,6 +68,54 @@ def _cfg_auxiliary(*keys: str, default=None):
         return default
 
 
+def _auxiliary_vision_block_readonly() -> dict:
+    """Fresh ``auxiliary.vision`` block (cache keyed by file signature; no write-side mutation)."""
+    try:
+        from hermes_cli.config import cfg_get, load_config_readonly
+        block = cfg_get(load_config_readonly(), "auxiliary", "vision", default={})
+        return block if isinstance(block, dict) else {}
+    except Exception:
+        return {}
+
+
+_DEFAULT_VISION_SYSTEM_PROMPT = (
+    "You are an attentive visual analyst. Examine the image carefully before answering. "
+    "Base every claim on what is actually visible and never invent details that are not shown."
+)
+_FAST_VISION_PROMPT = (
+    "Answer the following question about this image concisely and accurately. "
+    "Focus only on details relevant to the question:\n\n"
+)
+_DETAILED_VISION_PROMPT = (
+    "First describe everything visible in this image in a structured way: the overall context, "
+    "all visible text (including legible OCR), UI elements or objects and their layout. "
+    "Then answer the following question thoroughly using that description:\n\n"
+)
+
+
+def _vision_prompt_selection(question: str) -> tuple[str, str | None]:
+    """``(user_prompt, system_prompt)`` for ``auxiliary.vision.prompt_mode`` (default detailed).
+
+    ``fast`` answers only the question; ``detailed`` first describes the whole image, then the
+    answer. ``auxiliary.vision.system_prompt`` replaces the default analyst system message
+    (and applies to fast too); in fast mode without a custom prompt there is no system message.
+    """
+    block = _auxiliary_vision_block_readonly()
+    mode = str(block.get("prompt_mode") or "detailed").strip().lower()
+    if mode not in {"fast", "detailed"}:
+        mode = "detailed"
+    custom = str(block.get("system_prompt") or "").strip() or None
+    if mode == "fast":
+        return _FAST_VISION_PROMPT + question, custom
+    return _DETAILED_VISION_PROMPT + question, custom or _DEFAULT_VISION_SYSTEM_PROMPT
+
+
+def _vision_configured_system_prompt() -> str | None:
+    raw = _auxiliary_vision_block_readonly().get("system_prompt")
+    text = str(raw or "").strip()
+    return text or None
+
+
 def _read_vision_setting(env_var: str, key: str, cast, minimum=None):
     """Env var → ``auxiliary.vision.<key>`` → None. Values that fail ``cast`` or fall below
     ``minimum`` are skipped in favor of the next source (a cap can never be disabled by a bad value)."""
@@ -776,10 +824,15 @@ def _aux_call_kwargs(messages: list, model: Optional[str], default_timeout: floa
             **({"model": model} if model else {})}
 
 
-def _media_messages(user_prompt: str, part_type: str, data_url: str) -> list:
-    """Single user message: text + one ``image_url``/``video_url`` data-URL part."""
-    return [{"role": "user", "content": [
-        {"type": "text", "text": user_prompt}, {"type": part_type, part_type: {"url": data_url}}]}]
+def _media_messages(user_prompt: str, part_type: str, data_url: str, system_prompt: str | None = None) -> list:
+    """Single user message (+ optional leading ``system`` message): text + one media data-URL part."""
+    messages: list = []
+    system = str(system_prompt or "").strip()
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": [
+        {"type": "text", "text": user_prompt}, {"type": part_type, part_type: {"url": data_url}}]})
+    return messages
 
 
 # Aux-LLM error classification: first matching hint set wins (billing → capability → size/format).
@@ -892,9 +945,11 @@ async def _run_analysis(
 
 async def vision_analyze_tool(
     image_url: str, user_prompt: str, model: str | None = None,
-    task_id: Optional[str] = None, region: Optional[list] = None) -> str:
+    task_id: Optional[str] = None, region: Optional[list] = None,
+    system_prompt: str | None = None) -> str:
     """Describe an image (URL, local path, data: URL) with the auxiliary vision LLM. ``user_prompt``
-    is pre-formatted by the caller. Temp images live under $HERMES_HOME/cache/vision/."""
+    is pre-formatted by the caller. ``system_prompt`` (default: ``auxiliary.vision.system_prompt``
+    when set) is sent as a leading system message. Temp images live under $HERMES_HOME/cache/vision/."""
     async def stage(prompt: str, debug_call_data: dict, temp_paths: list) -> tuple:
         prepared = await _prepare_image(image_url, task_id, region, validate_decode=False)
         temp_paths.append(prepared.path)
@@ -910,7 +965,8 @@ async def vision_analyze_tool(
             if len(image_data_url) > _MAX_BASE64_BYTES:
                 raise ValueError(_too_large_message(image_data_url))
         debug_call_data["image_size_bytes"] = prepared.size_bytes
-        messages = _media_messages(prompt, "image_url", image_data_url)
+        effective_system_prompt = system_prompt if system_prompt is not None else _vision_configured_system_prompt()
+        messages = _media_messages(prompt, "image_url", image_data_url, system_prompt=effective_system_prompt)
         logger.info("Processing image with vision model...")
         call_kwargs = _aux_call_kwargs(messages, model, 120.0)
         _load_auxiliary_client()
@@ -923,7 +979,7 @@ async def vision_analyze_tool(
                 "API rejected image (%.1f MB, likely too large); auto-resizing to ~%.0f MB and retrying...",
                 len(image_data_url) / (1024 * 1024), _RESIZE_TARGET_BYTES / (1024 * 1024))
             image_data_url = await _resize_prepared(prepared, _scale_info)
-            messages[0]["content"][1]["image_url"]["url"] = image_data_url
+            messages[-1]["content"][1]["image_url"]["url"] = image_data_url
             response = await async_call_llm(**call_kwargs)
         analysis = await _call_vision_llm(
             call_kwargs, "Vision LLM returned empty content, retrying once", response)
@@ -1026,11 +1082,11 @@ async def _handle_vision_analyze(args: dict[str, Any], **kw: Any) -> str:
         return await _vision_analyze_native(image_url, question, task_id=task_id, region=region)
 
     # Legacy path: aux LLM describes the image and we return its text.
-    full_prompt = (
-        "Fully describe and explain everything about this image, then answer the "
-        f"following question:\n\n{question}")
+    # Selected fresh per call through auxiliary.vision.prompt_mode (default "detailed").
+    full_prompt, system_prompt = _vision_prompt_selection(question)
     model = _configured_aux_model(("vision",), ("AUXILIARY_VISION_MODEL",))
-    return await vision_analyze_tool(image_url, full_prompt, model, task_id=task_id, region=region)
+    return await vision_analyze_tool(
+        image_url, full_prompt, model, task_id=task_id, region=region, system_prompt=system_prompt)
 
 
 registry.register(

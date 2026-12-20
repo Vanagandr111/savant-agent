@@ -6,7 +6,7 @@ Keys match exactly except ``details_mode.<section>`` (prefix) and ``_DISPLAY_TOG
 
 import os
 
-from hermes_cli.config_backend import ConfigWriteError
+from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigWriteError
 from hermes_constants import INDICATOR_STYLES
 
 from .method_ctx import HandlerRegistry, bind_module
@@ -568,6 +568,47 @@ def _set_daybreak(rid, params, key, value, session):
     return _kv(rid, key, on)
 
 
+@_cfgset_guarded
+def _set_generation(rid, params, key, value, session):
+    """``generation``: dynamic LLM sampling overrides saved to config.yaml (all values null = Auto).
+
+    Partial dicts merge over the current block; ``"reset"`` clears every field to null. Read per
+    request by ``agent.fast_mode.effective_request_overrides`` — no AIAgent rebuild.
+    """
+    from hermes_cli.generation_config import (
+        GENERATION_KEYS, GenerationConfigError, merge_generation_patch, parse_generation_update,
+    )
+    try:
+        patch = parse_generation_update(value)
+    except GenerationConfigError as exc:
+        return _err(rid, 4002, str(exc))
+    _refuse_managed_keys("generation", *(f"generation.{key}" for key in GENERATION_KEYS))
+    cfg = None
+    with CONFIG_MUTATION_LOCK:
+        cfg = _load_cfg_raw()
+        new = merge_generation_patch(cfg.get("generation") if isinstance(cfg, dict) else None, patch)
+        _write_config_keys({"generation": new})
+    _emit_all_session_info()
+    return _kv(rid, key, new)
+
+
+@_cfgset_guarded
+def _set_vision_mode(rid, params, key, value, session):
+    """``vision_mode``: native | aux_fast | aux_detailed. Always writes an explicit
+    ``agent.image_input_mode`` (native/text — never auto, which an explicit aux.vision model would
+    override) and, for aux modes, ``auxiliary.vision.prompt_mode`` (fast/detailed)."""
+    from hermes_cli.vision_config import normalize_vision_mode, vision_mode_updates
+    try:
+        mode = normalize_vision_mode(value)
+    except ValueError as exc:
+        return _err(rid, 4002, str(exc))
+    updates = vision_mode_updates(mode)
+    with CONFIG_MUTATION_LOCK:
+        _write_config_keys(updates)
+    _emit_all_session_info()
+    return _kv(rid, key, mode)
+
+
 # ── dispatch
 
 _CONFIG_SETTERS = {
@@ -577,7 +618,8 @@ _CONFIG_SETTERS = {
     "density": _set_toggle, "battery": _set_toggle, "timestamps": _set_toggle, "theme": _set_word,
     "statusbar": _set_toggle, "mouse": _set_toggle, "indicator": _set_word, "voice.voice_chat_mode": _set_word,
     "cwd": _set_cwd, "terminal.cwd": _set_cwd, "workdir": _set_cwd,
-    "prompt": _set_prompt, "personality": _set_personality, "skin": _set_skin, "daybreak": _set_daybreak}
+    "prompt": _set_prompt, "personality": _set_personality, "skin": _set_skin, "daybreak": _set_daybreak,
+    "generation": _set_generation, "vision_mode": _set_vision_mode}
 
 # Keys whose sessionless branch writes a different, wider scope than the session branch (config.yaml's
 # agent.* for every surface, the process env every later child inherits). A non-empty session_id this

@@ -75,9 +75,25 @@ def begin_turn(agent: Any, conversation_history: Any) -> None:
 
 
 def effective_request_overrides(agent: Any) -> dict[str, Any]:
-    """``agent.request_overrides`` plus the fast override while the window is open, minus
-    ``speed`` for a model this session learned has no fast capacity."""
+    """Provider/runtime ``agent.request_overrides`` → live config ``generation`` → this turn's
+    overrides (``_gateway_turn_request_overrides``), plus the fast override while the window is
+    open, minus ``speed`` for a model this session learned has no fast capacity.
+
+    ``generation`` is read fresh from config.yaml on every call (``load_config_readonly``), so a
+    slider saved mid-session reaches the next API request without rebuilding the cached agent.
+    """
     overrides = dict(getattr(agent, "request_overrides", None) or {})
+    turn_overrides = dict(getattr(agent, "_gateway_turn_request_overrides", None) or {})
+    # agent.request_overrides already carries the per-turn layer merged by run_turn_runner; strip
+    # it here so config ``generation`` sits BETWEEN the base overrides and the turn overrides.
+    for key, value in turn_overrides.items():
+        if overrides.get(key) == value:
+            overrides.pop(key, None)
+    try:
+        from hermes_cli.generation_config import generation_request_overrides
+        overrides.update(generation_request_overrides())
+    except Exception:
+        pass  # config unavailable/malformed: generation sliders simply don't add fields
     if getattr(agent, "service_tier", None) in BOUNDED_MODES and time.monotonic() < getattr(agent, "_fast_until", 0.0):
         from hermes_cli.models import resolve_fast_mode_overrides
         base_url = getattr(agent, "base_url", None)
@@ -86,6 +102,7 @@ def effective_request_overrides(agent: Any) -> dict[str, Any]:
         overrides.update(
             resolve_fast_mode_overrides(getattr(agent, "model", None), provider=getattr(agent, "provider", None), base_url=base_url) or {}
         )
+    overrides.update(turn_overrides)
     if "speed" in overrides and getattr(agent, "model", None) in (getattr(agent, "_fast_mode_unavailable_models", None) or ()):
         overrides.pop("speed", None)
     from agent.codex_service_tiers import apply_daybreak, negotiate_request_tier

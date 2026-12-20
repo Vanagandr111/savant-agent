@@ -528,7 +528,7 @@ export interface ConfigSetParams {
 /** ``{key, value}`` plus the setter's extras: model switches add ``warning`` / ``confirm_required`` / ``confirm_message`` / ``scope`` / ``deferred``; ``focus`` adds ``tool_progress``; ``cwd`` adds ``cwd`` / ``branch``; ``personality`` adds ``history_reset`` / ``info``; ``yolo`` reports its ``scope``. ``value`` is a bool only for the display toggles. */
 export interface ConfigSetResult {
   key: string
-  value?: string | boolean | null
+  value?: string | boolean | Record<string, unknown> | null
   warning?: string | null
   confirm_required?: boolean | null
   confirm_message?: string | null
@@ -548,6 +548,8 @@ export interface SessionLiveInfo {
   reasoning_effort_wire?: string
   service_tier?: string
   fast?: boolean
+  generation?: Record<string, unknown>
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -905,6 +907,7 @@ export interface ModelCapabilities {
   daybreak?: boolean
   context_window?: number | null
   reasoning: boolean
+  supports_vision?: boolean
   can_disable_reasoning?: boolean | null
   reasoning_efforts?: string[] | null
 }
@@ -3669,6 +3672,8 @@ export interface SessionCwdSetResult {
   reasoning_effort_wire?: string
   service_tier?: string
   fast?: boolean
+  generation?: Record<string, unknown>
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -5115,6 +5120,8 @@ export interface CanonicalSessionInfo {
   reasoning_effort_wire?: string | null
   service_tier?: string | null
   fast?: boolean | null
+  generation?: Record<string, unknown> | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
   title?: string | null
   archived?: boolean | null
   started_at?: number | null

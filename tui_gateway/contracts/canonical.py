@@ -213,6 +213,9 @@ class CanonicalSessionInfo(SessionInventoryFields, OpenModel):
     reasoning_effort_wire: str | None = None
     service_tier: str | None = None
     fast: bool | None = None
+    # Dynamic chat generation overrides (null = Auto) and the computed eyes mode.
+    generation: dict[str, JsonValue] | None = None
+    vision_mode: Literal["native", "aux_fast", "aux_detailed"] | None = None
     # What main's classic CLI read off itself (/status, status bar, exit summary).
     title: str | None = None
     # SQLite stores 0/1; the wire is a JSON boolean so Desktop's ``archived === true`` probe matches.
