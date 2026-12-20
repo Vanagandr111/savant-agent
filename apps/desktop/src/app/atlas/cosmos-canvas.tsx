@@ -1509,11 +1509,11 @@ export function AtlasCosmosCanvas({
           const system = current.systems.find(item => item.slug === planet.systemSlug)
           const tint = system?.tint ?? '#ffe0a0'
           ctx.save()
-          const burstRadius = 6 + 24 * phase.progress
+          const burstRadius = 8 + 32 * phase.progress
           if (phase.flash > 0.01) {
             const flash = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, burstRadius)
-            flash.addColorStop(0, `rgba(255, 248, 228, ${0.85 * phase.flash})`)
-            flash.addColorStop(0.35, rgba(tint, 0.5 * phase.flash))
+            flash.addColorStop(0, `rgba(255, 250, 236, ${0.95 * phase.flash})`)
+            flash.addColorStop(0.35, rgba(tint, 0.65 * phase.flash))
             flash.addColorStop(1, rgba(tint, 0))
             ctx.fillStyle = flash
             ctx.beginPath()
@@ -1521,28 +1521,28 @@ export function AtlasCosmosCanvas({
             ctx.fill()
           }
           if (phase.ring > 0.01) {
-            ctx.strokeStyle = rgba(tint, 0.62 * phase.ring)
-            ctx.lineWidth = 0.9
+            ctx.strokeStyle = rgba(tint, 0.85 * phase.ring)
+            ctx.lineWidth = 1.4
             ctx.beginPath()
-            ctx.arc(point.x, point.y, 5 + 26 * phase.progress, 0, TAU)
+            ctx.arc(point.x, point.y, 6 + 34 * phase.progress, 0, TAU)
             ctx.stroke()
           }
           if (phase.sparks > 0.01) {
-            const count = 12
+            const count = 18
             for (let index = 0; index < count; index += 1) {
-              const angle = (index / count) * TAU + hashStringRuntime(`${nodeId}:b:${index}`) * 0.6
-              const speed = 10 + hashStringRuntime(`${nodeId}:s:${index}`) * 16
-              const dist = 3 + speed * phase.progress
+              const angle = (index / count) * TAU + hashStringRuntime(`${nodeId}:b:${index}`) * 0.5
+              const speed = 16 + hashStringRuntime(`${nodeId}:s:${index}`) * 24
+              const dist = 4 + speed * phase.progress
               const sx = point.x + Math.cos(angle) * dist
-              const sy = point.y + Math.sin(angle) * dist * 0.72
-              ctx.fillStyle = rgba(index % 3 === 0 ? '#fff3d6' : tint, 0.72 * phase.sparks)
+              const sy = point.y + Math.sin(angle) * dist * 0.78
+              ctx.fillStyle = rgba(index % 3 === 0 ? '#fff3d6' : tint, 0.9 * phase.sparks)
               ctx.beginPath()
-              ctx.arc(sx, sy, 0.8 + (index % 2) * 0.5, 0, TAU)
+              ctx.arc(sx, sy, 1.25 + (index % 2) * 0.6, 0, TAU)
               ctx.fill()
             }
           }
           if (phase.progress < 0.82) {
-            const rayAlpha = (1 - phase.progress / 0.82) * 0.6
+            const rayAlpha = (1 - phase.progress / 0.82) * 0.75
             for (const neighborId of Array.from(current.adjacency.get(nodeId) ?? []).slice(0, 5)) {
               const other = current.planetByNodeId.get(neighborId)
               if (other) {
@@ -1584,28 +1584,28 @@ export function AtlasCosmosCanvas({
           const point = proj(death.x, death.y, death.z)
           ctx.save()
           if (phase.collapse > 0.01) {
-            ctx.strokeStyle = `rgba(239, 224, 176, ${0.7 * phase.collapse})`
-            ctx.lineWidth = 1.1
+            ctx.strokeStyle = `rgba(239, 224, 176, ${0.85 * phase.collapse})`
+            ctx.lineWidth = 1.6
             ctx.beginPath()
-            ctx.arc(point.x, point.y, 12 * phase.collapse + 1, 0, TAU)
+            ctx.arc(point.x, point.y, 16 * phase.collapse + 2, 0, TAU)
             ctx.stroke()
           }
           if (phase.burst > 0.01) {
-            const burst = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, 20)
-            burst.addColorStop(0, `rgba(255, 244, 220, ${0.7 * phase.burst})`)
-            burst.addColorStop(0.5, `rgba(239, 224, 176, ${0.32 * phase.burst})`)
+            const burst = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, 30)
+            burst.addColorStop(0, `rgba(255, 247, 226, ${0.9 * phase.burst})`)
+            burst.addColorStop(0.5, `rgba(239, 224, 176, ${0.48 * phase.burst})`)
             burst.addColorStop(1, 'rgba(239, 224, 176, 0)')
             ctx.fillStyle = burst
             ctx.beginPath()
-            ctx.arc(point.x, point.y, 20, 0, TAU)
+            ctx.arc(point.x, point.y, 30, 0, TAU)
             ctx.fill()
-            const count = 14
+            const count = 18
             for (let spark = 0; spark < count; spark += 1) {
-              const angle = (spark / count) * TAU + hashStringRuntime(`${death.path}:d:${spark}`) * 0.7
-              const dist = 3 + (18 + hashStringRuntime(`${death.path}:v:${spark}`) * 22) * phase.progress
-              ctx.fillStyle = `rgba(255, 224, 176, ${0.7 * phase.burst})`
+              const angle = (spark / count) * TAU + hashStringRuntime(`${death.path}:d:${spark}`) * 0.6
+              const dist = 4 + (26 + hashStringRuntime(`${death.path}:v:${spark}`) * 30) * phase.progress
+              ctx.fillStyle = `rgba(255, 232, 190, ${0.9 * phase.burst})`
               ctx.beginPath()
-              ctx.arc(point.x + Math.cos(angle) * dist, point.y + Math.sin(angle) * dist * 0.75, 0.9, 0, TAU)
+              ctx.arc(point.x + Math.cos(angle) * dist, point.y + Math.sin(angle) * dist * 0.78, 1.3 + (spark % 2) * 0.5, 0, TAU)
               ctx.fill()
             }
           }
@@ -1613,18 +1613,18 @@ export function AtlasCosmosCanvas({
             // 1-2 short comet fragments fly outward from the collapsing star.
             for (let shard = 0; shard < 2; shard += 1) {
               const angle = hashStringRuntime(`${death.path}:sh:${shard}`) * TAU
-              const dist = 6 + (40 + shard * 16) * phase.progress
+              const dist = 8 + (52 + shard * 22) * phase.progress
               const hx = point.x + Math.cos(angle) * dist
-              const hy = point.y + Math.sin(angle) * dist * 0.65
-              const tail = 7 + 7 * phase.shards
-              const grad = ctx.createLinearGradient(hx, hy, hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.65)
-              grad.addColorStop(0, `rgba(255, 238, 208, ${0.8 * phase.shards})`)
+              const hy = point.y + Math.sin(angle) * dist * 0.68
+              const tail = 12 + 10 * phase.shards
+              const grad = ctx.createLinearGradient(hx, hy, hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.68)
+              grad.addColorStop(0, `rgba(255, 240, 212, ${0.95 * phase.shards})`)
               grad.addColorStop(1, 'rgba(160, 178, 204, 0)')
               ctx.strokeStyle = grad
-              ctx.lineWidth = 1.2
+              ctx.lineWidth = 1.8
               ctx.beginPath()
               ctx.moveTo(hx, hy)
-              ctx.lineTo(hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.65)
+              ctx.lineTo(hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.68)
               ctx.stroke()
             }
           }
