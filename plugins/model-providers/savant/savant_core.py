@@ -216,6 +216,33 @@ def resolve_endpoint(provider: str, model: str, *, refresh: bool = False) -> tup
     except Exception as exc:
         logger.warning("не разрешился эндпоинт провайдера %s: %s", provider, exc)
 
+    # Savant default model uses provider "savant": the generic "custom" name no longer
+    # inherits model.base_url automatically, while config still carries the Portal endpoint.
+    if provider.strip().lower() == "custom" and (not base_url or not api_key):
+        try:
+            from hermes_cli.config import get_env_value_prefer_dotenv, load_config_readonly
+
+            cfg = load_config_readonly() or {}
+            model_cfg = cfg.get("model") or {}
+            base_url = base_url or str(model_cfg.get("base_url") or "")
+            raw_key = str(model_cfg.get("api_key") or "")
+            if raw_key.startswith("${") and raw_key.endswith("}"):
+                raw_key = str(get_env_value_prefer_dotenv(raw_key[2:-1]) or "")
+            api_key = api_key or raw_key
+            if not api_key and base_url:
+                for entry in cfg.get("custom_providers") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    if str(entry.get("base_url") or "").rstrip("/") != base_url.rstrip("/"):
+                        continue
+                    env_name = str(entry.get("key_env") or "").strip()
+                    if env_name:
+                        api_key = str(get_env_value_prefer_dotenv(env_name) or "")
+                    if api_key:
+                        break
+        except Exception:
+            pass
+
     if not base_url or not api_key:
         try:
             from providers import get_provider_profile
