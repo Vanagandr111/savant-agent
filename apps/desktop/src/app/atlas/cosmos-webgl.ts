@@ -247,15 +247,15 @@ void main() {
   }
   t0 = max(t0, 0.0);
 
-  // Eight lightweight samples through the galactic volume (uniformly spread
-  // across the ellipsoid chord; thicker vertical profile keeps edge-on samples dense).
-  float dt = (t1 - t0) / 8.0;
+  // Sixteen lightweight samples through the galactic volume; finer steps keep
+  // outer spiral arms legible at far macro distance.
+  float dt = (t1 - t0) / 16.0;
   float trans = 1.0;
   vec3 acc = vec3(0.0);
   float twist = 5.2 + sin(uTime * 0.03) * 0.12;
   vec3 cold = vec3(86.0, 112.0, 148.0) / 255.0;
   vec3 warm = vec3(176.0, 128.0, 78.0) / 255.0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 16; i++) {
     float t = t0 + (float(i) + 0.5) * dt;
     vec3 p = ro + rd * t;
     float rr = length(p.xz) / R;
@@ -274,7 +274,7 @@ void main() {
     float arms = smoothstep(0.28, 0.78, spiral + (turbulence - 0.5) * 0.38);
     float center = smoothstep(0.38, 0.0, rr);
     float bulge = exp(-(rr * rr) / 0.055);
-    float taper = mix(0.3, 0.68, 1.0 - smoothstep(0.0, 0.8, rr));
+    float taper = mix(0.34, 0.72, 1.0 - smoothstep(0.0, 0.8, rr)) + uMacroLod * 0.12;
     float sigma = H * taper;
     float edgeFade = smoothstep(1.0, 0.72, abs(p.y) / H);
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
