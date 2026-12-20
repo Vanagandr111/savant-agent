@@ -9,6 +9,7 @@ blocks, frontmatter and inline technical tokens stay untouched.
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import hashlib
 import json
 import re
@@ -244,8 +245,21 @@ def _translate_masked_chunk(
     except TranslationError:
         raise
     except Exception as exc:
-        raise TranslationError(f"LLM translation request failed: {exc}") from exc
-    return _parse_translated_blocks(raw, len(blocks))
+        from atlas.aux_route import describe_atlas_aux_route
+
+        route = describe_atlas_aux_route("atlas_translator")
+        raise TranslationError(f"LLM translation request failed ({route}): {exc}") from exc
+    try:
+        return _parse_translated_blocks(raw, len(blocks))
+    except TranslationError:
+        if len(blocks) <= 1:
+            raise
+        # A model occasionally merges two short paragraphs; split the chunk
+        # and retry smaller pieces instead of failing the whole note.
+        middle = len(blocks) // 2
+        return _translate_masked_chunk(blocks[:middle], lang, aux_call) + _translate_masked_chunk(
+            blocks[middle:], lang, aux_call
+        )
 
 
 def _chunk_masked(masked: list[str]) -> list[list[int]]:
@@ -292,6 +306,7 @@ def _translate_chunks(
     ) as executor:
         futures = {
             executor.submit(
+                contextvars.copy_context().run,
                 _translate_masked_chunk,
                 [masked[index] for index in chunk],
                 lang,
@@ -508,6 +523,7 @@ def start_translation_job(
     *,
     force: bool = False,
     max_entries: int = MAX_ENTRIES,
+    profile: Optional[str] = None,
 ) -> dict[str, Any]:
     """Run a chunked translation in the background and expose live progress."""
     job_id = uuid.uuid4().hex
@@ -554,7 +570,16 @@ def start_translation_job(
                 job["error"] = str(exc)
                 job["updated_at"] = utc_now_iso()
 
-    threading.Thread(target=_runner, name=f"atlas-translate-{job_id[:8]}", daemon=True).start()
+    def _runner_entry() -> None:
+        try:
+            from hermes_cli.web_server_profiles import _config_profile_scope
+
+            with _config_profile_scope(profile):
+                _runner()
+        except Exception:
+            _runner()
+
+    threading.Thread(target=_runner_entry, name=f"atlas-translate-{job_id[:8]}", daemon=True).start()
     return get_translation_job(job_id)
 
 

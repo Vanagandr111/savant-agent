@@ -243,6 +243,31 @@ def test_background_translation_job_exposes_progress(tmp_path, monkeypatch):
     assert "RU Background job paragraph." in status["result"]["translated"]
 
 
+def test_malformed_chunk_count_splits_and_recovers(tmp_path):
+    vault = _vault(tmp_path)
+    rel = "cores/demo/wiki/concepts/split.md"
+    vault.write_note(
+        rel,
+        "---\nid: demo/split\ntitle: Split\ntype: concept\ncore: demo\ntags: [split]\n---\n\n# Split\n\nFirst paragraph.\n\nSecond paragraph.\n",
+    )
+    calls: list[int] = []
+
+    def merging_aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        blocks = json.loads(user_prompt)["blocks"]
+        calls.append(len(blocks))
+        # Simulate model merging blocks: return one fewer item on multi-block calls.
+        items = [f"RU {block}" for block in blocks]
+        if len(items) > 1:
+            items = items[:-1]
+        return json.dumps({"blocks": items})
+
+    result = translator.translate_note(vault, rel, "ru", aux_call=merging_aux)
+    assert result["ok"] is True
+    assert "RU First paragraph." in result["translated"]
+    assert "RU Second paragraph." in result["translated"]
+    assert any(count == 1 for count in calls)
+
+
 def test_aux_route_follows_smart_mode_when_slot_empty(monkeypatch):
     from atlas import aux_route
 
