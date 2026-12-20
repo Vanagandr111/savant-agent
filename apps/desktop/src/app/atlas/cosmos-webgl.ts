@@ -247,9 +247,27 @@ void main() {
   }
   t0 = max(t0, 0.0);
 
-  // Loose fibrous spiral: 12 samples, domain-warped 4-octave fBm filaments,
-  // subtractive dark dust lanes on the inner arm edges, restrained opacity.
-  float dt = (t1 - t0) / 12.0;
+  // Restrict the march to the vertical dust slab |y| <= slabH so edge-on rays
+  // never spend samples in empty space and never hit a hard cutoff.
+  float slabH = H * 1.35;
+  if (abs(rd.y) > 1e-4) {
+    float ta = (slabH - ro.y) / rd.y;
+    float tb = (-slabH - ro.y) / rd.y;
+    float slabNear = min(ta, tb);
+    float slabFar = max(ta, tb);
+    t0 = max(t0, max(slabNear, 0.0));
+    t1 = min(t1, slabFar);
+  } else if (abs(ro.y) > slabH) {
+    discard;
+  }
+  if (t1 <= t0) {
+    discard;
+  }
+
+  // Per-pixel interleaved-gradient jitter breaks up horizontal slice bands when
+  // the disk is viewed edge-on; 22 samples cover the elongated slab smoothly.
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float dt = (t1 - t0) / 22.0;
   float trans = 1.0;
   vec3 acc = vec3(0.0);
   float twist = 9.0 + sin(uTime * 0.03) * 0.16;
@@ -259,8 +277,8 @@ void main() {
   vec3 cool = vec3(106.0, 142.0, 199.0) / 255.0;   // #6a8ec7
   vec3 coolHi = vec3(163.0, 192.0, 235.0) / 255.0; // #a3c0eb
   vec2 drift = vec2(uTime * 0.002, -uTime * 0.0015);
-  for (int i = 0; i < 12; i++) {
-    float t = t0 + (float(i) + 0.5) * dt;
+  for (int i = 0; i < 22; i++) {
+    float t = t0 + (float(i) + ign) * dt;
     vec3 p = ro + rd * t;
     float rr = length(p.xz) / R;
     if (rr >= 1.0) {
@@ -299,7 +317,8 @@ void main() {
     float bulge = exp(-(rr * rr) / 0.06);
     float taper = mix(0.34, 0.72, 1.0 - smoothstep(0.0, 0.8, rr)) + uMacroLod * 0.1;
     float sigma = H * taper;
-    float edgeFade = smoothstep(1.0, 0.72, abs(p.y) / H);
+    // Soft gaussian vertical falloff with a smooth window to zero at the slab edge.
+    float edgeFade = smoothstep(slabH, slabH * 0.58, abs(p.y));
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     // Wide feathered arms dissolve into a faint inter-arm disk haze (no hard void edge).
