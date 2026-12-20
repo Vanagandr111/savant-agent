@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 export interface AtlasDockProps {
   hidden?: boolean
   docked?: boolean
+  activeCore?: string
   guideOpen: boolean
   onOpenAudit: () => void
   onOpenScan: () => void
@@ -25,7 +26,7 @@ export interface AtlasDockProps {
 
 type CommandKind = 'ingest' | 'lint' | 'evolve'
 
-export function AtlasDock({ hidden, docked, guideOpen, onOpenAudit, onOpenScan, onRefresh, onToggleGuide }: AtlasDockProps) {
+export function AtlasDock({ hidden, docked, activeCore, guideOpen, onOpenAudit, onOpenScan, onRefresh, onToggleGuide }: AtlasDockProps) {
   const [status, setStatus] = useState<AtlasLibrarianStatus | null>(null)
   const [pending, setPending] = useState(0)
   const [busy, setBusy] = useState<CommandKind | null>(null)
@@ -75,7 +76,9 @@ export function AtlasDock({ hidden, docked, guideOpen, onOpenAudit, onOpenScan, 
     setError('')
     try {
       if (kind === 'ingest') {
-        await postLibrarianIngest({})
+        // Pass the focused core so the Librarian can resolve the target even
+        // without a project session context on the backend.
+        await postLibrarianIngest({ core: activeCore || undefined })
       } else if (kind === 'lint') {
         await postLibrarianLint({})
       } else {

@@ -1055,6 +1055,7 @@ export function AtlasView() {
           {activeTab !== 'graph' && (
             <AtlasDock
               docked
+              activeCore={focusCore || undefined}
               guideOpen={guideOpen}
               hidden={cleanView}
               onOpenAudit={() => openSecondary('audit')}
@@ -1184,6 +1185,7 @@ export function AtlasView() {
       </div>
 
       <AtlasDock
+        activeCore={focusCore || undefined}
         guideOpen={guideOpen}
         hidden={cleanView || activeTab !== 'graph'}
         onOpenAudit={() => openSecondary('audit')}
