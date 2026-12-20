@@ -6,7 +6,7 @@ import type { NoteTranslationState } from './use-note-translation'
 
 /** Compact EN | RU toggle for the graph card and note tab header. */
 export function NoteTranslationToggle({ translation }: { translation: NoteTranslationState }) {
-  const { lang, loading, stale, choose, refresh } = translation
+  const { lang, loading, stale, progress, choose, refresh } = translation
   return (
     <span className='atlas-translate-toggle' data-slot='atlas-translate-toggle'>
       <Tip label='Оригинал заметки (EN)'>
@@ -29,6 +29,11 @@ export function NoteTranslationToggle({ translation }: { translation: NoteTransl
           {loading ? '…' : 'RU'}
         </button>
       </Tip>
+      {loading && progress && progress.total > 0 && (
+        <span className='atlas-translate-progress' data-slot='atlas-translate-progress'>
+          Перевод: {progress.done}/{progress.total}…
+        </span>
+      )}
       {lang === 'ru' && stale && !loading && (
         <Tip label='Файл изменился — обновить перевод (доперевести только новое)'>
           <button

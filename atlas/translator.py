@@ -15,6 +15,7 @@ import re
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -366,6 +367,7 @@ def translate_note(
     force: bool = False,
     aux_call: Optional[Callable[..., str]] = None,
     max_entries: int = MAX_ENTRIES,
+    progress: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     language = str(lang or "").strip().lower()
     if language not in SUPPORTED_LANGS:
@@ -377,6 +379,8 @@ def translate_note(
     segments = split_segments(text)
     blocks = [value for kind, value in segments if kind == "block" and value.strip()]
     model_id = model_id_for_task()
+    if progress is not None:
+        progress.update({"done_chunks": 0, "total_chunks": 0, "partial_markdown": None})
 
     with _LOCK:
         conn = _connect(vault)
@@ -440,12 +444,24 @@ def translate_note(
                 chunk_count = len(
                     _chunk_masked([mask_inline(block)[0] for block in unique_needed])
                 )
+                if progress is not None:
+                    progress.update(
+                        {
+                            "done_chunks": 0,
+                            "total_chunks": chunk_count,
+                            "partial_markdown": _reconstruct(segments, new_translations),
+                        }
+                    )
 
                 def _on_chunk(pairs: list[tuple[str, str]]) -> None:
                     # Persist every completed chunk immediately under a partial marker,
                     # so an interrupted/retried translation keeps all finished chunks.
                     new_translations.update(pairs)
                     _store(conn, f"{file_hash}:partial", utc_now_iso())
+                    if progress is not None:
+                        progress["done_chunks"] = int(progress.get("done_chunks") or 0) + 1
+                        progress["total_chunks"] = chunk_count
+                        progress["partial_markdown"] = _reconstruct(segments, new_translations)
 
                 translated_map = _translate_chunks(
                     unique_needed, language, aux_call, on_chunk=_on_chunk
@@ -456,6 +472,14 @@ def translate_note(
             updated_at = utc_now_iso()
             _store(conn, file_hash, updated_at)
             _trim_lru(conn, max_entries)
+            if progress is not None:
+                progress.update(
+                    {
+                        "done_chunks": chunk_count,
+                        "total_chunks": chunk_count,
+                        "partial_markdown": _reconstruct(segments, final_map),
+                    }
+                )
             return {
                 "ok": True,
                 "path": rel,
@@ -471,6 +495,89 @@ def translate_note(
             }
         finally:
             conn.close()
+
+
+_JOBS: dict[str, dict[str, Any]] = {}
+_JOBS_LOCK = threading.RLock()
+
+
+def start_translation_job(
+    vault: AtlasVault,
+    path: str,
+    lang: str,
+    *,
+    force: bool = False,
+    max_entries: int = MAX_ENTRIES,
+) -> dict[str, Any]:
+    """Run a chunked translation in the background and expose live progress."""
+    job_id = uuid.uuid4().hex
+    progress: dict[str, Any] = {
+        "done_chunks": 0,
+        "total_chunks": 0,
+        "partial_markdown": None,
+    }
+    job: dict[str, Any] = {
+        "job_id": job_id,
+        "status": "running",
+        "path": str(path or ""),
+        "lang": str(lang or ""),
+        "force": bool(force),
+        "created_at": utc_now_iso(),
+        "updated_at": None,
+        "error": None,
+        "result": None,
+        "progress": progress,
+    }
+    with _JOBS_LOCK:
+        if len(_JOBS) >= 40:
+            for stale in sorted(_JOBS, key=lambda key: str(_JOBS[key].get("created_at") or ""))[:12]:
+                _JOBS.pop(stale, None)
+        _JOBS[job_id] = job
+
+    def _runner() -> None:
+        try:
+            result = translate_note(
+                vault,
+                path,
+                lang,
+                force=force,
+                max_entries=max_entries,
+                progress=progress,
+            )
+            with _JOBS_LOCK:
+                job["result"] = result
+                job["status"] = "done"
+                job["updated_at"] = utc_now_iso()
+        except Exception as exc:
+            with _JOBS_LOCK:
+                job["status"] = "error"
+                job["error"] = str(exc)
+                job["updated_at"] = utc_now_iso()
+
+    threading.Thread(target=_runner, name=f"atlas-translate-{job_id[:8]}", daemon=True).start()
+    return get_translation_job(job_id)
+
+
+def get_translation_job(job_id: str) -> dict[str, Any]:
+    with _JOBS_LOCK:
+        job = _JOBS.get(str(job_id or "").strip())
+        if job is None:
+            raise KeyError(f"translation job not found: {job_id}")
+        progress = job.get("progress") or {}
+        return {
+            "ok": True,
+            "job_id": job["job_id"],
+            "status": str(job["status"]),
+            "path": str(job.get("path") or ""),
+            "lang": str(job.get("lang") or ""),
+            "error": job.get("error"),
+            "progress": {
+                "done_chunks": int(progress.get("done_chunks") or 0),
+                "total_chunks": int(progress.get("total_chunks") or 0),
+                "partial_markdown": progress.get("partial_markdown"),
+            },
+            "result": job.get("result"),
+        }
 
 
 def get_cached_translation(vault: AtlasVault, path: str, lang: str) -> dict[str, Any]:

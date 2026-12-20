@@ -181,6 +181,7 @@ vi.mock('./use-note-translation', () => ({
     loading: false,
     stale: false,
     error: '',
+    progress: null,
     choose: async () => {},
     refresh: async () => {},
     reset: () => {}

@@ -3232,6 +3232,14 @@ button.atlas-chip {
   opacity: 0.45;
 }
 
+.atlas-translate-progress {
+  font-family: var(--atlas-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: rgba(239, 224, 176, 0.72);
+  white-space: nowrap;
+}
+
 .atlas-translate-toggle {
   display: inline-flex;
   align-items: center;

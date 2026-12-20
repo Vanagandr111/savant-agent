@@ -145,6 +145,7 @@ def test_large_note_is_chunked_and_each_chunk_is_compact(tmp_path):
     body = "---\nid: demo/large\ntitle: Large\ntype: concept\ncore: demo\ntags: [large]\n---\n\n# Large Note\n\n" + "\n".join(paragraphs)
     vault.write_note(rel, body)
     calls: list[tuple[int, int]] = []
+    progress: dict = {}
 
     def aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
         payload = json.loads(user_prompt)
@@ -152,13 +153,16 @@ def test_large_note_is_chunked_and_each_chunk_is_compact(tmp_path):
         calls.append((len(blocks), sum(len(block) for block in blocks)))
         return json.dumps({"blocks": [f"RU {block}" for block in blocks]})
 
-    result = translator.translate_note(vault, rel, "ru", aux_call=aux)
+    result = translator.translate_note(vault, rel, "ru", aux_call=aux, progress=progress)
     assert result["cached"] is False
     assert result["chunks"] == len(calls) >= 3
     assert all(count <= translator.CHUNK_MAX_BLOCKS for count, _ in calls)
     assert all(chars <= translator.CHUNK_MAX_CHARS for _, chars in calls)
     assert sum(count for count, _ in calls) >= 18
     assert result["translated"].count("RU Paragraph number") == 18
+    assert progress["done_chunks"] == result["chunks"]
+    assert progress["total_chunks"] == result["chunks"]
+    assert "RU Paragraph number 0" in str(progress["partial_markdown"])
 
 
 def test_completed_chunks_survive_failed_chunk_and_resume_from_cache(tmp_path):
@@ -210,6 +214,33 @@ def test_completed_chunks_survive_failed_chunk_and_resume_from_cache(tmp_path):
     assert retried["translated"].count("RU Unique block") == 14
     stored = translator.get_cached_translation(vault, rel, "ru")
     assert stored["cached"] is True and stored["stale"] is False
+
+
+def test_background_translation_job_exposes_progress(tmp_path, monkeypatch):
+    import time
+
+    vault = _vault(tmp_path)
+    rel = "cores/demo/wiki/concepts/job.md"
+    vault.write_note(rel, _note_body("Background job paragraph."))
+
+    def fake_call(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        time.sleep(0.05)
+        blocks = json.loads(user_prompt)["blocks"]
+        return json.dumps({"blocks": [f"RU {block}" for block in blocks]})
+
+    monkeypatch.setattr(translator, "call_aux_model", fake_call)
+    start = translator.start_translation_job(vault, rel, "ru")
+    assert start["status"] in {"running", "done"}
+    for _ in range(100):
+        status = translator.get_translation_job(start["job_id"])
+        if status["status"] == "done":
+            break
+        time.sleep(0.02)
+    assert status["status"] == "done"
+    assert status["result"]["cached"] is False
+    assert status["progress"]["total_chunks"] >= 1
+    assert status["progress"]["partial_markdown"]
+    assert "RU Background job paragraph." in status["result"]["translated"]
 
 
 def test_aux_route_follows_smart_mode_when_slot_empty(monkeypatch):

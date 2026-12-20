@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { getAtlasTranslation, postAtlasNoteTranslate } from '@/api/atlas'
+import { getAtlasTranslation, getAtlasTranslationJob, startAtlasTranslation } from '@/api/atlas'
 
 export type TranslationLang = 'en' | 'ru'
+
+export interface NoteTranslationProgress {
+  done: number
+  total: number
+}
 
 export interface NoteTranslationState {
   lang: TranslationLang
@@ -10,10 +15,13 @@ export interface NoteTranslationState {
   loading: boolean
   stale: boolean
   error: string
+  progress: NoteTranslationProgress | null
   choose: (lang: TranslationLang, force?: boolean) => Promise<void>
   refresh: () => Promise<void>
   reset: () => void
 }
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export function stripFrontmatter(text: string): string {
   return text.replace(/^---\s*\r?\n[\s\S]*?\r?\n---+\s*(?:\r?\n|$)/, '')
@@ -25,13 +33,17 @@ export function useNoteTranslation(path: string | null | undefined): NoteTransla
   const [loading, setLoading] = useState(false)
   const [stale, setStale] = useState(false)
   const [error, setError] = useState('')
+  const [progress, setProgress] = useState<NoteTranslationProgress | null>(null)
+  const runIdRef = useRef(0)
 
   const reset = useCallback(() => {
+    runIdRef.current += 1
     setLang('en')
     setTranslated(null)
     setLoading(false)
     setStale(false)
     setError('')
+    setProgress(null)
   }, [])
 
   useEffect(() => {
@@ -46,14 +58,20 @@ export function useNoteTranslation(path: string | null | undefined): NoteTransla
       if (nextLang === 'en') {
         setLang('en')
         setError('')
+        setProgress(null)
         return
       }
+      const runId = ++runIdRef.current
       setLang('ru')
       setLoading(true)
       setError('')
+      setProgress(null)
       try {
         if (!force && !keepCurrent) {
           const cached = await getAtlasTranslation(path, 'ru')
+          if (runId !== runIdRef.current) {
+            return
+          }
           if (cached.cached && cached.translated) {
             setTranslated(cached.translated)
             setStale(Boolean(cached.stale))
@@ -66,13 +84,49 @@ export function useNoteTranslation(path: string | null | undefined): NoteTransla
         if (!force && keepCurrent && translated) {
           setStale(false)
         }
-        const result = await postAtlasNoteTranslate({ path, lang: 'ru', force })
+        const job = await startAtlasTranslation({ path, lang: 'ru', force })
+        let result: Awaited<ReturnType<typeof getAtlasTranslationJob>>['result'] = null
+        let lastPartial = ''
+        for (;;) {
+          if (runId !== runIdRef.current) {
+            return
+          }
+          const state = await getAtlasTranslationJob(job.job_id)
+          if (runId !== runIdRef.current) {
+            return
+          }
+          const nextProgress = state.progress
+          if (nextProgress) {
+            setProgress({ done: nextProgress.done_chunks, total: nextProgress.total_chunks })
+            const partial = nextProgress.partial_markdown
+            if (partial && partial !== lastPartial) {
+              lastPartial = partial
+              setTranslated(partial)
+            }
+          }
+          if (state.status === 'done' && state.result) {
+            result = state.result
+            break
+          }
+          if (state.status === 'error') {
+            throw new Error(state.error || 'Ошибка перевода')
+          }
+          await sleep(600)
+        }
+        if (runId !== runIdRef.current) {
+          return
+        }
         setTranslated(result.translated || null)
         setStale(false)
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause))
+        if (runId === runIdRef.current) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        }
       } finally {
-        setLoading(false)
+        if (runId === runIdRef.current) {
+          setLoading(false)
+          setProgress(null)
+        }
       }
     },
     [path, translated]
@@ -89,5 +143,5 @@ export function useNoteTranslation(path: string | null | undefined): NoteTransla
     await run('ru', false, true)
   }, [run])
 
-  return { lang, translated, loading, stale, error, choose, refresh, reset }
+  return { lang, translated, loading, stale, error, progress, choose, refresh, reset }
 }

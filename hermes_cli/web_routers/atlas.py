@@ -17,7 +17,11 @@ from pydantic import BaseModel, ConfigDict
 from atlas import guide, librarian, ops, session_overlay, translator
 from atlas.ops import AtlasError
 from atlas.resolve import resolve_active_core
-from hermes_cli.web_routers._common import destructive_profile, scoped_to_thread
+from hermes_cli.web_routers._common import (
+    config_scoped_to_thread,
+    destructive_profile,
+    scoped_to_thread,
+)
 
 _log = logging.getLogger("hermes_cli.web_server")
 router = APIRouter()
@@ -107,8 +111,12 @@ class TranslateBody(_Body):
     force: bool = False
 
 
-async def _run(profile: Optional[str], fn) -> Any:
+async def _run(profile: Optional[str], fn, *, unlocked: bool = False) -> Any:
     try:
+        if unlocked:
+            # Long Atlas calls (translation chunks, guide model turns) must not
+            # hold the process-wide profile lock or every other API call stalls.
+            return await config_scoped_to_thread(profile or None, fn)
         return await scoped_to_thread(profile or None, fn)
     except AtlasError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -158,7 +166,7 @@ async def api_atlas_guide(body: GuideBody, profile: Optional[str] = None):
         except guide.GuideError as exc:
             raise AtlasError(502, str(exc)) from exc
 
-    return await _run(profile, _work)
+    return await _run(profile, _work, unlocked=True)
 
 
 @router.post("/api/atlas/note/translate")
@@ -174,7 +182,38 @@ async def api_atlas_note_translate(body: TranslateBody, profile: Optional[str] =
         except translator.TranslationError as exc:
             raise AtlasError(502, str(exc)) from exc
 
-    return await _run(profile, _work)
+    return await _run(profile, _work, unlocked=True)
+
+
+@router.post("/api/atlas/note/translate/start")
+async def api_atlas_note_translate_start(body: TranslateBody, profile: Optional[str] = None):
+    """Start a chunked background translation and return its job id immediately."""
+
+    def _work():
+        instance = ops.open_atlas()
+        try:
+            return translator.start_translation_job(
+                instance, body.path, body.lang, force=bool(body.force)
+            )
+        except FileNotFoundError as exc:
+            raise AtlasError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise AtlasError(400, str(exc)) from exc
+
+    return await _run(profile, _work, unlocked=True)
+
+
+@router.get("/api/atlas/note/translate/job")
+async def api_atlas_note_translate_job(job_id: str, profile: Optional[str] = None):
+    """Poll live translation progress: done/total chunks and partial Markdown."""
+
+    def _work():
+        try:
+            return translator.get_translation_job(job_id)
+        except KeyError as exc:
+            raise AtlasError(404, str(exc)) from exc
+
+    return await _run(profile, _work, unlocked=True)
 
 
 @router.get("/api/atlas/note/translate")

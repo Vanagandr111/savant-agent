@@ -668,6 +668,23 @@ export interface AtlasTranslationResponse {
   updated_at?: string
 }
 
+export interface AtlasTranslationProgress {
+  done_chunks: number
+  total_chunks: number
+  partial_markdown: string | null
+}
+
+export interface AtlasTranslationJob {
+  ok: boolean
+  job_id: string
+  status: 'running' | 'done' | 'error'
+  path: string
+  lang: string
+  error?: string | null
+  progress: AtlasTranslationProgress
+  result?: AtlasTranslationResponse | null
+}
+
 /** Chunked translation can legitimately take minutes on large notes. */
 export const ATLAS_TRANSLATE_TIMEOUT_MS = 180_000
 
@@ -692,6 +709,28 @@ export function getAtlasTranslation(path: string, lang: 'ru' | 'en'): Promise<At
     ...scope(),
     path: `/api/atlas/note/translate${query({ path, lang })}`,
     timeoutMs: ATLAS_TRANSLATE_TIMEOUT_MS
+  })
+}
+
+export function startAtlasTranslation(body: {
+  path: string
+  lang: 'ru' | 'en'
+  force?: boolean
+}): Promise<AtlasTranslationJob> {
+  return hermesApi<AtlasTranslationJob>({
+    ...scope(),
+    path: '/api/atlas/note/translate/start',
+    method: 'POST',
+    body,
+    timeoutMs: 60_000
+  })
+}
+
+export function getAtlasTranslationJob(jobId: string): Promise<AtlasTranslationJob> {
+  return hermesApi<AtlasTranslationJob>({
+    ...scope(),
+    path: `/api/atlas/note/translate/job${query({ job_id: jobId })}`,
+    timeoutMs: 30_000
   })
 }
 
