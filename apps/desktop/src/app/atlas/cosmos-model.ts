@@ -966,7 +966,7 @@ export function buildGalaxy(
     if (inArm) {
       radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.8)
       const arm = Math.floor(rand() * GALAXY_ARM_COUNT)
-      const width = 0.14 + 0.06 * (radius / Math.max(1, diskRadius))
+      const width = 0.2 + 0.09 * (radius / Math.max(1, diskRadius))
       const asymmetry = 0.68 + 0.32 * (0.5 + 0.5 * Math.cos(arm * 2.4 + 0.6))
       // Match the volume shader's five log-spiral arms so dust stars sit on filaments.
       angle =
@@ -987,11 +987,11 @@ export function buildGalaxy(
       angle = rand() * TAU + gaussian(rand) * 0.25
       armFactor = 0.7
     }
-    radius *= 1 + gaussian(rand) * 0.07
+    radius *= 1 + gaussian(rand) * 0.12
     const x = Math.cos(angle) * radius
     const z = Math.sin(angle) * radius
     // Thick dust disk: vertical scatter tracks the 3D sub-core layer (about ±0.2R).
-    const y = gaussian(rand) * (0.12 + radius * 0.09)
+    const y = gaussian(rand) * (0.16 + radius * 0.11)
     const tone = rand()
     const baseAlpha = tone < 0.75 ? 0.28 + rand() * 0.2 : tone < 0.95 ? 0.52 + rand() * 0.14 : 0.75 + rand() * 0.1
     const alpha = baseAlpha * armFactor

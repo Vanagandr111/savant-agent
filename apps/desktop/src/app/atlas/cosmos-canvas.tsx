@@ -899,35 +899,43 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
-      // Thin local orbits: whisper-thin 3D-tilted guide rings controlled by Link Lines.
-      // Macro LOD fades them out as the galaxy shrinks into a distant spiral.
+      // Local orbits are drawn from each note's real 3D orbital radius, so every
+      // planet travels exactly along its own visible ring. Macro LOD fades them.
       const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.98)
       if (showOrbitsRef.current && orbitBase > 0.0005) {
         ctx.save()
+        const camDistOrbit = camera.camDist ?? COSMOS_FOCAL
+        const orbitSegments = camera.zoom > 3 ? 128 : 88
         for (const system of current.systems) {
           const dim = systemDim(system.slug)
-          if (!system.isMain && !system.spiralArms) {
-            const galaxyRadius = Math.hypot(system.x, system.z)
-            ctx.beginPath()
-            for (let step = 0; step <= 72; step += 1) {
-              const angle = (step / 72) * TAU
-              const point = proj(Math.cos(angle) * galaxyRadius, 0, Math.sin(angle) * galaxyRadius)
-              if (step === 0) ctx.moveTo(point.x, point.y)
-              else ctx.lineTo(point.x, point.y)
-            }
-            ctx.strokeStyle = rgba(WARM, orbitBase * 0.45 * dim)
-            ctx.lineWidth = 0.55
-            ctx.stroke()
+          const sunPoint = proj(system.x, system.y, system.z)
+          const isFocused = focusCore === system.slug
+          const detailed = isFocused || (camera.zoom >= 1.6 && !macroLod)
+          if (!detailed) {
+            continue
           }
-          const orbitSegments = camera.zoom > 3 ? 144 : 96
-          const camDistOrbit = camera.camDist ?? COSMOS_FOCAL
-          for (const ring of system.rings) {
+          if (
+            sunPoint &&
+            !isFocused &&
+            (sunPoint.x < -900 || sunPoint.x > w + 900 || sunPoint.y < -900 || sunPoint.y > h + 900)
+          ) {
+            continue
+          }
+          for (const planet of current.planets) {
+            if (planet.systemSlug !== system.slug || planet.meteor) {
+              continue
+            }
             ctx.beginPath()
             let drawing = false
             let broken = false
+            const orbitShape = {
+              incl: 0,
+              tiltX: planet.orbitTiltX,
+              tiltZ: planet.orbitTiltZ
+            }
             for (let step = 0; step <= orbitSegments; step += 1) {
               const angle = (step / orbitSegments) * TAU
-              const local = localOrbitPoint(ring, angle, ring.radius)
+              const local = localOrbitPoint(orbitShape, angle, planet.orbitRadius, planet.orbitY)
               const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
               if (point.depth > camDistOrbit - 1.5) {
                 drawing = false
@@ -946,9 +954,9 @@ export function AtlasCosmosCanvas({
             }
             ctx.strokeStyle = rgba(
               system.isMain ? WARM : system.tint,
-              (ring.ambient ? orbitBase * 0.45 : orbitBase) * dim * (focusCore === system.slug ? 1.5 : 1)
+              orbitBase * 0.72 * dim * (isFocused ? 1.45 : 1)
             )
-            ctx.lineWidth = 0.6
+            ctx.lineWidth = 0.55
             ctx.stroke()
           }
         }
@@ -1135,6 +1143,13 @@ export function AtlasCosmosCanvas({
         const animated = dynamicPositions.get(planet.node.id) ?? planet
         return proj(animated.x, animated.y, animated.z)
       }
+      // Top ~8% notes by degree stay as bright anchors at galaxy scale.
+      const rankedDegrees = current.planets
+        .filter(planet => !planet.meteor)
+        .map(planet => planet.node.degree)
+        .sort((a, b) => b - a)
+      const importantCount = Math.max(1, Math.ceil(rankedDegrees.length * 0.08))
+      const importantDegree = rankedDegrees[Math.min(rankedDegrees.length - 1, importantCount - 1)] ?? 0
       const planetViews = current.planets.map(planet => {
         const point = projectPlanetPoint(planet)
         const depthNorm = clamp((point.depth + current.maxExtent) / (2 * current.maxExtent), 0, 1)
@@ -1152,7 +1167,14 @@ export function AtlasCosmosCanvas({
         )
         const nodeScale = nodeZoomScale(camera.zoom)
         const coreRadius = clamp(planet.size * (1.35 + 0.25 * depthNorm), 1.8, 3.2) * (guided ? 1.08 : 1) * nodeScale
-        return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected, guided }
+        const significant =
+          isSelected ||
+          isFocus ||
+          searchMatch ||
+          guided ||
+          (importantDegree > 0 && planet.node.degree >= importantDegree)
+        const macroFade = significant ? 1 - macroLod * 0.35 : clamp(1 - macroLod / 0.6, 0, 1)
+        return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected, guided, significant, macroFade }
       })
       const nodeProjection = new Map<string, ProjectedPoint>()
       for (const view of planetViews) {
@@ -1334,35 +1356,6 @@ export function AtlasCosmosCanvas({
             ctx.fill()
             ctx.restore()
           }
-          if (isMain) {
-            // Thin dark-gold accretion ring in the galaxy disk plane.
-            drawSunArc(
-              system,
-              ringScale * system.sunRadius * 2.35,
-              0,
-              0,
-              0,
-              TAU,
-              56,
-              '#9a743f',
-              0.9,
-              dim,
-              isHover ? 0.58 : 0.44
-            )
-            drawSunArc(
-              system,
-              ringScale * system.sunRadius * 2.05,
-              0,
-              0,
-              0,
-              TAU,
-              56,
-              '#efe0b0',
-              0.55,
-              dim,
-              isHover ? 0.28 : 0.16
-            )
-          }
           // Smooth lat-long wireframe sphere. Each meridian/parallel is its own
           // closed path, so no segment can bridge across the sphere interior.
           const meshRadius = (radius * (isMain ? 0.92 : 0.86)) / Math.max(0.0001, camera.base * point.scale)
@@ -1424,31 +1417,6 @@ export function AtlasCosmosCanvas({
             }))
           }
           ctx.restore()
-          if (isMain) {
-            // Counter-rotating equatorial astrolabe: closed 3D rings only.
-            const ringSpin = -now * 0.000075
-            const closedRings = [
-              { radius: 1.55, tiltX: 0.4, tiltZ: 0.22, alpha: 0.34 },
-              { radius: 1.7, tiltX: 0.56, tiltZ: 0.16, alpha: 0.27 },
-              { radius: 1.86, tiltX: 0.32, tiltZ: 0.46, alpha: 0.2 }
-            ]
-            for (const ring of closedRings) {
-              drawSunArc(
-                system,
-                ringScale * system.sunRadius * ring.radius,
-                ring.tiltX,
-                ring.tiltZ,
-                ringSpin,
-                ringSpin + TAU,
-                84,
-                '#efe0b0',
-                0.65,
-                dim,
-                isHover ? ring.alpha + 0.12 : ring.alpha
-              )
-            }
-          }
-
           if (showNamesRef.current) {
             const outerRing = system.rings.reduce<GalaxyRing | null>((outer, ring) => (!outer || ring.radius > outer.radius ? ring : outer), null)
             let labelY = point.y + radius + 14
@@ -1507,6 +1475,10 @@ export function AtlasCosmosCanvas({
       }
       for (const view of planetViews) {
         const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch, guided } = view
+        const macroFade = view.macroFade
+        if (macroFade < 0.01 && !isSelected && !isFocus && !searchMatch && !guided) {
+          continue
+        }
         const system = current.systems.find(item => item.slug === planet.systemSlug)
         const birth = birthsRef.current.get(planet.node.id)
         let birthAlpha = 1
@@ -1522,7 +1494,6 @@ export function AtlasCosmosCanvas({
           }
         }
         const drawCore = coreRadius * birthScale
-        const macroFade = 1 - macroLod * 0.88
         // Short readable radial halo (7–13 px, alpha 0.22–0.42 after glow slider).
         const haloRadius =
           (planet.meteor
@@ -1605,7 +1576,9 @@ export function AtlasCosmosCanvas({
           ctx.stroke()
           ctx.restore()
         }
-        pushedHits.push({ kind: 'planet', node: planet.node, x: point.x, y: point.y, radius: Math.max(7, coreRadius + 6) })
+        if (macroFade > 0.05 || isSelected || isFocus || searchMatch || guided) {
+          pushedHits.push({ kind: 'planet', node: planet.node, x: point.x, y: point.y, radius: Math.max(7, coreRadius + 6) })
+        }
       }
       hitsRef.current = pushedHits
 

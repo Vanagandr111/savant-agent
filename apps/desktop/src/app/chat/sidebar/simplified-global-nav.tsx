@@ -601,6 +601,24 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
 
   const primaryItems = items.slice(0, pluginSplit)
   const pluginItems = items.slice(pluginSplit)
+  // Keep the knowledge destinations together: Library, Atlas and Memory Wiki
+  // share one block instead of orphaning Memory Wiki below the divider.
+  const memoryWikiItems = pluginItems.filter(
+    item =>
+      item.route === '/memory-wiki' ||
+      item.id.includes('memory-wiki') ||
+      item.label === 'Memory Wiki'
+  )
+  const tailPluginItems = pluginItems.filter(item => !memoryWikiItems.includes(item))
+  const primaryWithWiki = [...primaryItems]
+  if (memoryWikiItems.length > 0) {
+    const atlasIndex = primaryWithWiki.findIndex(item => item.id === 'atlas')
+    if (atlasIndex >= 0) {
+      primaryWithWiki.splice(atlasIndex + 1, 0, ...memoryWikiItems)
+    } else {
+      primaryWithWiki.push(...memoryWikiItems)
+    }
+  }
 
   const renderRailItem = (item: (typeof items)[number]) => {
     const button = (
@@ -680,17 +698,17 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
       <div
         className={cn(
           'portal-rail-group',
-          pluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'
+          tailPluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'
         )}
         data-slot="rail-core"
       >
-        {primaryItems.map(renderRailItem)}
+        {primaryWithWiki.map(renderRailItem)}
       </div>
-      {pluginItems.length > 0 && (
+      {tailPluginItems.length > 0 && (
         <>
           <div className="portal-rail-divider" data-slot="rail-divider" role="separator" />
           <div className="portal-rail-group portal-rail-plugins scroll-fade-y" data-slot="rail-plugins">
-            {pluginItems.map(renderRailItem)}
+            {tailPluginItems.map(renderRailItem)}
           </div>
         </>
       )}
