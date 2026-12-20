@@ -190,6 +190,171 @@ def _parse_json(text: str) -> Any:
     return None
 
 
+def _resolve_path(
+    raw: Any,
+    meta_by_path: dict[str, dict[str, Any]],
+    title_to_path: dict[str, str],
+) -> str:
+    path = str(raw or "").strip().replace("\\", "/").lstrip("/")
+    if not path:
+        return ""
+    if path not in meta_by_path:
+        path = title_to_path.get(path.lower(), "") or title_to_path.get(path.removesuffix(".md").lower(), "")
+    return path if path in meta_by_path else ""
+
+
+def _resolve_core(raw: Any, cores: list[dict[str, Any]], core_lookup: dict[str, str]) -> str:
+    value = str(raw or "").strip().lower()
+    if value in core_lookup:
+        return core_lookup[value]
+    for core in cores:
+        if value in {str(core["slug"]).lower(), str(core["name"]).lower()}:
+            return str(core["slug"])
+    return ""
+
+
+def _is_heavy_task(query: str) -> bool:
+    lowered = str(query or "").lower()
+    patterns = (
+        r"перебер", r"массов", r"десятк", r"проанализируй\s+все", r"проанализируй\s+десят",
+        r"обнови\s+теги\s+(у|во)\s+всех", r"проставь\s+связи", r"поставь\s+связи",
+        r"пройдись\s+по\s+всем", r"обработай\s+все", r"переведи\s+все",
+    )
+    return any(re.search(pattern, lowered) for pattern in patterns)
+
+
+def _apply_actions(
+    vault: AtlasVault,
+    actions: list[Any],
+    *,
+    meta_by_path: dict[str, dict[str, Any]],
+    title_to_path: dict[str, str],
+    cores: list[dict[str, Any]],
+    core_lookup: dict[str, str],
+    initial_focus: dict[str, Any],
+    profile: Optional[str] = None,
+) -> tuple[list[dict[str, Any]], dict[str, list[str]], list[dict[str, Any]], dict[str, Any]]:
+    """Execute guide UI/CRUD/delegate actions safely; returns (ui_actions, mutations, delegated, focus)."""
+    from atlas import librarian, ops
+    from atlas.ops import AtlasError
+
+    ui_actions: list[dict[str, Any]] = []
+    mutations: dict[str, list[str]] = {"added": [], "updated": [], "deleted": []}
+    delegated: list[dict[str, Any]] = []
+    focus = dict(initial_focus)
+
+    def mark_focus_node(path: str) -> None:
+        nonlocal focus
+        if path in meta_by_path:
+            focus = {"type": "node", "path": path, "core": str(meta_by_path[path].get("core") or core_of_path(path))}
+
+    for raw in actions[:12]:
+        if not isinstance(raw, dict):
+            continue
+        kind = str(raw.get("type") or "").strip().lower()
+        if kind == "focus_node":
+            path = _resolve_path(raw.get("path"), meta_by_path, title_to_path)
+            if path:
+                ui_actions.append({"type": "focus_node", "path": path, "core": str(meta_by_path[path].get("core") or core_of_path(path))})
+                mark_focus_node(path)
+        elif kind == "focus_core":
+            slug = _resolve_core(raw.get("core"), cores, core_lookup)
+            if slug:
+                ui_actions.append({"type": "focus_core", "core": slug})
+                focus = {"type": "core", "path": "", "core": slug}
+        elif kind in {"open_card", "open_tab"}:
+            path = _resolve_path(raw.get("path"), meta_by_path, title_to_path)
+            if path:
+                ui_actions.append({"type": kind, "path": path, "core": str(meta_by_path[path].get("core") or core_of_path(path))})
+                mark_focus_node(path)
+        elif kind == "create_note":
+            try:
+                created = ops.create_note(
+                    vault,
+                    core=str(raw.get("core") or "_core"),
+                    category=str(raw.get("category") or "concepts"),
+                    slug=str(raw.get("slug") or "guide-note"),
+                    title=str(raw.get("title") or "Guide note"),
+                    body=str(raw.get("body") or ""),
+                    tags=raw.get("tags"),
+                    links=raw.get("links"),
+                    reviewed=False,
+                    source="agent",
+                )
+                rel = str(created.get("path") or "")
+                if rel:
+                    mutations["added"].append(rel)
+                    meta_by_path[rel] = {"path": rel, "title": str(raw.get("title") or rel), "core": str(raw.get("core") or "_core")}
+                    title_to_path[str(raw.get("title") or rel).lower()] = rel
+            except (AtlasError, ValueError):
+                continue
+        elif kind == "update_note":
+            path = _resolve_path(raw.get("path"), meta_by_path, title_to_path)
+            if not path:
+                continue
+            try:
+                current = ops.get_note(vault, path)
+                if raw.get("content") is not None:
+                    content = str(raw.get("content") or "")
+                else:
+                    addition = str(raw.get("append") or raw.get("body") or "").strip()
+                    if not addition:
+                        continue
+                    content = str(current.get("content") or "").rstrip() + "\n\n" + addition
+                ops.save_note(vault, path, content, str(current.get("version") or ""), source="agent")
+                mutations["updated"].append(path)
+            except (AtlasError, ValueError):
+                continue
+        elif kind == "move_note":
+            path = _resolve_path(raw.get("path"), meta_by_path, title_to_path)
+            new_path = str(raw.get("new_path") or "").strip().replace("\\", "/").lstrip("/")
+            if not path or not new_path:
+                continue
+            if not new_path.endswith(".md"):
+                new_path += ".md"
+            try:
+                current = ops.get_note(vault, path)
+                moved = ops.move_note(
+                    vault, path, new_path, str(current.get("version") or ""), rewrite_links=True, source="agent"
+                )
+                rel = str(moved.get("path") or new_path)
+                mutations["deleted"].append(path)
+                mutations["added"].append(rel)
+                meta = meta_by_path.pop(path, {})
+                meta_by_path[rel] = {**meta, "path": rel}
+                mark_focus_node(rel)
+            except (AtlasError, ValueError):
+                continue
+        elif kind == "delete_note":
+            path = _resolve_path(raw.get("path"), meta_by_path, title_to_path)
+            if not path:
+                continue
+            try:
+                current = ops.get_note(vault, path)
+                ops.delete_note(vault, path, confirmed=True, expected_version=str(current.get("version") or ""), source="agent")
+                mutations["deleted"].append(path)
+                meta_by_path.pop(path, None)
+            except (AtlasError, ValueError):
+                continue
+        elif kind == "delegate_task":
+            task = str(raw.get("task") or raw.get("instruction") or "").strip()
+            title = str(raw.get("title") or raw.get("name") or task[:60] or "Фоновая задача").strip()
+            if not task:
+                continue
+            try:
+                runner = librarian.get_runner()
+                job = runner.submit(
+                    "delegate",
+                    params={"title": title, "task": task},
+                    profile=profile,
+                )
+                if job.get("ok") and job.get("job_id"):
+                    delegated.append({"job_id": str(job["job_id"]), "title": title, "status": str(job.get("status") or "queued")})
+            except Exception:
+                continue
+    return ui_actions, mutations, delegated, focus
+
+
 def guide_answer(
     vault: AtlasVault,
     query: str,
@@ -198,6 +363,7 @@ def guide_answer(
     active_core: Optional[str] = None,
     active_path: Optional[str] = None,
     aux_call: Optional[Callable[..., str]] = None,
+    profile: Optional[str] = None,
 ) -> dict[str, Any]:
     text = " ".join(str(query or "").split())[:1000]
     if not text:
@@ -243,17 +409,26 @@ def guide_answer(
     expanded_query = expand_search_query(text)
     note_count = sum(int(core.get("notes") or 0) for core in cores)
     system_prompt = (
-        "You are the Savant Atlas Librarian and AI guide inside the knowledge Atlas. "
+        "You are the Savant Atlas Librarian and AI guide inside the knowledge Atlas, an active agent over the local Atlas. "
         "Mode 'conversation' means the user greets you or asks about your capabilities, the Atlas itself or its commands: "
         "answer naturally and concisely in the user's language using the core registry, note count and command list; "
-        "do NOT force note search, do NOT invent note cards, and return focus type 'none' with empty highlights/references. "
+        "do NOT force note search, do NOT invent note cards, return focus type 'none', actions [], empty highlights/references. "
         "Mode 'search' means the user asks a knowledge or navigation question: use the provided Atlas search hits as evidence, "
-        "synthesize a clear answer in the user's language, cite relevant note titles, and set focus to the requested node/core "
-        "when the user asks to show/open/go to something. If a suggested_focus is present, prefer it for navigation. "
+        "synthesize a clear answer in the user's language, cite relevant note titles, and emit actions for the UI. "
         "Use the recent history for follow-up questions. Never mention hidden context or raw prompt internals. "
-        "Return ONLY strict JSON: {\"answer\": string, \"focus\": {\"type\": \"node\"|\"core\"|\"none\", \"path\": string, \"core\": string}, "
-        "\"highlights\": [path strings], \"references\": [{\"path\": string, \"title\": string, \"core\": string}]}. "
-        "All paths must come from the hits (or be empty)."
+        "Return ONLY strict JSON: "
+        "{\"answer\": string, \"focus\": {\"type\": \"node\"|\"core\"|\"none\", \"path\": string, \"core\": string}, "
+        "\"actions\": [action objects], \"highlights\": [path strings], \"references\": [{\"path\": string, \"title\": string, \"core\": string}]}. "
+        "Allowed UI actions: {\"type\":\"focus_node\",\"path\":\"...\"}, {\"type\":\"focus_core\",\"core\":\"...\"}, "
+        "{\"type\":\"open_card\",\"path\":\"...\"}, {\"type\":\"open_tab\",\"path\":\"...\"}. "
+        "CRUD actions are executed by the backend only when the user explicitly asks to create/edit/rename/delete a note: "
+        "{\"type\":\"create_note\",\"core\":...,\"category\":\"concepts|entities|decisions|gotchas|patterns\",\"slug\":...,\"title\":...,\"body\":...,\"tags\":[],\"links\":[]}, "
+        "{\"type\":\"update_note\",\"path\":...,\"mode\":\"append|replace\",\"content\":...}, "
+        "{\"type\":\"move_note\",\"path\":...,\"new_path\":...}, {\"type\":\"delete_note\",\"path\":...}. "
+        "When the user asks for a global/mass task over many notes or docs (analyze all, retag, bulk relink), emit "
+        "{\"type\":\"delegate_task\",\"title\":\"short task title\",\"task\":\"full instructions\"} and confirm it was queued. "
+        "If the user says 'открой' a note, use open_tab (full note tab); if 'покажи карточку', use open_card. "
+        "All paths must come from the hits, active_path or a title mentioned by the user (or be empty)."
     )
     user_prompt = json.dumps(
         {
@@ -280,9 +455,9 @@ def guide_answer(
     )
     try:
         if aux_call is None:
-            raw = call_aux_model(system_prompt, user_prompt, max_tokens=1200, timeout=90.0)
+            raw = call_aux_model(system_prompt, user_prompt, max_tokens=1800, timeout=90.0)
         else:
-            raw = aux_call(system_prompt, user_prompt, max_tokens=1200, timeout=90.0)
+            raw = aux_call(system_prompt, user_prompt, max_tokens=1800, timeout=90.0)
     except Exception as exc:
         raise GuideError(f"ИИ-гид не смог получить ответ модели: {exc}") from exc
     parsed = _parse_json(raw)
@@ -292,10 +467,77 @@ def guide_answer(
     if not answer:
         raise GuideError("ИИ-гид получил пустой ответ модели")
     focus = _sanitize_focus(parsed.get("focus"), meta_by_path, title_to_path, cores, core_lookup)
+    raw_actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+    if conversational:
+        raw_actions = []
+    ui_actions, mutations, delegated, focus = _apply_actions(
+        vault,
+        raw_actions,
+        meta_by_path=meta_by_path,
+        title_to_path=title_to_path,
+        cores=cores,
+        core_lookup=core_lookup,
+        initial_focus=focus,
+        profile=profile,
+    )
+    lowered_query = text.lower()
+    has_navigation_action = any(
+        action.get("type") in {"focus_node", "focus_core", "open_card", "open_tab"}
+        for action in ui_actions
+    )
+    if not conversational and not has_navigation_action and nav_focus:
+        extra: list[dict[str, Any]] = []
+        if "откр" in lowered_query:
+            if nav_focus.get("type") == "node" and nav_focus.get("path"):
+                extra.append({"type": "open_tab", "path": nav_focus["path"]})
+            elif nav_focus.get("type") == "core" and nav_focus.get("core"):
+                extra.append({"type": "focus_core", "core": nav_focus["core"]})
+        elif "покаж" in lowered_query:
+            if nav_focus.get("type") == "node" and nav_focus.get("path"):
+                extra.append({"type": "focus_node", "path": nav_focus["path"]})
+            elif nav_focus.get("type") == "core" and nav_focus.get("core"):
+                extra.append({"type": "focus_core", "core": nav_focus["core"]})
+        if extra:
+            extra_ui, extra_mut, extra_del, focus = _apply_actions(
+                vault,
+                extra,
+                meta_by_path=meta_by_path,
+                title_to_path=title_to_path,
+                cores=cores,
+                core_lookup=core_lookup,
+                initial_focus=focus,
+                profile=profile,
+            )
+            ui_actions.extend(extra_ui)
+            for key in mutations:
+                mutations[key].extend(extra_mut[key])
+            delegated.extend(extra_del)
+    if not conversational and not delegated and _is_heavy_task(text):
+        heavy_ui, heavy_mut, heavy_del, focus = _apply_actions(
+            vault,
+            [{"type": "delegate_task", "title": text[:60], "task": text}],
+            meta_by_path=meta_by_path,
+            title_to_path=title_to_path,
+            cores=cores,
+            core_lookup=core_lookup,
+            initial_focus=focus,
+            profile=profile,
+        )
+        ui_actions.extend(heavy_ui)
+        for key in mutations:
+            mutations[key].extend(heavy_mut[key])
+        delegated.extend(heavy_del)
     if conversational:
         focus = {"type": "none", "path": "", "core": ""}
     elif focus["type"] == "none" and nav_focus:
         focus = nav_focus
+    if delegated:
+        first = delegated[0]
+        if f"#{first['job_id']}" not in answer:
+            answer = (
+                f"{answer}\n\nЗапустил фоновую задачу для Библиотекаря (#{first['job_id']}): "
+                f"{first['title']}. Можешь продолжать общаться — сообщу, когда закончит."
+            )
     highlight_raw = parsed.get("highlights") if isinstance(parsed.get("highlights"), list) else []
     highlights: list[str] = []
     for value in highlight_raw:
@@ -341,6 +583,9 @@ def guide_answer(
         "query": text,
         "answer": answer[:4000],
         "focus": focus,
+        "actions": ui_actions,
+        "mutations": mutations,
+        "delegated": delegated,
         "highlights": highlights[:20],
         "references": references[:10],
         "conversational": conversational,

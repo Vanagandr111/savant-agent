@@ -1205,6 +1205,16 @@ export function AtlasView() {
           }
         }}
         onOpenNote={openNoteTab}
+        onOpenCard={path => {
+          setActiveTab('graph')
+          setInspectedPath(path)
+        }}
+        onMutations={mutations => {
+          void refresh()
+          if (inspectedPath && mutations.deleted.includes(inspectedPath)) {
+            setInspectedPath(null)
+          }
+        }}
         open={guideOpen}
       />
 

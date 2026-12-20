@@ -67,6 +67,9 @@ export function AtlasDock({ hidden, docked, activeCore, guideOpen, onOpenAudit, 
       .filter((kind): kind is CommandKind => kind === 'ingest' || kind === 'lint' || kind === 'evolve')
   )
   const lintIssues = status?.last_report?.total_issues ?? 0
+  const guideActive = (status?.jobs ?? []).filter(
+    job => job.kind === 'delegate' && (job.status === 'queued' || job.status === 'running')
+  ).length
 
   const run = async (kind: CommandKind) => {
     if (busy || activeKinds.has(kind)) {
@@ -186,6 +189,11 @@ export function AtlasDock({ hidden, docked, activeCore, guideOpen, onOpenAudit, 
         <Tip label='Открыть или свернуть мини-чат с Библиотекарем — ИИ-гид по базе знаний'>
           <button className={cn('atlas-dock-btn is-accent', guideOpen && 'is-active')} onClick={onToggleGuide} type='button'>
             ✦ ИИ-гид
+            {guideActive > 0 && (
+              <em className='atlas-dock-badge atlas-dock-guide-active' data-slot='atlas-guide-active'>
+                ⚙ {guideActive}
+              </em>
+            )}
           </button>
         </Tip>
         {error && <span className='atlas-dock-error'>{error}</span>}

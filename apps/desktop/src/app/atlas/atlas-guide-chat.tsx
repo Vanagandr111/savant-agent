@@ -1,8 +1,15 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Tip } from '@/components/ui/tooltip'
 
-import { type AtlasGuideFocus, type AtlasGuideResponse, postAtlasGuide } from '@/api/atlas'
+import {
+  type AtlasGuideFocus,
+  type AtlasGuideResponse,
+  type AtlasGuideTask,
+  type AtlasMutations,
+  getAtlasGuideTasks,
+  postAtlasGuide
+} from '@/api/atlas'
 
 import { buildGuideHistory, type GuideChatMessage, messageFromGuide } from './atlas-guide'
 
@@ -10,17 +17,80 @@ export interface AtlasGuideChatProps {
   open: boolean
   onClose: () => void
   onOpenNote: (path: string) => void
+  onOpenCard?: (path: string) => void
   onFocus: (focus: AtlasGuideFocus, highlights: string[]) => void
+  onMutations?: (mutations: AtlasMutations) => void
   activeCore?: string
   activePath?: string | null
 }
 
-export function AtlasGuideChat({ open, onClose, onOpenNote, onFocus, activeCore, activePath }: AtlasGuideChatProps) {
+export function AtlasGuideChat({
+  open,
+  onClose,
+  onOpenNote,
+  onOpenCard,
+  onFocus,
+  onMutations,
+  activeCore,
+  activePath
+}: AtlasGuideChatProps) {
   const [messages, setMessages] = useState<GuideChatMessage[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [activeTasks, setActiveTasks] = useState<AtlasGuideTask[]>([])
   const nextId = useRef(0)
+  const tasksInitialized = useRef(false)
+  const notifiedJobs = useRef<Set<string>>(new Set())
+  const mutationsRef = useRef(onMutations)
+  mutationsRef.current = onMutations
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const info = await getAtlasGuideTasks()
+        if (cancelled) {
+          return
+        }
+        setActiveTasks(info.active ?? [])
+        const completed = info.completed ?? []
+        if (!tasksInitialized.current) {
+          tasksInitialized.current = true
+          completed.forEach(task => notifiedJobs.current.add(task.job_id))
+          return
+        }
+        for (const task of [...completed].reverse()) {
+          if (notifiedJobs.current.has(task.job_id)) {
+            continue
+          }
+          notifiedJobs.current.add(task.job_id)
+          const failed = task.status === 'error'
+          const text = failed
+            ? `⚠ Фоновая задача «${task.title}» завершилась с ошибкой: ${task.error || 'неизвестная ошибка'}`
+            : `⚙ Фоновая задача «${task.title}» завершена.\n${task.report || ''}`
+          setMessages(previous => [
+            ...previous,
+            { id: `task-${task.job_id}`, role: 'assistant', text }
+          ])
+          if (task.mutations) {
+            mutationsRef.current?.(task.mutations)
+          }
+        }
+      } catch {
+        // quiet background poll
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 2200)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [open])
 
   if (!open) {
     return null
@@ -46,8 +116,31 @@ export function AtlasGuideChat({ open, onClose, onOpenNote, onFocus, activeCore,
         active_path: activePath ?? undefined
       })
       setMessages(previous => [...previous, messageFromGuide(response, `a-${nextId.current++}`)])
-      if (response.focus && response.focus.type !== 'none') {
+      const actions = response.actions ?? []
+      let handled = false
+      for (const action of actions) {
+        if (action.type === 'focus_node' || action.type === 'focus_core') {
+          handled = true
+          onFocus(
+            action.type === 'focus_node'
+              ? { type: 'node', path: action.path, core: action.core ?? '' }
+              : { type: 'core', path: '', core: action.core },
+            response.highlights ?? []
+          )
+        } else if (action.type === 'open_card') {
+          handled = true
+          onFocus({ type: 'node', path: action.path, core: action.core ?? '' }, response.highlights ?? [])
+          onOpenCard?.(action.path)
+        } else if (action.type === 'open_tab') {
+          handled = true
+          onOpenNote(action.path)
+        }
+      }
+      if (!handled && response.focus && response.focus.type !== 'none') {
         onFocus(response.focus, response.highlights ?? [])
+      }
+      if (response.mutations) {
+        onMutations?.(response.mutations)
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -60,6 +153,16 @@ export function AtlasGuideChat({ open, onClose, onOpenNote, onFocus, activeCore,
     <aside className='atlas-guide-chat' data-slot='atlas-guide-chat'>
       <header className='atlas-guide-head'>
         <span className='atlas-guide-title'>✦ ИИ-гид</span>
+        {activeTasks.length > 0 && (
+          <span
+            className='atlas-guide-task-indicator'
+            data-slot='atlas-guide-task-indicator'
+            title={activeTasks.map(task => task.title).join(' · ')}
+          >
+            ⚙ В работе: {activeTasks[0]?.title?.slice(0, 28) || 'задача'}
+            {activeTasks.length > 1 ? ` +${activeTasks.length - 1}` : ''}
+          </span>
+        )}
         <div className='atlas-guide-head-actions'>
           <Tip label='Очистить историю мини-чата'>
             <button
@@ -124,7 +227,7 @@ export function AtlasGuideChat({ open, onClose, onOpenNote, onFocus, activeCore,
             )}
           </div>
         ))}
-        {loading && <div className='atlas-guide-pending'>Библиотекарь ищет по базе…</div>}
+        {loading && <div className='atlas-guide-pending'>Думает…</div>}
         {error && (
           <div className='atlas-guide-error' role='alert'>
             {error}

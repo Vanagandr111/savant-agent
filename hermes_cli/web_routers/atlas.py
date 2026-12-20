@@ -162,9 +162,50 @@ async def api_atlas_guide(body: GuideBody, profile: Optional[str] = None):
                 history=body.history,
                 active_core=body.active_core,
                 active_path=body.active_path,
+                profile=profile,
             )
         except guide.GuideError as exc:
             raise AtlasError(502, str(exc)) from exc
+
+    return await _run(profile, _work, unlocked=True)
+
+
+@router.get("/api/atlas/guide/tasks")
+async def api_atlas_guide_tasks(profile: Optional[str] = None):
+    """Background guide delegation tasks (active + recently completed reports)."""
+
+    def _work():
+        from atlas import librarian
+
+        status = librarian.get_runner().status()
+        jobs = [job for job in status.get("jobs", []) if job.get("kind") == "delegate"]
+        active = [
+            {
+                "job_id": job.get("job_id") or job.get("id"),
+                "title": str(job.get("title") or "Фоновая задача"),
+                "status": str(job.get("status") or ""),
+                "created_at": job.get("created_at"),
+            }
+            for job in jobs
+            if job.get("status") in {"queued", "running"}
+        ]
+        completed = []
+        for job in jobs:
+            if job.get("status") not in {"done", "error"}:
+                continue
+            result = job.get("result") if isinstance(job.get("result"), dict) else {}
+            completed.append(
+                {
+                    "job_id": job.get("job_id") or job.get("id"),
+                    "title": str(result.get("title") or job.get("title") or "Фоновая задача"),
+                    "status": str(job.get("status") or ""),
+                    "error": job.get("error"),
+                    "report": str(result.get("report") or ""),
+                    "mutations": result.get("mutations") or {"added": [], "updated": [], "deleted": []},
+                    "finished_at": job.get("finished_at"),
+                }
+            )
+        return {"ok": True, "active": active, "completed": completed[:10], "active_count": len(active)}
 
     return await _run(profile, _work, unlocked=True)
 
@@ -239,13 +280,31 @@ async def api_atlas_unseen(profile: Optional[str] = None):
     """Count agent-changed notes since last seen plus pending proposals."""
 
     def _work():
+        import json as _json
+        from datetime import datetime
+
         instance = ops.open_atlas()
         pending = librarian.list_pending(vault=instance)
+        seen = instance.index.last_seen_at()
+        deleted = 0
+        trash = instance.root / ".trash"
+        if trash.is_dir():
+            for meta_path in trash.glob("*/meta.json"):
+                try:
+                    meta = _json.loads(meta_path.read_text(encoding="utf-8"))
+                    stamp = str(meta.get("deleted_at") or "")
+                    when = datetime.fromisoformat(stamp).timestamp()
+                    if when > seen:
+                        deleted += 1
+                except (OSError, ValueError, TypeError):
+                    continue
         return {
             "ok": True,
             "count": instance.index.unseen_count(),
+            "new_paths": instance.index.unseen_paths(seen, limit=40),
+            "deleted_count": deleted,
             "pending": int(pending.get("count") or 0),
-            "last_seen_at": instance.index.last_seen_at(),
+            "last_seen_at": seen,
         }
 
     return await _run(profile, _work)

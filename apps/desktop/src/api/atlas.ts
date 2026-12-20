@@ -278,7 +278,8 @@ export interface AtlasLibrarianJob {
   ok?: boolean
   id?: string
   job_id: string
-  kind: 'ingest' | 'fileback' | 'lint' | 'ensure_core' | 'evolve'
+  kind: 'ingest' | 'fileback' | 'lint' | 'ensure_core' | 'evolve' | 'delegate'
+  title?: string
   status: 'queued' | 'running' | 'done' | 'error'
   progress?: string
   core?: string | null
@@ -644,14 +645,54 @@ export interface AtlasGuideReference {
   core: string
 }
 
+export type AtlasGuideAction =
+  | { type: 'focus_node'; path: string; core?: string }
+  | { type: 'focus_core'; core: string }
+  | { type: 'open_card'; path: string; core?: string }
+  | { type: 'open_tab'; path: string; core?: string }
+
+export interface AtlasMutations {
+  added: string[]
+  updated: string[]
+  deleted: string[]
+}
+
+export interface AtlasGuideDelegate {
+  job_id: string
+  title: string
+  status: string
+}
+
 export interface AtlasGuideResponse {
   ok: boolean
   query: string
   answer: string
   focus: AtlasGuideFocus
+  actions?: AtlasGuideAction[]
+  mutations?: AtlasMutations
+  delegated?: AtlasGuideDelegate[]
   highlights: string[]
   references: AtlasGuideReference[]
+  conversational?: boolean
   model_error?: string | null
+}
+
+export interface AtlasGuideTask {
+  job_id: string
+  title: string
+  status: string
+  created_at?: string
+  finished_at?: string
+  error?: string | null
+  report?: string
+  mutations?: AtlasMutations
+}
+
+export interface AtlasGuideTasks {
+  ok: boolean
+  active: AtlasGuideTask[]
+  completed: AtlasGuideTask[]
+  active_count: number
 }
 
 export interface AtlasTranslationResponse {
@@ -691,8 +732,14 @@ export const ATLAS_TRANSLATE_TIMEOUT_MS = 180_000
 export interface AtlasUnseen {
   ok: boolean
   count: number
+  new_paths?: string[]
+  deleted_count?: number
   pending: number
   last_seen_at: number
+}
+
+export function getAtlasGuideTasks(): Promise<AtlasGuideTasks> {
+  return hermesApi<AtlasGuideTasks>({ ...scope(), path: '/api/atlas/guide/tasks' })
 }
 
 export function postAtlasGuide(body: {

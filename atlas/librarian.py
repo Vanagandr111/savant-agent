@@ -1301,9 +1301,10 @@ class LibrarianRunner:
         params: Optional[dict[str, Any]] = None,
         wait: bool = False,
         timeout: float = 60.0,
+        profile: Optional[str] = None,
     ) -> dict[str, Any]:
         kind_name = str(kind or "").strip().lower()
-        if kind_name not in {"ingest", "fileback", "lint", "ensure_core", "evolve"}:
+        if kind_name not in {"ingest", "fileback", "lint", "ensure_core", "evolve", "delegate"}:
             return {"ok": False, "error": f"unknown librarian job: {kind}"}
         key = (kind_name, str(core or ""))
         with self._lock:
@@ -1339,8 +1340,10 @@ class LibrarianRunner:
                     if item.get("status") not in {"queued", "running"}:
                         self._jobs.pop(item["id"], None)
             payload = dict(params or {})
+            payload["__profile"] = profile
+            record["title"] = str(payload.get("title") or payload.get("task") or "")[:160]
             thread = threading.Thread(
-                target=self._execute,
+                target=self._execute_scoped,
                 args=(job_id, key, kind_name, payload),
                 name=f"atlas-librarian-{kind_name}-{job_id[:6]}",
                 daemon=True,
@@ -1350,6 +1353,16 @@ class LibrarianRunner:
         if wait:
             return self.wait(job_id, timeout=timeout)
         return {"ok": True, **self._copy(record)}
+
+    def _execute_scoped(self, job_id: str, key: tuple[str, str], kind: str, payload: dict[str, Any]) -> None:
+        profile = payload.pop("__profile", None)
+        try:
+            from hermes_cli.web_server_profiles import _config_profile_scope
+
+            with _config_profile_scope(profile):
+                self._execute(job_id, key, kind, payload)
+        except Exception:
+            self._execute(job_id, key, kind, payload)
 
     def _execute(self, job_id: str, key: tuple[str, str], kind: str, params: dict[str, Any]) -> None:
         config = get_librarian_config(self.hermes_home)
@@ -1384,6 +1397,18 @@ class LibrarianRunner:
                         result = run_lint(core=job.get("core"), **call_params)
                     elif kind == "evolve":
                         result = run_evolve(scope=job.get("core") or "all", **call_params)
+                    elif kind == "delegate":
+                        from atlas.delegate import run_guide_delegate
+
+                        delegate_home = call_params.pop("hermes_home", self.hermes_home)
+                        delegate_task = str(call_params.pop("task", "") or "")
+                        delegate_title = str(call_params.pop("title", "") or "")
+                        result = run_guide_delegate(
+                            delegate_task,
+                            delegate_title,
+                            hermes_home=delegate_home,
+                            vault=call_params.pop("vault", None),
+                        )
                     elif kind == "ensure_core":
                         result = ensure_core_for_project(
                             call_params.pop("root_path", ""),

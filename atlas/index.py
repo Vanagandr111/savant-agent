@@ -586,6 +586,19 @@ class AtlasIndex:
             ).fetchone()
         return int(row["n"] or 0) if row is not None else 0
 
+    def unseen_paths(self, seen: Optional[float] = None, limit: int = 40) -> list[str]:
+        """Agent-created/changed note paths newer than last_seen_at (newest first)."""
+        since = self.last_seen_at() if seen is None else float(seen)
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT path FROM notes WHERE changed_by = 'agent' AND changed_at > ? "
+                "AND path NOT LIKE '%/INDEX.md' AND path NOT LIKE '%/LOG.md' AND path NOT LIKE '%/SCHEMA.md' "
+                "ORDER BY changed_at DESC LIMIT ?",
+                (since, max(1, min(int(limit or 40), 40))),
+            ).fetchall()
+        return [str(row["path"]) for row in rows]
+
     # -- usage feedback ----------------------------------------------------
 
     def touch_access(self, rel: str, *, when: Optional[float] = None) -> bool:

@@ -3232,6 +3232,18 @@ button.atlas-chip {
   opacity: 0.45;
 }
 
+.atlas-guide-task-indicator {
+  margin-left: auto;
+  margin-right: 8px;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--atlas-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  color: rgba(239, 224, 176, 0.85);
+}
+
 .atlas-translate-progress {
   font-family: var(--atlas-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 10px;

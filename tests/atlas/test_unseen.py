@@ -34,6 +34,30 @@ def test_agent_edits_increment_unseen_and_mark_seen_resets(tmp_path):
     assert vault.index.unseen_count() == 1
 
 
+def test_unseen_paths_and_deleted_count(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    from atlas import ops
+    from hermes_cli.web_routers import atlas as atlas_router
+
+    vault = _vault(tmp_path)
+    keep = "cores/demo/wiki/entities/keep.md"
+    gone = "cores/demo/wiki/entities/gone.md"
+    before = "cores/demo/wiki/entities/before.md"
+    vault.write_note(gone, "---\nid: gone\ntitle: Gone\ncore: demo\ntype: entity\n---\n\nGone.\n", actor="user")
+    vault.write_note(before, "---\nid: before\ntitle: Before\ncore: demo\ntype: entity\n---\n\nBefore.\n", actor="user")
+    vault.index.mark_seen(time.time() - 5)
+    vault.write_note(keep, "---\nid: keep\ntitle: Keep\ncore: demo\ntype: entity\n---\n\nKeep.\n", actor="agent")
+    current = ops.get_note(vault, gone)
+    ops.delete_note(vault, gone, confirmed=True, expected_version=current["version"], source="agent")
+    monkeypatch.setattr(atlas_router.ops, "open_atlas", lambda *a, **kw: vault)
+    payload = asyncio.run(atlas_router.api_atlas_unseen())
+    assert payload["count"] >= 1
+    assert keep in payload["new_paths"] and before not in payload["new_paths"]
+    assert payload["deleted_count"] >= 1
+
+
 def test_size_bytes_migration_and_graph_payload(tmp_path):
     root = tmp_path / "atlas"
     root.mkdir()

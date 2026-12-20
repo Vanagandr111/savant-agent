@@ -527,6 +527,8 @@ def save_note(
     path: str,
     content: str,
     expected_version: str,
+    *,
+    source: str = "user",
 ) -> dict[str, Any]:
     rel = _rel(path)
     if not rel.endswith(".md"):
@@ -538,7 +540,7 @@ def save_note(
     file_path = _resolve_note(instance, rel)
     with instance.lock():
         _check_expected(file_path, expected_version)
-        instance.write_note(rel, text, log_action="edit", log_detail=rel, actor="user")
+        instance.write_note(rel, text, log_action="edit", log_detail=rel, actor=source)
     _refresh_core(instance, rel)
     return get_note(instance, rel)
 
@@ -582,6 +584,7 @@ def create_note(
     tags: Any = None,
     links: Any = None,
     reviewed: bool = False,
+    source: str = "user",
 ) -> dict[str, Any]:
     from atlas import service
 
@@ -624,6 +627,12 @@ def create_note(
     if not result.get("ok"):
         status = 409 if result.get("status") == "reviewed_protected" else 400
         raise AtlasError(status, str(result.get("error") or "create failed"))
+    if source != "user":
+        try:
+            instance.index.remove_note(rel)
+            instance.index.update_note(rel, actor=source)
+        except Exception:
+            pass
     payload = get_note(instance, rel)
     payload["created"] = True
     payload["similar_existing"] = result.get("similar_existing") or []
@@ -699,6 +708,8 @@ def move_note(
     new_path: str,
     expected_version: str,
     rewrite_links: bool = True,
+    *,
+    source: str = "user",
 ) -> dict[str, Any]:
     old_rel = _rel(path)
     new_rel = _rel(new_path)
@@ -748,9 +759,9 @@ def move_note(
             old_file.rename(new_file)
             moved = True
             instance.index.remove_note(old_rel)
-            instance.index.update_note(new_rel, actor="user")
+            instance.index.update_note(new_rel, actor=source)
             for src_rel in rewritten_sources:
-                instance.index.update_note(src_rel, actor="user")
+                instance.index.update_note(src_rel, actor=source)
             try:
                 from atlas import translator
 
@@ -769,6 +780,7 @@ def move_note(
                 "move",
                 f"{old_rel} -> {new_rel} rewritten={len(rewritten_sources)}",
                 core=log_core,
+                actor=source,
             )
         except Exception as exc:
             # Roll back destination, sources and index if any step failed.
@@ -808,6 +820,7 @@ def delete_note(
     *,
     confirmed: bool,
     expected_version: str,
+    source: str = "user",
 ) -> dict[str, Any]:
     if not confirmed:
         raise _bad_request("delete requires confirmed=true")
@@ -850,7 +863,7 @@ def delete_note(
             instance.refresh_core_index(core)
             stats = instance.index.core_stats().get(core, {})
             instance.update_core_registry(core, notes_count=int(stats.get("notes") or 0))
-        instance.append_log("delete", f"{rel} -> trash/{trash_id}", core=core if core != CORE_DIR else None)
+        instance.append_log("delete", f"{rel} -> trash/{trash_id}", core=core if core != CORE_DIR else None, actor=source)
     return {"ok": True, "id": trash_id, "trash_id": trash_id, "path": rel, **record}
 
 

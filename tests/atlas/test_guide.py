@@ -134,3 +134,116 @@ def test_search_expands_russian_terms_and_returns_en_notes(tmp_path):
         ),
     )
     assert any(item["path"].endswith("/config.md") for item in result2["references"])
+
+
+def test_guide_actions_open_card_tab_and_crud(tmp_path):
+    vault = _vault(tmp_path)
+    path = "cores/alpha/wiki/concepts/guide.md"
+
+    def aux_for(payload):
+        def fake(system_prompt: str, user_prompt: str, **kwargs) -> str:
+            return json.dumps(payload)
+
+        return fake
+
+    opened = guide.guide_answer(
+        vault,
+        "Открой мне Guide Note",
+        aux_call=aux_for(
+            {
+                "answer": "Открываю заметку.",
+                "focus": {"type": "node", "path": "Guide Note"},
+                "actions": [{"type": "open_tab", "path": "Guide Note"}],
+                "highlights": [path],
+                "references": [{"path": path, "title": "Guide Note", "core": "alpha"}],
+            }
+        ),
+    )
+    assert opened["actions"] == [{"type": "open_tab", "path": path, "core": "alpha"}]
+    assert opened["focus"]["path"] == path
+
+    card = guide.guide_answer(
+        vault,
+        "Покажи карточку Guide Note",
+        aux_call=aux_for(
+            {
+                "answer": "Показываю карточку.",
+                "focus": {"type": "none"},
+                "actions": [{"type": "open_card", "path": path}],
+                "highlights": [],
+                "references": [],
+            }
+        ),
+    )
+    assert card["actions"][0]["type"] == "open_card" and card["actions"][0]["path"] == path
+
+    created_rel = "cores/alpha/wiki/concepts/agent-note.md"
+    moved_rel = "cores/alpha/wiki/concepts/agent-note-moved.md"
+    crud = guide.guide_answer(
+        vault,
+        "Создай заметку Agent Note, допиши абзац, переименуй и удали",
+        aux_call=aux_for(
+            {
+                "answer": "Сделал.",
+                "focus": {"type": "none"},
+                "actions": [
+                    {
+                        "type": "create_note",
+                        "core": "alpha",
+                        "category": "concepts",
+                        "slug": "agent-note",
+                        "title": "Agent Note",
+                        "body": "# Agent Note\n\nCreated by guide.",
+                    },
+                    {"type": "update_note", "path": created_rel, "mode": "append", "content": "Appended paragraph."},
+                    {"type": "move_note", "path": created_rel, "new_path": moved_rel},
+                    {"type": "delete_note", "path": moved_rel},
+                ],
+                "highlights": [],
+                "references": [],
+            }
+        ),
+    )
+    assert created_rel not in [item["path"] for item in vault.index.all_note_meta()]
+    assert crud["mutations"]["added"] == [created_rel, moved_rel]
+    assert crud["mutations"]["updated"] == [created_rel]
+    assert crud["mutations"]["deleted"] == [created_rel, moved_rel]
+    trash = list((vault.root / ".trash").glob("*/meta.json"))
+    assert len(trash) == 1
+
+
+def test_guide_delegates_heavy_task_without_blocking(tmp_path, monkeypatch):
+    vault = _vault(tmp_path)
+    submitted: list[dict] = []
+
+    class FakeRunner:
+        def submit(self, kind, **kwargs):
+            submitted.append({"kind": kind, **kwargs})
+            return {"ok": True, "job_id": "job-123", "status": "queued"}
+
+    from atlas import librarian
+
+    monkeypatch.setattr(librarian, "get_runner", lambda: FakeRunner())
+    result = guide.guide_answer(
+        vault,
+        "Проанализируй все доки в developer-guide и обнови теги",
+        profile="default",
+        aux_call=lambda system_prompt, user_prompt, **kwargs: json.dumps(
+            {
+                "answer": "Понял, запускаю.",
+                "focus": {"type": "none"},
+                "actions": [
+                    {
+                        "type": "delegate_task",
+                        "title": "Обновить теги developer-guide",
+                        "task": "Проанализируй все доки в developer-guide и обнови теги",
+                    }
+                ],
+            }
+        ),
+    )
+    assert submitted and submitted[0]["kind"] == "delegate"
+    assert submitted[0]["params"]["title"] == "Обновить теги developer-guide"
+    assert submitted[0]["profile"] == "default"
+    assert result["delegated"][0]["job_id"] == "job-123"
+    assert "#job-123" in result["answer"]
