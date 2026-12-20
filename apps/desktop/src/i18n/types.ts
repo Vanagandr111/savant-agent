@@ -3791,6 +3791,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       visionModelsLoading: string
       saveError: string
       brainZonesLabel: string
+      nativeTextWarning: string
+      eyesFootnote: string
+      supportsImages: string
     }
     modelMenu: ModelMenuTranslations
     modelOptions: {

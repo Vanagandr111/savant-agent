@@ -106,7 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   vi.useRealTimers()
 })
 
@@ -257,9 +257,10 @@ describe('Eyes tab', () => {
     await screen.findByText('Режим зрения')
 
     expect(screen.queryByRole('combobox', { name: 'Модель зрения' })).toBeNull()
-    expect(screen.getByText('Смотрит основная модель чата · gpt-6')).toBeTruthy()
+    expect(screen.getByText('Смотрит основная модель чата: gpt-6')).toBeTruthy()
+    expect(screen.getByText('Режим также применяется к вложениям и скриншотам Computer Use.')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Aux Fast' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Быстрый VLM' }))
     await waitFor(() =>
       expect(mocks.requestGateway).toHaveBeenCalledWith('config.set', {
         key: 'vision_mode',
@@ -271,15 +272,87 @@ describe('Eyes tab', () => {
       expect(screen.getByRole('combobox', { name: 'Модель зрения' })).toBeTruthy()
     )
     expect(screen.getByText('Отдельный vision-вызов: короткий ответ строго на вопрос.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Детальный VLM' }))
+    await waitFor(() =>
+      expect(mocks.requestGateway).toHaveBeenLastCalledWith('config.set', {
+        key: 'vision_mode',
+        session_id: 'runtime-1',
+        value: 'aux_detailed'
+      })
+    )
+    expect(screen.getByText('Отдельный vision-вызов: сначала описание всего на изображении, затем ответ.')).toBeTruthy()
+  })
+
+  it('warns in native mode when the main model is text-only', async () => {
+    mocks.requestModelOptions.mockResolvedValue({
+      model: 'gpt-6',
+      provider: 'openai',
+      providers: [
+        {
+          slug: 'openai',
+          name: 'OpenAI',
+          models: ['gpt-6'],
+          capabilities: { 'gpt-6': { fast: false, reasoning: false, supports_vision: false } }
+        }
+      ]
+    })
+
+    renderMenu()
+    await openMenu()
+    const eyesTab = screen.getByRole('tab', { name: 'Глаза' })
+    fireEvent.mouseDown(eyesTab, { button: 0 })
+    fireEvent.click(eyesTab)
+
+    const warning = await screen.findByText('Модель текстовая и не поддерживает изображения — сработает текстовый fallback.')
+    expect(warning.closest('[data-slot="brain-eye-native-warning"]')).toBeTruthy()
+    expect(warning.closest('[data-variant="warn"]')).toBeTruthy()
+  })
+
+  it('does not warn in native mode when the model supports vision', async () => {
+    mocks.requestModelOptions.mockResolvedValue({
+      model: 'gpt-6',
+      provider: 'openai',
+      providers: [
+        {
+          slug: 'openai',
+          name: 'OpenAI',
+          models: ['gpt-6'],
+          capabilities: { 'gpt-6': { fast: false, reasoning: false, supports_vision: true } }
+        }
+      ]
+    })
+
+    renderMenu()
+    await openMenu()
+    const eyesTab = screen.getByRole('tab', { name: 'Глаза' })
+    fireEvent.mouseDown(eyesTab, { button: 0 })
+    fireEvent.click(eyesTab)
+    await screen.findByText('Смотрит основная модель чата: gpt-6')
+
+    expect(screen.queryByText('Модель текстовая и не поддерживает изображения — сработает текстовый fallback.')).toBeNull()
   })
 
   it('shows Auto first and applies an explicit vision model with its endpoint', async () => {
+    mocks.getAuxiliaryModels
+      .mockResolvedValueOnce({
+        main: { model: 'gpt-6', provider: 'openai' },
+        tasks: [{ task: 'vision', provider: 'auto', model: '', base_url: '' }]
+      })
+      .mockResolvedValueOnce({
+        main: { model: 'gpt-6', provider: 'openai' },
+        tasks: [{ task: 'vision', provider: 'custom', model: 'llava:latest', base_url: 'http://127.0.0.1:11434/v1' }]
+      })
     mocks.requestModelOptions.mockResolvedValue({
       providers: [
         {
           slug: 'custom',
           name: 'Custom',
-          models: ['llava:latest'],
+          models: ['llava:latest', 'text-only:1b'],
+          capabilities: {
+            'llava:latest': { fast: false, reasoning: false, supports_vision: true },
+            'text-only:1b': { fast: false, reasoning: false, supports_vision: false }
+          },
           api_url: 'http://127.0.0.1:11434/v1'
         }
       ]
@@ -294,8 +367,10 @@ describe('Eyes tab', () => {
 
     const combobox = await screen.findByRole('combobox', { name: 'Модель зрения' })
     fireEvent.keyDown(combobox, { key: 'Enter' })
-    await screen.findByRole('option', { name: 'Авто (та же модель, что общается в чате)' })
+    await screen.findByRole('option', { name: 'Авто (чат / автоподбор)' })
     const option = await screen.findByRole('option', { name: 'llava:latest' })
+    expect(option.getAttribute('data-vision')).toBe('true')
+    expect(option.querySelector('[data-slot="vision-capable-icon"]')).toBeTruthy()
     fireEvent.pointerUp(option)
     fireEvent.click(option)
 
@@ -308,5 +383,6 @@ describe('Eyes tab', () => {
         base_url: 'http://127.0.0.1:11434/v1'
       })
     )
+    expect(mocks.getAuxiliaryModels).toHaveBeenCalledTimes(2)
   })
 })

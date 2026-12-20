@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getAuxiliaryModels, setModelAssignment } from '@/api/models'
 import { useSessionView } from '@/app/chat/session-view'
 import { useGatewayRequest } from '@/app/gateway/hooks/use-gateway-request'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -33,7 +34,7 @@ import {
   sameGeneration,
   type VisionMode
 } from '@/lib/chat-generation'
-import { Brain, Eye, RefreshCw } from '@/lib/icons'
+import { AlertTriangle, Brain, Eye, RefreshCw } from '@/lib/icons'
 import { requestModelOptions } from '@/lib/model-options'
 import { cn } from '@/lib/utils'
 import { $activeGatewayProfile } from '@/store/profile'
@@ -152,6 +153,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   const profile = useStore($activeGatewayProfile)
   const runtimeId = useStore(view.$runtimeId)
   const mainModel = useStore(view.$model)
+  const mainProvider = useStore(view.$provider)
   const rawStoredGeneration = useStore(view.$generation ?? $currentGeneration)
   const storedGeneration = useMemo(() => normalizeGeneration(rawStoredGeneration), [rawStoredGeneration])
   const rawStoredVisionMode = useStore(view.$visionMode ?? $currentVisionMode)
@@ -454,6 +456,22 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           profile || undefined
         )
         setVisionAssignment(next)
+
+        try {
+          const refreshed = await getAuxiliaryModels(profile || undefined)
+          const vision = refreshed.tasks?.find(task => task.task === 'vision')
+          const provider = vision?.provider?.trim() || 'auto'
+
+          if (vision) {
+            setVisionAssignment(
+              provider !== 'auto' && vision.model
+                ? { provider, model: vision.model }
+                : { provider: 'auto', model: '' }
+            )
+          }
+        } catch {
+          // The assignment already succeeded; keep the optimistic local state.
+        }
       } catch {
         setSaveError(true)
       }
@@ -466,16 +484,37 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
       ? `${visionAssignment.provider}::${visionAssignment.model}`
       : 'auto'
 
+  const selectedVisionLabel =
+    visionAssignment.provider !== 'auto' && visionAssignment.model
+      ? visionAssignment.model
+      : copy.visionModelAuto
+
   const providerGroups = useMemo(
     () =>
       (modelOptions?.providers ?? [])
-        .filter(provider => (provider.models?.length ?? 0) > 0)
         .map(provider => ({
           provider,
-          models: provider.models ?? []
-        })),
+          models: (provider.models ?? [])
+            .map(model => ({
+              model,
+              supportsVision: provider.capabilities?.[model]?.supports_vision === true
+            }))
+            .sort((a, b) => Number(b.supportsVision) - Number(a.supportsVision))
+        }))
+        .filter(group => group.models.length > 0),
     [modelOptions]
   )
+
+  const currentModelTextOnly = useMemo(() => {
+    const model = modelOptions?.model || mainModel
+    const providerSlug = modelOptions?.provider || mainProvider
+    const providers = modelOptions?.providers ?? []
+    const row =
+      providers.find(provider => provider.slug === providerSlug) ??
+      providers.find(provider => Object.prototype.hasOwnProperty.call(provider.capabilities ?? {}, model))
+
+    return row?.capabilities?.[model]?.supports_vision === false
+  }, [mainModel, mainProvider, modelOptions])
 
   const hint = activeKey
     ? activeKey === 'max_tokens'
@@ -515,7 +554,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[352px] p-3"
+        className="w-[360px] p-3"
         data-slot="brain-eye-popover"
         side="top"
         sideOffset={8}
@@ -549,7 +588,11 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                     data-parameter={spec.key}
                     data-slot="brain-zone"
                     data-zone={spec.zone}
-                    fill={zoneActive ? 'var(--dt-primary)' : 'var(--ui-bg-elevated)'}
+                    fill={
+                      zoneActive
+                        ? 'color-mix(in srgb, var(--dt-primary) 34%, var(--ui-bg-tertiary))'
+                        : 'color-mix(in srgb, var(--dt-primary) 10%, var(--ui-bg-tertiary))'
+                    }
                     key={spec.key}
                     onBlur={() => setFocusedKey(current => (current === spec.key ? null : current))}
                     onFocus={() => setFocusedKey(spec.key)}
@@ -558,7 +601,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                     role="button"
                     stroke={zoneActive ? 'var(--dt-primary)' : 'var(--ui-stroke-secondary)'}
                     strokeLinejoin="round"
-                    strokeWidth={1.5}
+                    strokeWidth={zoneActive ? 2 : 1.5}
                     tabIndex={0}
                   />
                 )
@@ -729,7 +772,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">{copy.eyesMode}</span>
               <SegmentedControl
-                className="w-full"
+                className="w-full [&>button]:px-1.5 [&>button]:text-[10.5px] [&>button]:whitespace-nowrap"
                 disabled={disabled}
                 onChange={mode => void handleVisionMode(mode)}
                 options={[
@@ -751,26 +794,52 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
             <div className="flex flex-col gap-1.5">
               <span className="text-[11px] font-medium text-muted-foreground">{copy.visionModel}</span>
               {visionMode === 'native' ? (
-                <p
-                  className="rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-tertiary) px-2.5 py-2 text-xs text-muted-foreground"
-                  data-slot="brain-eye-vision-native"
-                >
-                  {copy.visionModelNative}
-                  {mainModel ? ` · ${mainModel}` : ''}
-                </p>
+                <>
+                  <p
+                    className="rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-tertiary) px-2.5 py-2 text-xs text-muted-foreground"
+                    data-slot="brain-eye-vision-native"
+                  >
+                    {copy.visionModelMain(mainModel)}
+                  </p>
+                  {currentModelTextOnly ? (
+                    <Badge
+                      className="flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-[11px] leading-snug whitespace-normal"
+                      data-slot="brain-eye-native-warning"
+                      variant="warn"
+                    >
+                      <AlertTriangle aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+                      <span>{copy.nativeTextWarning}</span>
+                    </Badge>
+                  ) : null}
+                </>
               ) : (
                 <Select disabled={disabled} onValueChange={value => void applyVisionModel(value)} value={selectedVisionValue}>
                   <SelectTrigger aria-label={copy.visionModel} data-slot="brain-eye-vision-model" size="sm">
-                    <SelectValue placeholder={loadingModels ? copy.visionModelsLoading : copy.visionModelAuto} />
+                    <SelectValue placeholder={loadingModels ? copy.visionModelsLoading : copy.visionModelAuto}>
+                      {loadingModels && !modelOptions ? copy.visionModelsLoading : selectedVisionLabel}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="auto">{copy.visionModelAuto}</SelectItem>
                     {providerGroups.map(({ provider, models }) => (
                       <SelectGroup key={provider.slug}>
                         <SelectLabel>{provider.name || provider.slug}</SelectLabel>
-                        {models.map(model => (
-                          <SelectItem key={selectVisionModel(provider, model)} value={selectVisionModel(provider, model)}>
-                            {model}
+                        {models.map(({ model, supportsVision }) => (
+                          <SelectItem
+                            data-vision={supportsVision ? 'true' : 'false'}
+                            key={selectVisionModel(provider, model)}
+                            value={selectVisionModel(provider, model)}
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span>{model}</span>
+                              {supportsVision ? (
+                                <Eye
+                                  aria-hidden="true"
+                                  className="size-3 shrink-0 text-(--ui-text-tertiary)"
+                                  data-slot="vision-capable-icon"
+                                />
+                              ) : null}
+                            </span>
                           </SelectItem>
                         ))}
                       </SelectGroup>
@@ -788,6 +857,10 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                 {copy.saveError}
               </p>
             ) : null}
+
+            <p className="text-[10px] leading-snug text-muted-foreground" data-slot="brain-eye-eyes-footnote">
+              {copy.eyesFootnote}
+            </p>
           </TabsContent>
         </Tabs>
       </PopoverContent>
