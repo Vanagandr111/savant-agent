@@ -323,7 +323,8 @@ export interface GeodesicMesh {
 }
 
 export const COSMOS_MIN_ZOOM = 0.22
-export const COSMOS_MAX_ZOOM = 5.8
+export const COSMOS_MAX_ZOOM = 80
+export const COSMOS_SYSTEM_MAX_ZOOM = 32
 export const COSMOS_FOCAL = 11.5
 /** Camera distance is proportional to galaxyRadius: rigid orbit, no near-plane blowups. */
 export const COSMOS_CAM_DISTANCE_FACTOR = 2.6
@@ -1160,7 +1161,7 @@ export function cameraTargetForSystem(
   }
   const base = Math.max(1, galaxyBaseScale(layout, width, height))
   const focusRadiusPx = Math.min(width, height) * 0.68
-  const zoom = clamp(focusRadiusPx / (base * Math.max(0.72, system.extent) * 1.05), 1.05, 4.8)
+  const zoom = clamp(focusRadiusPx / (base * Math.max(0.72, system.extent) * 1.05), 1.05, COSMOS_SYSTEM_MAX_ZOOM)
   return { tx: system.x, ty: system.y, tz: system.z, zoom, focusCore: system.slug }
 }
 

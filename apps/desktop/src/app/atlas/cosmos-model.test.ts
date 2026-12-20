@@ -27,7 +27,9 @@ import {
   quatAngleBetween,
   COSMOS_DEFAULT_ELEVATION,
   COSMOS_FOCAL,
+  COSMOS_MAX_ZOOM,
   COSMOS_MIN_ZOOM,
+  COSMOS_SYSTEM_MAX_ZOOM,
   GALAXY_SPREAD
 } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
@@ -121,6 +123,10 @@ describe('multi-star galaxy model', () => {
     const nodeTarget = cameraTargetForNode(layout, planet.node.id, 1257, 827)
     expect(nodeTarget.tx).toBe(planet.x)
     expect(nodeTarget.zoom).toBeGreaterThanOrEqual(target.zoom)
+    expect(target.zoom).toBeGreaterThan(5)
+    expect(target.zoom).toBeLessThanOrEqual(COSMOS_SYSTEM_MAX_ZOOM)
+    expect(nodeTarget.zoom).toBeLessThanOrEqual(COSMOS_MAX_ZOOM)
+    expect(COSMOS_MAX_ZOOM).toBeGreaterThanOrEqual(60)
     const next = stepCameraValue(0, 10, 1)
     expect(next).toBeGreaterThan(0)
     expect(next).toBeLessThan(10)
