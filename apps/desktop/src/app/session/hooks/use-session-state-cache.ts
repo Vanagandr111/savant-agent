@@ -591,6 +591,18 @@ export function useSessionStateCache({
     sessionStateCache.prune()
   }, [activeSessionId, parkedTileStoredIds, selectedStoredSessionId, sessionStateCache, sessionTiles])
 
+  // Release warm hidden-session transcripts as soon as the window is hidden,
+  // rather than waiting for the next session publish to trigger prune().
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.hidden) {
+        sessionStateCache.prune()
+      }
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => document.removeEventListener('visibilitychange', onHidden)
+  }, [sessionStateCache])
+
   const getRuntimeIdForStoredSession = useCallback(
     (storedSessionId: string): string | null => {
       const runtimeId = runtimeIdByStoredSessionIdRef.current.get(storedSessionId)

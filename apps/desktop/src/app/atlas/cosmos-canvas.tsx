@@ -176,7 +176,8 @@ function rgba(color: string, alpha: number): string {
 }
 
 function dprFor(quality: Quality): number {
-  const cap = quality === 'high' ? 2 : quality === 'balanced' ? 1.5 : 1
+  // Keep lines and stars crisp at 1.5x; only the lightest quality drops to 1x.
+  const cap = quality === 'performance' ? 1 : 1.5
   return Math.min(cap, window.devicePixelRatio || 1)
 }
 
@@ -491,7 +492,10 @@ export function AtlasCosmosCanvas({
       warm: buildGlowSprite('245, 226, 170'),
       cool: buildGlowSprite('176, 200, 224')
     }
-    return () => media.removeEventListener('change', syncReduced)
+    return () => {
+      media.removeEventListener('change', syncReduced)
+      spritesRef.current = null
+    }
   }, [])
 
   // Lazy WebGL2 asteroid-belt renderer; falls back to Canvas 2D dust if absent.
@@ -512,6 +516,9 @@ export function AtlasCosmosCanvas({
       if (webglRendererRef.current === renderer) {
         webglRendererRef.current = null
       }
+      // Drop the backing store so the GPU surface is released immediately.
+      canvas.width = 0
+      canvas.height = 0
     }
   }, [webglModule])
 
@@ -536,7 +543,22 @@ export function AtlasCosmosCanvas({
     if (size.w <= 0 || size.h <= 0) {
       return
     }
-    backgroundRef.current = buildGalaxyBackground(size.w, size.h, dprFor(quality), rim)
+    // The galaxy volume/background is soft; render it slightly below the crisp
+    // 2D layer DPR (lines, sphere mesh and note stars stay at full 1.5x).
+    const previous = backgroundRef.current
+    backgroundRef.current = buildGalaxyBackground(size.w, size.h, Math.min(1.25, dprFor(quality)), rim)
+    if (previous) {
+      previous.width = 0
+      previous.height = 0
+    }
+    return () => {
+      const current = backgroundRef.current
+      backgroundRef.current = null
+      if (current) {
+        current.width = 0
+        current.height = 0
+      }
+    }
   }, [size.w, size.h, quality, rim])
 
   // Recent notes come straight from graph nodes (updated_at), with a stable
@@ -706,8 +728,31 @@ export function AtlasCosmosCanvas({
   // One animation/draw loop for the lifetime of the canvas.
   useEffect(() => {
     let raf = 0
-    const draw = (now: number) => {
+    let active = true
+    let running = false
+    let intersect = true
+    const pause = () => {
+      running = false
+      if (raf) {
+        window.cancelAnimationFrame(raf)
+      }
+      raf = 0
+      lastTimeRef.current = 0
+    }
+    const schedule = () => {
+      if (!active || running || document.hidden || !intersect) {
+        return
+      }
+      running = true
       raf = window.requestAnimationFrame(draw)
+    }
+    const draw = (now: number) => {
+      raf = 0
+      running = false
+      if (!active || document.hidden || !intersect) {
+        lastTimeRef.current = 0
+        return
+      }
       const canvas = canvasRef.current
       const wrap = wrapRef.current
       if (!canvas || !wrap) {
@@ -845,7 +890,7 @@ export function AtlasCosmosCanvas({
           layout: current,
           width: w,
           height: h,
-          dpr,
+          dpr: Math.min(1.25, dpr),
           focusCore,
           focusNodeActive: Boolean(focusNodeId),
           density: starDensityRef.current,
@@ -1821,10 +1866,34 @@ export function AtlasCosmosCanvas({
         const orientation = cosmosOrientationDegrees(camera.quat)
         compassAnglesRef.current.textContent = `X ${Math.round(orientation.elevation)}° · Y ${Math.round(orientation.azimuth)}° · Z ${Math.round(orientation.roll)}°`
       }
+      schedule()
     }
 
-    raf = window.requestAnimationFrame(draw)
-    return () => window.cancelAnimationFrame(raf)
+    const onVisibility = () => {
+      if (document.hidden || !intersect) {
+        pause()
+      } else {
+        schedule()
+      }
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        intersect = entries[entries.length - 1]?.isIntersecting ?? true
+        onVisibility()
+      },
+      { threshold: 0.01 }
+    )
+    if (wrapRef.current) {
+      observer.observe(wrapRef.current)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule()
+    return () => {
+      active = false
+      pause()
+      document.removeEventListener('visibilitychange', onVisibility)
+      observer.disconnect()
+    }
   }, [nodes])
 
   const screenPoint = useCallback((clientX: number, clientY: number) => {
@@ -2097,7 +2166,7 @@ export function AtlasCosmosCanvas({
 
 function drawCompassCanvas(canvas: HTMLCanvasElement, quat: Quat): void {
   const size = 78
-  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  const dpr = Math.min(1.5, window.devicePixelRatio || 1)
   const pixel = Math.round(size * dpr)
   if (canvas.width !== pixel || canvas.height !== pixel) {
     canvas.width = pixel
