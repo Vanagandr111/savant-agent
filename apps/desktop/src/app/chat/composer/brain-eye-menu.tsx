@@ -189,78 +189,140 @@ function formattedValue(value: number | null, digits: number): string {
 }
 
 /** Side-on eye diagram for the «Глаза» tab; all inks come from theme tokens. */
-function EyesDiagram({ label }: { label: string }) {
+function EyesDiagram({ label, mode, textOnly }: { label: string; mode: VisionMode; textOnly: boolean }) {
+  const pupilR = mode === 'native' ? 13 : mode === 'aux_fast' ? 9 : 11
+  const dimIris = mode === 'native' && textOnly
+
   return (
     <svg
       aria-label={label}
-      className="w-full max-w-[236px] h-auto mx-auto select-none overflow-visible"
+      className="w-full max-w-[228px] h-auto mx-auto select-none overflow-visible"
       data-slot="brain-eye-eyes-svg"
       role="img"
       viewBox="0 0 260 112"
     >
       <defs>
-        <filter height="160%" id="brain-eye-iris-glow" width="160%" x="-30%" y="-30%">
-          <feGaussianBlur result="blur" stdDeviation="2.5" />
+        <filter height="160%" id="eye-iris-glow" width="160%" x="-30%" y="-30%">
+          <feGaussianBlur result="blur" stdDeviation="3" />
           <feMerge>
             <feMergeNode in="blur" />
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
+        <clipPath id="eye-aperture">
+          <path d="M 36,56 C 72,18 188,18 224,56 C 188,94 72,94 36,56 Z" />
+        </clipPath>
       </defs>
 
-      {/* Eyelid crease + almond outline */}
+      {/* Sclera, lid crease and inner corner */}
       <path
-        d="M 44 37 C 82 15 178 12 223 36"
+        d="M 36,56 C 72,18 188,18 224,56 C 188,94 72,94 36,56 Z"
+        fill="currentColor"
+        fillOpacity={0.04}
+        stroke="var(--dt-primary)"
+        strokeOpacity={0.55}
+        strokeWidth={1.4}
+      />
+      <path
+        d="M 52,37 C 88,10 172,10 208,37"
         fill="none"
         opacity={0.35}
         stroke="var(--ui-text-tertiary)"
         strokeLinecap="round"
-        strokeWidth={1.2}
-      />
-      <path
-        d="M 18 56 C 54 20 96 10 130 10 C 164 10 206 20 242 56 C 206 92 164 102 130 102 C 96 102 54 92 18 56 Z"
-        fill="currentColor"
-        fillOpacity={0.035}
-        stroke="var(--ui-text-tertiary)"
-        strokeLinejoin="round"
-        strokeOpacity={0.55}
-        strokeWidth={1.3}
-      />
-
-      {/* Iris, inner ring, pupil and catchlight */}
-      <circle
-        cx="130"
-        cy="56"
-        fill="var(--dt-primary)"
-        fillOpacity={0.12}
-        filter="url(#brain-eye-iris-glow)"
-        r="35"
-        stroke="var(--dt-primary)"
-        strokeOpacity={0.72}
-        strokeWidth={1.4}
-      />
-      <circle
-        cx="130"
-        cy="56"
-        fill="none"
-        r="25"
-        stroke="var(--dt-primary)"
-        strokeOpacity={0.42}
-        strokeWidth={1}
-      />
-      <circle cx="130" cy="56" fill="var(--dt-primary)" fillOpacity={0.82} r="13" />
-      <circle cx="118" cy="43" fill="var(--ui-bg-elevated)" fillOpacity={0.82} r="5" />
-      <circle cx="142" cy="67" fill="var(--dt-primary)" fillOpacity={0.55} r="2.4" />
-
-      {/* Corner glints */}
-      <path
-        d="M 28 56 C 34 54 38 54 42 56 M 232 56 C 226 54 222 54 218 56"
-        fill="none"
-        stroke="var(--dt-primary)"
-        strokeLinecap="round"
-        strokeOpacity={0.45}
         strokeWidth={1.1}
       />
+      <path
+        d="M 44,56 C 48,53 52,53 55,56 C 52,59 48,59 44,56 Z"
+        fill="none"
+        opacity={0.35}
+        stroke="var(--ui-text-tertiary)"
+        strokeLinecap="round"
+        strokeWidth={1.1}
+      />
+
+      <g clipPath="url(#eye-aperture)">
+        <circle
+          cx="130"
+          cy="56"
+          data-slot="eye-iris"
+          fill="var(--dt-primary)"
+          fillOpacity={0.16}
+          filter={dimIris ? undefined : 'url(#eye-iris-glow)'}
+          opacity={dimIris ? 0.45 : 1}
+          r="27"
+          stroke="var(--dt-primary)"
+          strokeOpacity={0.7}
+          strokeWidth={1.5}
+        />
+        <circle
+          cx="130"
+          cy="56"
+          fill="none"
+          opacity={0.45}
+          r="21"
+          stroke="var(--dt-primary)"
+          strokeWidth={0.9}
+        />
+        <path
+          d="M 143,56 L 156,56 M 141,62.5 L 152.5,69 M 136.5,67.3 L 143,78.5 M 130,69 L 130,82 M 123.5,67.3 L 117,78.5 M 119,62.5 L 107.5,69 M 117,56 L 104,56 M 119,49.5 L 107.5,43 M 123.5,44.7 L 117,33.5 M 130,43 L 130,30 M 136.5,44.7 L 143,33.5 M 141,49.5 L 152.5,43"
+          fill="none"
+          opacity={0.35}
+          stroke="var(--dt-primary)"
+          strokeLinecap="round"
+          strokeWidth={1}
+        />
+        <circle
+          className="transition-all duration-200"
+          cx="130"
+          cy="56"
+          data-slot="eye-pupil"
+          fill="var(--ui-bg-tertiary)"
+          r={pupilR}
+          stroke="var(--dt-primary)"
+          strokeOpacity={0.85}
+          strokeWidth={1.2}
+        />
+        <circle cx="123" cy="49" fill="currentColor" opacity={0.7} pointerEvents="none" r="3.2" />
+        <circle cx="136" cy="61" fill="currentColor" opacity={0.4} pointerEvents="none" r="1.4" />
+
+        {mode === 'aux_detailed' ? (
+          <g
+            className="transition-all duration-200"
+            data-slot="eye-mode-detailed"
+            fill="none"
+            stroke="var(--dt-primary)"
+          >
+            <circle cx="130" cy="56" opacity={0.55} r="35" strokeDasharray="4 3" strokeWidth={1.1} />
+            <path d="M 48,44 L 212,44 M 40,56 L 220,56 M 48,68 L 212,68" opacity={0.22} strokeWidth={0.8} />
+          </g>
+        ) : null}
+      </g>
+
+      {mode === 'aux_fast' ? (
+        <path
+          className="transition-all duration-200"
+          d="M 84,36 L 84,28 L 92,28 M 176,36 L 176,28 L 168,28 M 84,76 L 84,84 L 92,84 M 176,76 L 176,84 L 168,84"
+          data-slot="eye-mode-fast"
+          fill="none"
+          opacity={0.9}
+          stroke="var(--dt-primary)"
+          strokeLinecap="round"
+          strokeWidth={1.4}
+        />
+      ) : null}
+
+      {mode === 'native' ? (
+        <path
+          className="transition-all duration-200"
+          d="M 20,56 L 30,56 M 230,56 L 240,56"
+          data-slot="eye-mode-native"
+          fill="none"
+          opacity={0.5}
+          stroke="var(--dt-primary)"
+          strokeLinecap="round"
+          strokeWidth={1.4}
+        />
+      ) : null}
     </svg>
   )
 }
@@ -298,7 +360,9 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   const maxTokensTimerRef = useRef<number | null>(null)
 
   const [optimisticVisionMode, setOptimisticVisionMode] = useState<VisionMode | null>(null)
+  const [hoveredVisionMode, setHoveredVisionMode] = useState<VisionMode | null>(null)
   const visionMode = optimisticVisionMode ?? storedVisionMode
+  const eyeMode = hoveredVisionMode ?? visionMode
 
   const [modelOptions, setModelOptions] = useState<ModelOptionsResult | null>(null)
   const [visionAssignment, setVisionAssignment] = useState({ provider: 'auto', model: '' })
@@ -479,24 +543,6 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
     },
     [clearMaxTokensTimer, pushGeneration, replaceDraft]
   )
-
-  const resetAll = useCallback(async () => {
-    clearMaxTokensTimer()
-    const empty: GenerationOverrides = { ...EMPTY_GENERATION }
-
-    replaceDraft(empty)
-    setMaxTokensText('')
-    setMaxTokensInvalid(false)
-    setSaveError(false)
-    lastSentRef.current = empty
-
-    try {
-      await setConfigValue('generation', 'reset')
-    } catch {
-      lastSentRef.current = null
-      setSaveError(true)
-    }
-  }, [clearMaxTokensTimer, replaceDraft, setConfigValue])
 
   const handleMaxTokensChange = (nextText: string) => {
     setMaxTokensText(nextText)
@@ -728,7 +774,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           <TabsContent className="flex flex-col gap-2" value="brain">
             <svg
               aria-label={copy.brainZonesLabel}
-              className="w-full max-w-[248px] h-auto mx-auto select-none overflow-visible"
+              className="w-full max-w-[205px] h-auto mx-auto select-none overflow-visible"
               data-slot="brain-eye-svg"
               role="img"
               viewBox="0 0 260 156"
@@ -849,7 +895,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
               {hint}
             </p>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1.5">
               {SLIDERS.map(spec => {
                 const value = draft[spec.key]
                 const highlighted = activeKey === spec.key
@@ -858,7 +904,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                 return (
                   <div
                     className={cn(
-                      'rounded-md border border-transparent px-1.5 py-1 transition-colors',
+                      'rounded-md border border-transparent px-1.5 py-0.5 transition-colors',
                       highlighted && 'border-(--ui-stroke-secondary) bg-(--ui-bg-tertiary)'
                     )}
                     data-highlighted={highlighted}
@@ -908,7 +954,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                       aria-label={label}
                       aria-valuetext={value === null ? copy.auto : formattedValue(value, spec.digits)}
                       className={cn(
-                        'mt-2 w-full',
+                        'mt-1.5 w-full',
                         value === null && 'opacity-40',
                         highlighted && 'accent-(--dt-primary)'
                       )}
@@ -957,7 +1003,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
               })}
             </div>
 
-            <div className="flex items-end justify-between gap-3 border-t border-(--ui-stroke-tertiary) pt-2.5">
+            <div className="border-t border-(--ui-stroke-tertiary) pt-2">
               <label className="flex min-w-0 flex-col gap-1">
                 <span className="text-[11px] font-medium text-muted-foreground">{copy.maxTokens}</span>
                 <Input
@@ -988,16 +1034,6 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                   value={maxTokensText}
                 />
               </label>
-              <Button
-                className="h-7 text-xs"
-                data-slot="brain-eye-reset-all"
-                onClick={() => void resetAll()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {copy.resetAll}
-              </Button>
             </div>
 
             <p className="text-[10px] leading-snug text-muted-foreground">{copy.brainFootnote}</p>
@@ -1010,20 +1046,38 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           </TabsContent>
 
           <TabsContent className="flex flex-col gap-3" value="eyes">
-            <EyesDiagram label={copy.eyesTab} />
+            <EyesDiagram label={copy.eyesTab} mode={eyeMode} textOnly={currentModelTextOnly} />
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">{copy.eyesMode}</span>
-              <SegmentedControl
-                className="w-full [&>button]:px-1.5 [&>button]:text-[10.5px] [&>button]:whitespace-nowrap"
-                disabled={disabled}
-                onChange={mode => void handleVisionMode(mode)}
-                options={[
-                  { id: 'native', label: copy.modeNative },
-                  { id: 'aux_fast', label: copy.modeAuxFast },
-                  { id: 'aux_detailed', label: copy.modeAuxDetailed }
-                ]}
-                value={visionMode}
-              />
+              <div
+                onMouseLeave={() => setHoveredVisionMode(null)}
+                onMouseOver={event => {
+                  const button = (event.target as Element | null)?.closest?.('button')
+
+                  if (!button) {
+                    setHoveredVisionMode(null)
+
+                    return
+                  }
+
+                  const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+                  const index = buttons.indexOf(button as HTMLButtonElement)
+
+                  setHoveredVisionMode((['native', 'aux_fast', 'aux_detailed'] as const)[index] ?? null)
+                }}
+              >
+                <SegmentedControl
+                  className="w-full [&>button]:px-1.5 [&>button]:text-[10.5px] [&>button]:whitespace-nowrap"
+                  disabled={disabled}
+                  onChange={mode => void handleVisionMode(mode)}
+                  options={[
+                    { id: 'native', label: copy.modeNative },
+                    { id: 'aux_fast', label: copy.modeAuxFast },
+                    { id: 'aux_detailed', label: copy.modeAuxDetailed }
+                  ]}
+                  value={visionMode}
+                />
+              </div>
               <p className="text-[11px] leading-snug text-muted-foreground">
                 {visionMode === 'native'
                   ? copy.eyesNativeHint

@@ -540,6 +540,31 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
             logging.getLogger(__name__).debug("explicit efforts lookup failed for %s", model, exc_info=True)
             return ()
 
+    def _explicit_vision(slug: str, model: str) -> Optional[bool]:
+        """Explicit ``model_overrides`` verdict; wins over aggregator catalog detail."""
+        if not isinstance(metadata_config, dict) or not metadata_config.get("model_overrides"):
+            return None
+        try:
+            from agent.image_routing import _coerce_capability_bool
+            from agent.models_dev import _explicit_model_override
+        except Exception:
+            return None
+        providers = [slug]
+        if slug.lower().startswith("custom:"):
+            providers.append("custom")
+        for provider in providers:
+            if not provider:
+                continue
+            try:
+                override = _explicit_model_override(provider, model, config=metadata_config)
+            except Exception:
+                continue
+            if isinstance(override, dict):
+                verdict = _coerce_capability_bool(override.get("supports_vision"))
+                if verdict is not None:
+                    return verdict
+        return None
+
     try:
         from agent.models_dev import get_model_capabilities
     except Exception:
@@ -554,9 +579,16 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
         slug = row.get("slug") or ""
         caps: dict[str, dict[str, Any]] = {}
         read_reasoning_catalog = _reasoning_catalog_reader(slug.lower())
+        is_custom_row = (
+            bool(row.get("is_user_defined"))
+            or slug.lower() == "custom"
+            or slug.lower().startswith("custom:")
+        )
         for model in row.get("models") or []:
             reasoning = True
-            supports_vision = False
+            # Custom models outside every catalog/override have UNKNOWN vision: None, not False.
+            supports_vision: Optional[bool] = None if is_custom_row else False
+            explicit_vision = _explicit_vision(slug, model)
             if get_model_capabilities is not None and slug:
                 try:
                     meta = get_model_capabilities(slug, model, config=metadata_config)
@@ -596,6 +628,9 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
                 if isinstance(detail, dict) and isinstance(detail.get("supports_vision"), bool):
                     # Aggregator's own /v1/models modalities are authoritative for the vision flag.
                     entry["supports_vision"] = detail["supports_vision"]
+
+            if explicit_vision is not None:
+                entry["supports_vision"] = explicit_vision
 
             caps[model] = entry
 

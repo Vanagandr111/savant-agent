@@ -26523,9 +26523,16 @@
             "type": "boolean"
           },
           "supports_vision": {
-            "default": false,
+            "default": null,
             "title": "Supports Vision",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "can_disable_reasoning": {
             "anyOf": [

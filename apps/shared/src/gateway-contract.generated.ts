@@ -907,7 +907,7 @@ export interface ModelCapabilities {
   daybreak?: boolean
   context_window?: number | null
   reasoning: boolean
-  supports_vision?: boolean
+  supports_vision?: boolean | null
   can_disable_reasoning?: boolean | null
   reasoning_efforts?: string[] | null
 }

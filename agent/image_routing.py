@@ -160,6 +160,21 @@ def _supports_vision_override(
     if top is not None:
         return top
 
+    # Canonical explicit per-model override (model_overrides.<provider>.<model>).
+    with suppress(Exception):
+        from agent.models_dev import _explicit_model_override
+
+        override = _explicit_model_override(
+            provider,
+            model,
+            config=cfg,
+            override_provider=requested_provider or None,
+        )
+        if isinstance(override, dict):
+            override_vision = _coerce_capability_bool(override.get("supports_vision"))
+            if override_vision is not None:
+                return override_vision
+
     candidates: list[str] = []
     for candidate in filter(None, (requested_provider, provider, _clean_str(model_cfg.get("provider")))):
         candidates.append(candidate)

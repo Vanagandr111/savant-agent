@@ -158,7 +158,7 @@ describe('Brain tab', () => {
 
     const svg = document.querySelector('[data-slot="brain-eye-svg"]') as SVGSVGElement
     expect(svg.getAttribute('viewBox')).toBe('0 0 260 156')
-    expect(svg.getAttribute('class')).toContain('max-w-[248px]')
+    expect(svg.getAttribute('class')).toContain('max-w-[205px]')
     expect(svg.querySelector('filter#brain-lobe-glow feGaussianBlur')?.getAttribute('stdDeviation')).toBe('3.5')
     expect(svg.querySelector('[data-slot="brain-stem"]')?.getAttribute('opacity')).toBe('0.45')
 
@@ -228,10 +228,11 @@ describe('Brain tab', () => {
     })
   })
 
-  it('resets one parameter to Auto and resets everything with "reset"', async () => {
+  it('resets one parameter to Auto and has no duplicate reset-all beside max_tokens', async () => {
     renderMenu({ generation: { ...EMPTY_GENERATION, top_p: 0.5, max_tokens: 100 } })
     await openMenu()
 
+    expect(screen.queryByRole('button', { name: 'Сбросить всё' })).toBeNull()
     expect(resetButton('top_p').disabled).toBe(false)
     fireEvent.click(resetButton('top_p'))
     await waitFor(() => expect(mocks.requestGateway).toHaveBeenCalledTimes(1))
@@ -239,14 +240,6 @@ describe('Brain tab', () => {
       key: 'generation',
       session_id: 'runtime-1',
       value: { ...EMPTY_GENERATION, max_tokens: 100 }
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Сбросить всё' }))
-    await waitFor(() => expect(mocks.requestGateway).toHaveBeenCalledTimes(2))
-    expect(mocks.requestGateway).toHaveBeenLastCalledWith('config.set', {
-      key: 'generation',
-      session_id: 'runtime-1',
-      value: 'reset'
     })
   })
 
@@ -338,8 +331,23 @@ describe('Eyes tab', () => {
     const eyeSvg = document.querySelector('[data-slot="brain-eye-eyes-svg"]') as SVGSVGElement
     expect(eyeSvg).toBeTruthy()
     expect(eyeSvg.getAttribute('viewBox')).toBe('0 0 260 112')
+    expect(eyeSvg.getAttribute('class')).toContain('max-w-[228px]')
+    expect(eyeSvg.querySelector('filter#eye-iris-glow feGaussianBlur')?.getAttribute('stdDeviation')).toBe('3')
+    expect(
+      eyeSvg.querySelector('clipPath#eye-aperture path')?.getAttribute('d')
+    ).toBe('M 36,56 C 72,18 188,18 224,56 C 188,94 72,94 36,56 Z')
     expect(eyeSvg.querySelectorAll('circle')).toHaveLength(5)
-    expect(eyeSvg.querySelector('filter#brain-eye-iris-glow')).toBeTruthy()
+    expect(eyeSvg.querySelector('[data-slot="eye-mode-native"]')?.getAttribute('d')).toBe(
+      'M 20,56 L 30,56 M 230,56 L 240,56'
+    )
+    expect(eyeSvg.querySelector('[data-slot="eye-pupil"]')?.getAttribute('r')).toBe('13')
+    expect(eyeSvg.querySelector('[data-slot="eye-iris"]')?.getAttribute('filter')).toBe('url(#eye-iris-glow)')
+
+    fireEvent.mouseOver(screen.getByRole('button', { name: 'Детальный VLM' }))
+    expect(eyeSvg.querySelector('[data-slot="eye-mode-detailed"]')).toBeTruthy()
+    expect(eyeSvg.querySelector('[data-slot="eye-pupil"]')?.getAttribute('r')).toBe('11')
+    fireEvent.mouseLeave(screen.getByRole('button', { name: 'Детальный VLM' }))
+    expect(eyeSvg.querySelector('[data-slot="eye-mode-native"]')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Быстрый VLM' }))
     await waitFor(() =>
@@ -388,6 +396,9 @@ describe('Eyes tab', () => {
     const warning = await screen.findByText('Модель текстовая и не поддерживает изображения — сработает текстовый fallback.')
     expect(warning.closest('[data-slot="brain-eye-native-warning"]')).toBeTruthy()
     expect(warning.closest('[data-variant="warn"]')).toBeTruthy()
+    const iris = document.querySelector('[data-slot="eye-iris"]')
+    expect(iris?.getAttribute('opacity')).toBe('0.45')
+    expect(iris?.getAttribute('filter')).toBeNull()
   })
 
   it('does not warn in native mode when the model supports vision', async () => {

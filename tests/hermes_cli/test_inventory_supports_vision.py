@@ -34,7 +34,46 @@ def test_models_dev_supports_vision_is_used_when_catalog_has_no_detail(monkeypat
 
     caps = rows[0]["capabilities"]
     assert caps["vision-model"]["supports_vision"] is True
-    assert caps["unknown-model"]["supports_vision"] is False
+    assert caps["unknown-model"]["supports_vision"] is None
+
+
+def test_model_overrides_supports_vision_wins_for_custom_and_unknown_stays_null(monkeypatch):
+    import agent.models_dev as models_dev
+
+    calls = []
+
+    def fake_caps(provider, model, **kw):
+        calls.append((provider, model))
+        return None
+
+    monkeypatch.setattr(models_dev, "get_model_capabilities", fake_caps)
+    rows = [{"slug": "custom", "models": ["pulsar-v0.2", "mystery-model"]}]
+    inv._apply_capabilities(
+        rows,
+        metadata_config={"model_overrides": {"custom": {"pulsar-v0.2": {"supports_vision": True}}}},
+    )
+
+    caps = rows[0]["capabilities"]
+    assert caps["pulsar-v0.2"]["supports_vision"] is True
+    assert caps["mystery-model"]["supports_vision"] is None
+
+
+def test_model_overrides_vision_beats_aggregator_detail(monkeypatch):
+    import agent.models_dev as models_dev
+
+    monkeypatch.setattr(models_dev, "get_model_capabilities", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        inv,
+        "_reasoning_catalog_reader",
+        lambda slug: (lambda model: {"supports_reasoning": True, "supports_vision": False}),
+    )
+    rows = [{"slug": "nous", "models": ["pulsar-v0.2"]}]
+    inv._apply_capabilities(
+        rows,
+        metadata_config={"model_overrides": {"nous": {"pulsar-v0.2": {"supports_vision": True}}}},
+    )
+
+    assert rows[0]["capabilities"]["pulsar-v0.2"]["supports_vision"] is True
 
 
 def test_build_model_options_payload_exposes_supports_vision(monkeypatch):
