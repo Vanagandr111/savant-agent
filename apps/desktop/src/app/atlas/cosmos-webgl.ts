@@ -228,7 +228,9 @@ void main() {
   vec3 ro = uCamPos;
 
   // Bounding 3D ellipsoid with soft zero density well before its boundary.
-  float R = uGalaxyRadius * 1.15;
+  // At far macro distance the spiral disk reads larger and more cohesive.
+  float macroScale = mix(1.0, 1.7, uMacroLod);
+  float R = uGalaxyRadius * 1.15 * macroScale;
   float H = 0.20 * R;
   float a = dot(rd.xz, rd.xz) / (R * R) + (rd.y * rd.y) / (H * H);
   float b = 2.0 * (dot(ro.xz, rd.xz) / (R * R) + (ro.y * rd.y) / (H * H));
@@ -266,7 +268,7 @@ void main() {
     }
     float theta = atan(p.z, p.x);
     float wave = 0.5 + 0.5 * cos(3.0 * theta - twist * log(rr + 0.085));
-    float spiral = pow(wave, 2.2);
+    float spiral = pow(wave, mix(2.2, 1.45, uMacroLod));
     vec2 np = (p.xz / max(1.0, R)) * 3.6 + vec2(uTime * 0.0012, -uTime * 0.0008);
     float turbulence = fbm(np);
     float arms = smoothstep(0.28, 0.78, spiral + (turbulence - 0.5) * 0.38);
@@ -278,8 +280,8 @@ void main() {
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     float density = radial * (
-      diskVert * (arms * 0.62 + 0.035 + center * 0.1)
-      + bulgeVert * bulge * 0.5
+      diskVert * (arms * mix(0.62, 1.05, uMacroLod) + 0.035 + center * 0.1)
+      + bulgeVert * bulge * mix(0.5, 0.95, uMacroLod)
     );
     float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 3.4) * dt);
     vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2 + uMacroLod * 0.08, 0.0, 1.0));
