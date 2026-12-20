@@ -92,6 +92,7 @@ uniform float uRadius;
 uniform float uTime;
 uniform vec2 uParallax;
 uniform float uRim;
+uniform float uZoom;
 uniform sampler2D uBackdrop;
 uniform float uBackdropAspect;
 uniform float uBackdropMix;
@@ -141,7 +142,9 @@ void main() {
   float centerBias = smoothstep(0.9, 0.05, r);
   vec3 nebula = mix(deep, slate, cloud);
   nebula = mix(nebula, warm, centerBias * 0.34 * smoothstep(0.35, 0.85, n2));
-  float haze = disk * (0.42 + cloud * 0.58);
+  // Keep the nebula vivid at galaxy overview; dim it smoothly inside a focused system.
+  float zoomDim = 1.0 / (1.0 + max(0.0, uZoom - 1.0) * 1.15);
+  float haze = disk * (0.42 + cloud * 0.58) * zoomDim;
   vec3 base = vec3(4.0, 4.0, 6.0) / 255.0;
   float vig = smoothstep(0.32, 1.12, length(uv - vec2(0.5)) * 1.3);
   // Lowest layer: local Milky Way texture at 10% visibility, cover-cropped.
@@ -385,6 +388,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     time: context.getUniformLocation(nebulaProgram, 'uTime'),
     parallax: context.getUniformLocation(nebulaProgram, 'uParallax'),
     rim: context.getUniformLocation(nebulaProgram, 'uRim'),
+    zoom: context.getUniformLocation(nebulaProgram, 'uZoom'),
     backdrop: context.getUniformLocation(nebulaProgram, 'uBackdrop'),
     backdropAspect: context.getUniformLocation(nebulaProgram, 'uBackdropAspect'),
     backdropMix: context.getUniformLocation(nebulaProgram, 'uBackdropMix')
@@ -574,6 +578,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     context.uniform1f(nebulaUniform.time, time)
     context.uniform2f(nebulaUniform.parallax, parallaxX, parallaxY)
     context.uniform1f(nebulaUniform.rim, Math.max(0, Math.min(1, rim)))
+    context.uniform1f(nebulaUniform.zoom, camera.zoom)
     if (backdropTexture) {
       context.activeTexture(context.TEXTURE0)
       context.bindTexture(context.TEXTURE_2D, backdropTexture)
