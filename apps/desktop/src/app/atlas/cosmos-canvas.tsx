@@ -885,7 +885,7 @@ export function AtlasCosmosCanvas({
 
       // Thin local orbits: whisper-thin 3D-tilted guide rings controlled by Link Lines.
       // Macro LOD fades them out as the galaxy shrinks into a distant spiral.
-      const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.92)
+      const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.98)
       if (showOrbitsRef.current && orbitBase > 0.0005) {
         ctx.save()
         for (const system of current.systems) {
@@ -1183,13 +1183,13 @@ export function AtlasCosmosCanvas({
         // Macro LOD: each local system merges into one soft spectral cluster glow.
         for (const view of sunViews) {
           const { system, point, radius, dim } = view
-          const haloRadius = Math.max(radius * 3.4, system.extent * camera.base * camera.zoom * point.scale * 0.95)
+          const haloRadius = Math.max(radius * 3.4, system.extent * camera.base * camera.zoom * point.scale * 1.12)
           if (haloRadius <= 1) {
             continue
           }
           const cluster = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, haloRadius)
-          cluster.addColorStop(0, rgba(system.tint, 0.22 * macroLod * dim))
-          cluster.addColorStop(0.35, rgba(system.tint, 0.11 * macroLod * dim))
+          cluster.addColorStop(0, rgba(system.tint, 0.3 * macroLod * dim))
+          cluster.addColorStop(0.38, rgba(system.tint, 0.16 * macroLod * dim))
           cluster.addColorStop(1, rgba(system.tint, 0))
           ctx.save()
           ctx.globalCompositeOperation = 'source-over'
@@ -1370,7 +1370,8 @@ export function AtlasCosmosCanvas({
             ctx.shadowColor = 'rgba(4, 6, 10, 0.95)'
             ctx.shadowBlur = 5
             const labelRgb = system.isMain ? [236, 232, 222] : rgbTuple(system.tint)
-            const labelAlpha = (isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim
+            const labelAlpha =
+              (isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim * (1 - macroLod * 0.9)
             ctx.fillStyle = `rgba(${labelRgb[0]}, ${labelRgb[1]}, ${labelRgb[2]}, ${labelAlpha})`
             ctx.fillText(system.name.toUpperCase(), point.x, labelY)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
@@ -1404,7 +1405,7 @@ export function AtlasCosmosCanvas({
           }
         }
         const drawCore = coreRadius * birthScale
-        const macroFade = 1 - macroLod * 0.62
+        const macroFade = 1 - macroLod * 0.88
         // Short readable radial halo (7–13 px, alpha 0.22–0.42 after glow slider).
         const haloRadius = planet.meteor
           ? 3.2

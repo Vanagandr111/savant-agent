@@ -50,7 +50,7 @@ void main() {
   gl_Position = vec4(screen.x / uRes.x * 2.0 - 1.0, 1.0 - screen.y / uRes.y * 2.0, 0.0, 1.0);
   float depthNorm = clamp((depth + uMaxExtent) / (2.0 * uMaxExtent), 0.0, 1.0);
   float dim = (uFocusActive > 0.5 && abs(aSys - uFocusIndex) > 0.5) ? 0.35 : 1.0;
-  vAlpha = aAlpha * (0.8 + 0.3 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.6 : 1.0) * (1.0 - uMacroLod * 0.74);
+  vAlpha = aAlpha * (0.8 + 0.3 * depthNorm) * dim * (uFocusActive > 0.5 ? 0.6 : 1.0) * (1.0 - uMacroLod * 0.88);
   vCool = aCool;
   float px = aSize * (1.5 + 0.45 * depthNorm);
   gl_PointSize = clamp(px, 1.3, 2.8) * uDpr;
@@ -281,9 +281,9 @@ void main() {
       diskVert * (arms * 0.62 + 0.035 + center * 0.1)
       + bulgeVert * bulge * 0.5
     );
-    float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 2.2) * dt);
-    vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2, 0.0, 1.0));
-    col *= 1.0 + uMacroLod * 0.42;
+    float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 3.4) * dt);
+    vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2 + uMacroLod * 0.08, 0.0, 1.0));
+    col *= 1.0 + uMacroLod * 0.7;
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
     if (trans < 0.03) {
@@ -295,7 +295,7 @@ void main() {
     discard;
   }
   vec3 col = acc / max(0.0001, 1.0 - trans);
-  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 0.45), 0.0, 0.8));
+  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 1.4), 0.0, 0.95));
 }
 `
 
