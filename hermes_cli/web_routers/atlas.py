@@ -193,7 +193,7 @@ async def api_atlas_note_translate_start(body: TranslateBody, profile: Optional[
         instance = ops.open_atlas()
         try:
             return translator.start_translation_job(
-                instance, body.path, body.lang, force=bool(body.force)
+                instance, body.path, body.lang, force=bool(body.force), profile=profile
             )
         except FileNotFoundError as exc:
             raise AtlasError(404, str(exc)) from exc
