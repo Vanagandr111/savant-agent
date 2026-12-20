@@ -323,14 +323,14 @@ export interface GeodesicMesh {
 export const COSMOS_MIN_ZOOM = 0.22
 export const COSMOS_MAX_ZOOM = 5.8
 export const COSMOS_FOCAL = 11.5
-/** Disk scale: 1.49× the previous 1.85, giving the galaxy room to breathe. */
-export const GALAXY_SPREAD = 2.75
+/** Disk spacing factor relative to local system extents; effective galaxyRadius is ~1.56× previous. */
+export const GALAXY_SPREAD = 3.2
 /** Local solar-system scale: 2.01× more compact than the previous 1.85. */
 export const LOCAL_ORBIT_SPREAD = 0.92
 /** Sub-core suns stay legible after the disk expansion. */
 const SUN_SPREAD = 1.55
-/** Distance of a sub-core sun from the galactic core, in local extents. */
-const SYSTEM_SPACING = 7.5
+/** Distance of a sub-core sun from the galactic core, in local extents (was 2.15). */
+const SYSTEM_SPACING = (2.15 * GALAXY_SPREAD) / LOCAL_ORBIT_SPREAD
 /** galaxyRadius = maxOuter × this factor (was 1.35). */
 const DISK_RADIUS_FACTOR = 1.55
 export const COSMOS_DEFAULT_AZIMUTH = -0.35
