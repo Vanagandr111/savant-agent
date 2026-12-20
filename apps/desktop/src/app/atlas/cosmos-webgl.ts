@@ -252,7 +252,7 @@ void main() {
   float dt = (t1 - t0) / 12.0;
   float trans = 1.0;
   vec3 acc = vec3(0.0);
-  float twist = 9.4 + sin(uTime * 0.03) * 0.16;
+  float twist = 9.0 + sin(uTime * 0.03) * 0.16;
   float spurTwist = 6.8;
   vec3 warm = vec3(240.0, 207.0, 146.0) / 255.0;   // #f0cf92 bulge
   vec3 amber = vec3(184.0, 146.0, 98.0) / 255.0;   // dusty amber transition
@@ -284,13 +284,13 @@ void main() {
       float weight = 0.68 + 0.32 * (0.5 + 0.5 * cos(ak * 2.4 + 0.6));
       float phaseK = 5.0 * theta - spin + warp - ak * 6.28318530718;
       float waveK = 0.5 + 0.5 * cos(phaseK);
-      float armK = smoothstep(0.42, 0.88, waveK + (f2 - 0.5) * 0.5) * weight;
+      float armK = smoothstep(0.62, 0.94, waveK + (f2 - 0.5) * 0.38) * weight;
       armField = max(armField, armK);
-      dustWave = max(dustWave, smoothstep(0.58, 0.92, 0.5 + 0.5 * cos(phaseK + 1.25)));
+      dustWave = max(dustWave, smoothstep(0.62, 0.94, 0.5 + 0.5 * cos(phaseK + 1.25)));
     }
     // Fainter secondary spurs/branches between the main arms.
     float spurPhase = 6.0 * theta - spurTwist * log(rr + 0.085) + warp * 1.4 + 1.7;
-    float spurWave = smoothstep(0.8, 0.98, 0.5 + 0.5 * cos(spurPhase))
+    float spurWave = smoothstep(0.86, 0.99, 0.5 + 0.5 * cos(spurPhase))
       * smoothstep(0.2, 0.52, rr) * (1.0 - smoothstep(0.74, 0.94, rr)) * 0.34;
     float arm = clamp(armField + spurWave, 0.0, 1.0);
     float filaments = smoothstep(0.34, 0.78, f2 + arm * 0.32 + spurWave * 0.25);

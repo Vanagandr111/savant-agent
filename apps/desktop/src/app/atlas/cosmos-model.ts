@@ -410,7 +410,7 @@ const MAX_POINTS_PER_RING_SUB = 26
 const DUST_TOTAL = 2100
 export const GALAXY_ARM_COUNT = 5
 /** Phase coefficient shared with GALAXY_VOLUME_FRAGMENT: arm angle = (TWIST/COUNT) * ln(r/R + 0.085). */
-export const GALAXY_ARM_TWIST = 9.4
+export const GALAXY_ARM_TWIST = 9.0
 export const GALAXY_SPUR_COUNT = 6
 export const GALAXY_SPUR_TWIST = 6.8
 
