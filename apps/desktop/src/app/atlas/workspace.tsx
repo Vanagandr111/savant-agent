@@ -463,6 +463,12 @@ export function AtlasView() {
   }, [activeNotePath, noteController.mode, noteController.setMode])
 
   useEffect(() => {
+    const onAtlasRefresh = () => refresh()
+    window.addEventListener('atlas:refresh', onAtlasRefresh)
+    return () => window.removeEventListener('atlas:refresh', onAtlasRefresh)
+  }, [refresh])
+
+  useEffect(() => {
     let alive = true
     // Read unseen new_paths BEFORE marking the base as seen; the canvas animates them.
     void (async () => {
