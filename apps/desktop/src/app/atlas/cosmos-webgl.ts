@@ -262,7 +262,7 @@ void main() {
     if (rr >= 1.0) {
       continue;
     }
-    float radial = smoothstep(1.0, 0.55, rr);
+    float radial = smoothstep(1.0, 0.28, rr);
     if (radial <= 0.001) {
       continue;
     }
