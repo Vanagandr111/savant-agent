@@ -753,6 +753,7 @@ export function AtlasCosmosCanvas({
       const focusCore = focusedCoreRef.current
       camera.camDist = cosmosCameraDistance(current.galaxyRadius)
       const macroLod = galaxyMacroLod(camera.zoom)
+      const macroVisibility = clamp(1 - macroLod / 0.45, 0, 1)
       if (!tourRef.current) {
         const interacting = Boolean(
           dragRef.current ||
@@ -992,12 +993,12 @@ export function AtlasCosmosCanvas({
       const bridgeAlpha = (bridge: GalaxyBridge): number => {
         if (bridge.kind === 'spine') {
           const highlighted = hoverSun === bridge.toSystem || focusCore === bridge.toSystem
-          return highlighted ? 0.2 : 0.035
+          return (highlighted ? 0.2 : 0.035) * macroVisibility
         }
         const highlighted =
           (focusNodeId && (bridge.sourceId === focusNodeId || bridge.targetId === focusNodeId)) ||
           (hoverSun && (bridge.fromSystem === hoverSun || bridge.toSystem === hoverSun))
-        return highlighted ? 0.3 : 0.04 * quietBridgeScale
+        return (highlighted ? 0.3 : 0.04 * quietBridgeScale) * macroVisibility
       }
       ctx.save()
       for (const bridge of current.bridges) {
@@ -1184,65 +1185,6 @@ export function AtlasCosmosCanvas({
       // Suns: MAIN CORE is the galactic hub — a compact warm heart with a dark
       // gold accretion ring, a 1.4× geodesic sphere and a slow counter-rotating
       // astrolabe ring with delicate arcs. Sub-cores stay simple smooth spheres.
-      if (macroLod > 0.01) {
-        // Macro LOD: soft 3-arm spiral across the whole sub-core region so every
-        // local system sits inside the arms of one distant galaxy.
-        const armRadius = current.galaxyRadius * 0.74
-        const sampleScale = camera.base * camera.zoom
-        const arms = 3
-        const blobs = 22
-        for (let arm = 0; arm < arms; arm += 1) {
-          const sprite = arm % 2 === 0 ? sprites?.warm : sprites?.cool
-          const stroke = arm % 2 === 0 ? '239, 224, 176' : '150, 178, 214'
-          ctx.save()
-          ctx.beginPath()
-          for (let lineStep = 0; lineStep <= 48; lineStep += 1) {
-            const t = lineStep / 48
-            const radius = armRadius * (0.1 + 0.92 * t)
-            const angle = (arm / arms) * TAU + 0.5 + 2.35 * Math.log(1 + 2.6 * t)
-            const point = proj(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
-            if (lineStep === 0) ctx.moveTo(point.x, point.y)
-            else ctx.lineTo(point.x, point.y)
-          }
-          ctx.strokeStyle = `rgba(${stroke}, ${0.3 * macroLod})`
-          ctx.lineWidth = 1.15
-          ctx.stroke()
-          ctx.restore()
-          for (let step = 0; step < blobs; step += 1) {
-            const t = step / (blobs - 1)
-            const radius = armRadius * (0.1 + 0.92 * t)
-            const angle = (arm / arms) * TAU + 0.5 + 2.35 * Math.log(1 + 2.6 * t)
-            const point = proj(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
-            const blobRadius = Math.max(7, armRadius * 0.22 * sampleScale * point.scale * (0.8 + 0.4 * t))
-            drawGlow(
-              sprite,
-              point.x,
-              point.y,
-              blobRadius,
-              macroLod * (0.55 - 0.24 * t)
-            )
-          }
-        }
-        const corePoint = proj(0, 0, 0)
-        const coreRadius = Math.max(8, armRadius * 0.2 * sampleScale)
-        const bulgeGlow = ctx.createRadialGradient(
-          corePoint.x,
-          corePoint.y,
-          0,
-          corePoint.x,
-          corePoint.y,
-          coreRadius
-        )
-        bulgeGlow.addColorStop(0, `rgba(245, 228, 188, ${0.16 * macroLod})`)
-        bulgeGlow.addColorStop(0.45, `rgba(214, 190, 148, ${0.07 * macroLod})`)
-        bulgeGlow.addColorStop(1, 'rgba(214, 190, 148, 0)')
-        ctx.save()
-        ctx.fillStyle = bulgeGlow
-        ctx.beginPath()
-        ctx.arc(corePoint.x, corePoint.y, coreRadius, 0, TAU)
-        ctx.fill()
-        ctx.restore()
-      }
       if (!hideSunsRef.current && macroLod > 0.01) {
         // Macro LOD: each local system merges into one soft spectral cluster glow.
         for (const view of sunViews) {
@@ -1435,7 +1377,7 @@ export function AtlasCosmosCanvas({
             ctx.shadowBlur = 5
             const labelRgb = system.isMain ? [236, 232, 222] : rgbTuple(system.tint)
             const labelAlpha =
-              (isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim * (1 - macroLod * 0.9)
+              (isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim * macroVisibility
             ctx.fillStyle = `rgba(${labelRgb[0]}, ${labelRgb[1]}, ${labelRgb[2]}, ${labelAlpha})`
             ctx.fillText(system.name.toUpperCase(), point.x, labelY)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'

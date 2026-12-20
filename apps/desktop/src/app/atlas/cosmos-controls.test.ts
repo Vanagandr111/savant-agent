@@ -22,6 +22,7 @@ import {
   galaxyMacroLod,
   galaxyOverviewFrame,
   projectCosmosPoint,
+  webglVolumePixel,
   quatFromAxisAngle,
   quatFromOrbit,
   quatMultiply,
@@ -69,6 +70,24 @@ function sampleLayout() {
 }
 
 describe('macro LOD coefficients', () => {
+  it('aligns the raymarch volume center with 2D MAIN CORE under zoom 0.25 and pan', () => {
+    const layout = sampleLayout()
+    const camera = {
+      quat: cosmosDefaultQuat(),
+      zoom: 0.25,
+      tx: 9,
+      ty: -2.5,
+      tz: 6,
+      cx: 711,
+      cy: 412,
+      base: 6.72,
+      camDist: cosmosCameraDistance(layout.galaxyRadius)
+    }
+    const hud = projectCosmosPoint(0, 0, 0, camera)
+    const raymarch = webglVolumePixel(0, 0, 0, camera)
+    expect(Math.hypot(raymarch.x - hud.x, raymarch.y - hud.y)).toBeLessThan(1)
+  })
+
   it('is 0 at 0.75, 1 at 0.22 and ~0.99 at 0.25', () => {
     expect(galaxyMacroLod(1)).toBe(0)
     expect(galaxyMacroLod(0.75)).toBe(0)

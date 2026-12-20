@@ -229,7 +229,7 @@ void main() {
 
   // Bounding 3D ellipsoid with soft zero density well before its boundary.
   // At far macro distance the spiral disk reads larger and more cohesive.
-  float macroScale = mix(1.0, 0.94, uMacroLod);
+  float macroScale = mix(1.0, 1.17, uMacroLod);
   float R = uGalaxyRadius * 1.15 * macroScale;
   float H = 0.20 * R;
   float a = dot(rd.xz, rd.xz) / (R * R) + (rd.y * rd.y) / (H * H);
@@ -253,8 +253,9 @@ void main() {
   float trans = 1.0;
   vec3 acc = vec3(0.0);
   float twist = 5.2 + sin(uTime * 0.03) * 0.12;
-  vec3 cold = vec3(86.0, 112.0, 148.0) / 255.0;
-  vec3 warm = vec3(176.0, 128.0, 78.0) / 255.0;
+  vec3 cold = vec3(140.0, 166.0, 201.0) / 255.0;
+  vec3 slate = vec3(110.0, 141.0, 181.0) / 255.0;
+  vec3 warm = vec3(216.0, 194.0, 150.0) / 255.0;
   for (int i = 0; i < 16; i++) {
     float t = t0 + (float(i) + 0.5) * dt;
     vec3 p = ro + rd * t;
@@ -262,7 +263,7 @@ void main() {
     if (rr >= 1.0) {
       continue;
     }
-    float radial = smoothstep(1.0, 0.28, rr);
+    float radial = smoothstep(1.0, mix(0.28, 0.16, uMacroLod), rr);
     if (radial <= 0.001) {
       continue;
     }
@@ -284,8 +285,8 @@ void main() {
       + bulgeVert * bulge * mix(0.5, 0.26, uMacroLod)
     );
     float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 3.4) * dt);
-    vec3 col = mix(cold, warm, clamp(center * mix(0.55, 0.22, uMacroLod) + 0.08 + bulge * 0.16 + uMacroLod * 0.04, 0.0, 1.0));
-    col *= 1.0 + uMacroLod * 0.7;
+    vec3 col = mix(warm, mix(cold, slate, smoothstep(0.62, 1.0, rr)), smoothstep(0.06, 0.78, rr));
+    col *= 1.0 + uMacroLod * 0.45;
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
     if (trans < 0.03) {
@@ -297,7 +298,7 @@ void main() {
     discard;
   }
   vec3 col = acc / max(0.0001, 1.0 - trans);
-  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 1.4), 0.0, 0.95));
+  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 1.0), 0.0, 0.82));
 }
 `
 
@@ -604,7 +605,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       context.uniform3f(volumeUniform.camRight, rig.right.x, rig.right.y, rig.right.z)
       context.uniform3f(volumeUniform.camUp, rig.up.x, rig.up.y, rig.up.z)
       context.uniform3f(volumeUniform.camForward, rig.forward.x, rig.forward.y, rig.forward.z)
-      context.uniform1f(volumeUniform.focal, COSMOS_FOCAL)
+      context.uniform1f(volumeUniform.focal, rig.focal)
       context.uniform1f(volumeUniform.base, camera.base)
       context.uniform1f(volumeUniform.zoom, camera.zoom)
       context.uniform1f(volumeUniform.cx, camera.cx)

@@ -1267,6 +1267,28 @@ export function cosmosCameraRayDirection(camera: GalaxyCamera, px: number, py: n
   return { x: dx / len, y: dy / len, z: dz / len }
 }
 
+export function webglVolumePixel(
+  x: number,
+  y: number,
+  z: number,
+  camera: GalaxyCamera
+): { x: number; y: number } {
+  // Mirrors GALAXY_VOLUME_FRAGMENT ray construction: screen = (px - center)/(base*zoom),
+  // rd = right*(screen.x/focal) + up*(screen.y/focal) + forward, with focal = camDist.
+  const rig = cosmosCameraRig(camera)
+  const dx = x - rig.position.x
+  const dy = y - rig.position.y
+  const dz = z - rig.position.z
+  const forwardDist = dx * rig.forward.x + dy * rig.forward.y + dz * rig.forward.z
+  if (forwardDist <= 0.0001) {
+    return { x: Number.NaN, y: Number.NaN }
+  }
+  const xr = dx * rig.right.x + dy * rig.right.y + dz * rig.right.z
+  const yr = dx * rig.up.x + dy * rig.up.y + dz * rig.up.z
+  const scale = (rig.focal * camera.base * camera.zoom) / forwardDist
+  return { x: camera.cx + xr * scale, y: camera.cy - yr * scale }
+}
+
 export function projectCosmosPoint(x: number, y: number, z: number, camera: GalaxyCamera): ProjectedPoint {
   const rig = cosmosCameraRig(camera)
   const rx = x - camera.tx
