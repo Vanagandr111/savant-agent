@@ -17,11 +17,15 @@ import {
   cosmosCameraRig,
   cosmosCompassAxes,
   cosmosDefaultQuat,
+  clampSunScreenRadius,
   cosmosOrientationDegrees,
   cosmosVerticalFovDegrees,
   galaxyMacroLod,
   galaxyOverviewFrame,
   nodeZoomScale,
+  orbitAngularSpeed,
+  planetPositionAt,
+  stepOrbitBrake,
   projectCosmosPoint,
   webglVolumePixel,
   quatFromAxisAngle,
@@ -78,6 +82,54 @@ describe('node zoom scaling', () => {
     expect(nodeZoomScale(4)).toBeCloseTo(Math.pow(4, 0.35), 5)
     expect(nodeZoomScale(80)).toBe(1.85)
     expect(nodeZoomScale(0.5)).toBe(1)
+  })
+})
+
+describe('sun screen radius caps', () => {
+  it('keeps MAIN CORE and sub-core suns compact at deep zoom', () => {
+    const main5 = clampSunScreenRadius(999, true, 1)
+    const main8 = clampSunScreenRadius(999, true, 1)
+    expect(main5).toBeLessThanOrEqual(50)
+    expect(main8).toBeLessThanOrEqual(50)
+    expect(main5).toBeGreaterThanOrEqual(34)
+    expect(main5).toBeGreaterThanOrEqual(34)
+    for (const scale of [0.72, 0.86, 1.0, 1.15, 1.3]) {
+      const sub = clampSunScreenRadius(999, false, scale)
+      expect(sub).toBeLessThanOrEqual(34)
+      expect(sub).toBeGreaterThanOrEqual(20)
+    }
+    expect(clampSunScreenRadius(12, true, 1)).toBe(12)
+  })
+})
+
+describe('live orbital motion', () => {
+  it('moves notes along their orbit with invariant radius and hover braking', () => {
+    const layout = sampleLayout()
+    const planet = layout.planets.find(item => item.systemSlug === 'skills')!
+    const system = layout.systems.find(item => item.slug === 'skills')!
+    const omega = orbitAngularSpeed(planet.orbitRadius)
+    expect(omega).toBeGreaterThanOrEqual(0.025)
+    expect(omega).toBeLessThanOrEqual(0.08)
+    expect(omega).toBeCloseTo(planet.angularSpeed, 6)
+    const dt = 2
+    const deltaAngle = omega * dt
+    expect(deltaAngle).toBeGreaterThan(0)
+    const p0 = planetPositionAt(planet, system, planet.angle)
+    const p1 = planetPositionAt(planet, system, planet.angle + deltaAngle)
+    const d0 = Math.hypot(p0.x - system.x, p0.y - system.y, p0.z - system.z)
+    const d1 = Math.hypot(p1.x - system.x, p1.y - system.y, p1.z - system.z)
+    expect(Math.abs(d1 - d0)).toBeLessThan(1e-4)
+    expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeGreaterThan(1e-3)
+    // Hover brake decays angular speed toward the 0.05x floor.
+    let brake = 1
+    const first = stepOrbitBrake(brake, true, 0.1)
+    expect(first).toBeLessThan(brake)
+    expect(omega * first).toBeLessThan(omega)
+    for (let i = 0; i < 40; i += 1) {
+      brake = stepOrbitBrake(brake, true, 0.1)
+    }
+    expect(brake).toBeCloseTo(0.05, 2)
+    expect(stepOrbitBrake(0.05, false, 0.1)).toBeGreaterThan(0.05)
   })
 })
 

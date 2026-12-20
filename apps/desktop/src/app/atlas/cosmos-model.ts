@@ -178,7 +178,44 @@ export interface GalaxyPlanet {
   brightness: number
   tint: string
   angle: number
+  orbitRadius: number
+  orbitY: number
+  orbitTiltX: number
+  orbitTiltZ: number
+  angularSpeed: number
   meteor?: boolean
+}
+
+export const ORBIT_MIN_SPEED = 0.025
+export const ORBIT_MAX_SPEED = 0.08
+export const ORBIT_HOVER_BRAKE_FACTOR = 0.05
+
+/** Differential meditative angular speed: inner orbits faster, outer slower. */
+export function orbitAngularSpeed(radius: number): number {
+  const r = Math.max(0.2, radius)
+  return clamp(0.08 / Math.sqrt(Math.max(1, r / 0.72)), ORBIT_MIN_SPEED, ORBIT_MAX_SPEED)
+}
+
+/** Smooth hover/selection braking multiplier: approaches 0.05 when active, 1 otherwise. */
+export function stepOrbitBrake(current: number, hovered: boolean, dt: number): number {
+  const target = hovered ? ORBIT_HOVER_BRAKE_FACTOR : 1
+  const factor = 1 - Math.exp(-Math.max(0, dt) * 6)
+  return clamp(current + (target - current) * factor, ORBIT_HOVER_BRAKE_FACTOR, 1)
+}
+
+/** Current world position of a note on its tilted 3D orbit around its sun. */
+export function planetPositionAt(
+  planet: Pick<GalaxyPlanet, 'orbitRadius' | 'orbitY' | 'orbitTiltX' | 'orbitTiltZ'>,
+  system: { x: number; y: number; z: number },
+  angle: number
+): Vec3 {
+  const local = localOrbitPoint(
+    { incl: 0, tiltX: planet.orbitTiltX, tiltZ: planet.orbitTiltZ },
+    angle,
+    planet.orbitRadius,
+    planet.orbitY
+  )
+  return { x: system.x + local.x, y: system.y + local.y, z: system.z + local.z }
 }
 
 export interface SolarSpectral {
@@ -776,7 +813,12 @@ export function buildGalaxy(
           size,
           brightness: 0.22,
           tint: system.tint,
-          angle
+          angle,
+          orbitRadius: radial,
+          orbitY: localY,
+          orbitTiltX: ring.tiltX ?? ring.incl,
+          orbitTiltZ: ring.tiltZ ?? 0,
+          angularSpeed: orbitAngularSpeed(radial)
         }
         planets.push(planet)
         planetByNodeId.set(node.id, planet)
@@ -810,7 +852,12 @@ export function buildGalaxy(
           size,
           brightness: 0.22,
           tint: system.tint,
-          angle
+          angle,
+          orbitRadius: localRadial,
+          orbitY: localY,
+          orbitTiltX: spiral.tiltX,
+          orbitTiltZ: spiral.tiltZ,
+          angularSpeed: orbitAngularSpeed(localRadial)
         }
         planets.push(planet)
         planetByNodeId.set(node.id, planet)
@@ -868,6 +915,11 @@ export function buildGalaxy(
       brightness: 0.48,
       tint: '#8b8a86',
       angle: orbitAngle,
+      orbitRadius: radius,
+      orbitY: y,
+      orbitTiltX: 0,
+      orbitTiltZ: 0,
+      angularSpeed: orbitAngularSpeed(radius),
       meteor: true
     }
     planets.push(planet)

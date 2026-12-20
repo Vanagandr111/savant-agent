@@ -60,6 +60,8 @@ import {
   galaxyZoomFade,
   doubleClickCameraTarget,
   clampSunScreenRadius,
+  planetPositionAt,
+  stepOrbitBrake,
   COSMOS_FOCAL,
   incidentEdges,
   localOrbitPoint,
@@ -308,6 +310,11 @@ export function AtlasCosmosCanvas({
   const deathsRef = useRef<Array<{ start: number; path: string; x: number; y: number; z: number }>>([])
   const prevLayoutRef = useRef<GalaxyLayout | null>(null)
   const initialBirthScheduledRef = useRef<Set<string>>(new Set())
+  const orbitAnglesRef = useRef<Map<string, number>>(new Map())
+  const orbitBrakesRef = useRef<Map<string, number>>(new Map())
+  const orbitPrevNowRef = useRef<number | null>(null)
+  const animatedPlanetsRef = useRef<Map<string, Vec3>>(new Map())
+  const followNodeIdRef = useRef<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const layout = useMemo(() => buildGalaxy(nodes, edges, cores, { ringTilt: ringTilt / 100 }), [nodes, edges, cores, ringTilt])
@@ -403,6 +410,7 @@ export function AtlasCosmosCanvas({
   const exitToOverview = useCallback(() => {
     hoveredNodeIdRef.current = null
     hoveredSunSlugRef.current = null
+    followNodeIdRef.current = null
     onClearSelection?.()
     applyCameraTarget(cameraTargetForOverview())
   }, [applyCameraTarget, onClearSelection])
@@ -412,6 +420,7 @@ export function AtlasCosmosCanvas({
       const { w, h } = dims()
       hoveredNodeIdRef.current = null
       hoveredSunSlugRef.current = null
+      followNodeIdRef.current = null
       onClearSelection?.()
       applyCameraTarget(cameraTargetForSystem(layoutRef.current, slug, w, h))
     },
@@ -425,7 +434,10 @@ export function AtlasCosmosCanvas({
         onClearSelection?.()
       }
       hoveredNodeIdRef.current = node.id
-      applyCameraTarget(cameraTargetForNode(layoutRef.current, node.id, w, h))
+      followNodeIdRef.current = node.id
+      const animated = animatedPlanetsRef.current.get(node.id)
+      const target = cameraTargetForNode(layoutRef.current, node.id, w, h)
+      applyCameraTarget(animated ? { ...target, tx: animated.x, ty: animated.y, tz: animated.z } : target)
     },
     [applyCameraTarget, dims, onClearSelection]
   )
@@ -631,9 +643,9 @@ export function AtlasCosmosCanvas({
           deathsRef.current.push({
             start: now + index * DEATH_STAGGER_MS,
             path: planet.node.path,
-            x: planet.x,
-            y: planet.y,
-            z: planet.z
+            x: animatedPlanetsRef.current.get(planet.node.id)?.x ?? planet.x,
+            y: animatedPlanetsRef.current.get(planet.node.id)?.y ?? planet.y,
+            z: animatedPlanetsRef.current.get(planet.node.id)?.z ?? planet.z
           })
         }
       })
@@ -1067,14 +1079,61 @@ export function AtlasCosmosCanvas({
       })
       const sunBySlug = new Map(sunViews.map(view => [view.system.slug, view]))
 
+      // Live orbital motion with a single animated position source for render,
+      // hover rays, labels, hit-testing and camera follow.
+      const prevNow = orbitPrevNowRef.current
+      orbitPrevNowRef.current = now
+      const dtSec = prevNow === null ? 0 : clamp((now - prevNow) / 1000, 0, 0.05)
+      const motionActive = !reducedRef.current
+      const systemBySlug = new Map(current.systems.map(system => [system.slug, system]))
+      const hoveredPlanetSlug = hoveredNodeIdRef.current
+        ? current.planetByNodeId.get(hoveredNodeIdRef.current)?.systemSlug
+        : null
+      const selectedPlanetSlug = selectedIdRef.current
+        ? current.planetByNodeId.get(selectedIdRef.current)?.systemSlug
+        : null
+      const dynamicPositions = new Map<string, Vec3>()
+      const brakes = orbitBrakesRef.current
+      if (motionActive && dtSec > 0) {
+        for (const system of current.systems) {
+          const hovered =
+            hoveredSunSlugRef.current === system.slug ||
+            hoveredPlanetSlug === system.slug ||
+            selectedPlanetSlug === system.slug
+          const previous = brakes.get(system.slug) ?? 1
+          brakes.set(system.slug, stepOrbitBrake(previous, hovered, dtSec))
+        }
+      }
+      const orbitAngles = orbitAnglesRef.current
+      for (const planet of current.planets) {
+        const nodeId = planet.node.id
+        let angle = orbitAngles.get(nodeId)
+        if (angle === undefined) {
+          angle = planet.angle
+        }
+        const brake =
+          planet.systemSlug === '__meteor__' ? 1 : (brakes.get(planet.systemSlug) ?? 1)
+        if (motionActive && dtSec > 0) {
+          angle += planet.angularSpeed * dtSec * brake
+        }
+        orbitAngles.set(nodeId, angle)
+        const system = systemBySlug.get(planet.systemSlug) ?? { x: 0, y: 0, z: 0 }
+        dynamicPositions.set(nodeId, planetPositionAt(planet, system, angle))
+      }
+      animatedPlanetsRef.current = dynamicPositions
+      if (followNodeIdRef.current) {
+        const followed = dynamicPositions.get(followNodeIdRef.current)
+        if (followed) {
+          targetRef.current.tx = followed.x
+          targetRef.current.ty = followed.y
+          targetRef.current.tz = followed.z
+        }
+      }
+
       const meteorDrift = now * 0.000012
       const projectPlanetPoint = (planet: GalaxyPlanet): ProjectedPoint => {
-        if (!planet.meteor) {
-          return proj(planet.x, planet.y, planet.z)
-        }
-        const c = Math.cos(meteorDrift)
-        const s = Math.sin(meteorDrift)
-        return proj(planet.x * c - planet.z * s, planet.y, planet.x * s + planet.z * c)
+        const animated = dynamicPositions.get(planet.node.id) ?? planet
+        return proj(animated.x, animated.y, animated.z)
       }
       const planetViews = current.planets.map(planet => {
         const point = projectPlanetPoint(planet)
@@ -1565,7 +1624,8 @@ export function AtlasCosmosCanvas({
             continue
           }
           const phase = birthPhase(elapsed, false)
-          const point = proj(planet.x, planet.y, planet.z)
+          const animated = animatedPlanetsRef.current.get(nodeId) ?? planet
+          const point = proj(animated.x, animated.y, animated.z)
           const system = current.systems.find(item => item.slug === planet.systemSlug)
           const tint = system?.tint ?? '#ffe0a0'
           ctx.save()
@@ -1818,6 +1878,7 @@ export function AtlasCosmosCanvas({
     if (event.button === 2) {
       event.preventDefault()
     }
+    followNodeIdRef.current = null
     setSunTip(null)
     dragRef.current = { x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, button: event.button }
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -1914,9 +1975,13 @@ export function AtlasCosmosCanvas({
     const { w, h } = dims()
     if (hit.kind === 'planet') {
       hoveredNodeIdRef.current = hit.node.id
-      applyCameraTarget(doubleClickCameraTarget(layoutRef.current, { kind: 'node', nodeId: hit.node.id }, w, h))
+      followNodeIdRef.current = hit.node.id
+      const animated = animatedPlanetsRef.current.get(hit.node.id)
+      const target = doubleClickCameraTarget(layoutRef.current, { kind: 'node', nodeId: hit.node.id }, w, h)
+      applyCameraTarget(animated ? { ...target, tx: animated.x, ty: animated.y, tz: animated.z } : target)
       return
     }
+    followNodeIdRef.current = null
     hoveredSunSlugRef.current = hit.system.slug
     applyCameraTarget(doubleClickCameraTarget(layoutRef.current, { kind: 'sun', slug: hit.system.slug }, w, h))
   }
