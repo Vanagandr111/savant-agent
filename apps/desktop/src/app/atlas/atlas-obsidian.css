@@ -2323,13 +2323,13 @@ button.atlas-chip {
 
 .atlas-compass {
   position: absolute;
-  left: 14px;
+  left: 16px;
   bottom: 68px;
   z-index: 6;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  width: 78px;
+  align-items: flex-start;
+  width: auto;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2410,9 +2410,9 @@ button.atlas-chip {
 }
 
 .atlas-note-card-path {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: #8e949a;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -2793,11 +2793,16 @@ button.atlas-chip {
 }
 
 .atlas-ide .atlas-note-card-path {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
   color: var(--portal-text-tertiary, #8b8f98);
   font-family: var(--portal-font-body, ui-sans-serif, system-ui, sans-serif);
   font-size: 11px;
   letter-spacing: 0;
+  text-overflow: ellipsis;
   text-transform: none;
+  white-space: nowrap;
 }
 
 .atlas-ide .atlas-card-action {

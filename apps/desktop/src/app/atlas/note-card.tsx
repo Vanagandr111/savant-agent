@@ -96,7 +96,17 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
     [controller.body, controller.mode, translation.lang, translation.translated]
   )
   const blocks = useMemo(() => parseMarkdown(displayBody), [displayBody])
-  const crumbs = useMemo(() => path.split('/').filter(Boolean), [path])
+  const visibleBlocks = useMemo(() => {
+    if (controller.mode !== 'preview' || blocks.length === 0) {
+      return blocks
+    }
+    const first = blocks[0]
+    const title = (controller.title || note?.title || '').trim().toLowerCase()
+    if (first.kind === 'heading' && first.level === 1 && title && first.text.trim().toLowerCase() === title) {
+      return blocks.slice(1)
+    }
+    return blocks
+  }, [blocks, controller.mode, controller.title, note?.title])
   const rootRef = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState<CardPosition | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -200,12 +210,7 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
         onPointerUp={endCardDrag}
       >
         <div className='atlas-note-card-path' title={path}>
-          {crumbs.map((crumb, index) => (
-            <span key={`${crumb}-${index}`}>
-              {index > 0 && <i>/</i>}
-              {crumb}
-            </span>
-          ))}
+          {path}
         </div>
         <div className='atlas-note-card-actions'>
           <NoteTranslationToggle translation={translation} />
@@ -294,10 +299,10 @@ export function AtlasNoteCard({ path, onClose, onOpenTab, onChanged, wikiTitles 
             )}
             {controller.linkNotice && <div className='atlas-card-notice'>{controller.linkNotice}</div>}
             {translation.error && <div className='atlas-card-error' role='alert'>{translation.error}</div>}
-            {blocks.length === 0 ? (
+            {visibleBlocks.length === 0 ? (
               <p className='atlas-card-muted'>{copy.emptyPreview}</p>
             ) : (
-              blocks.map((block, index) => {
+              visibleBlocks.map((block, index) => {
                 const key = `card-block-${index}`
                 const wiki = (target: string) => void controller.openWikilink(target)
                 if (block.kind === 'heading') {

@@ -129,7 +129,9 @@ export function parseMarkdown(source: string): PreviewBlock[] {
       flushParagraph()
       flushList()
       flushQuote()
-      blocks.push({ kind: 'heading', level: heading[1]!.length, text: heading[2]!.trim() })
+      // Docusaurus heading anchors {#custom-id} are display-only metadata.
+      const headingText = heading[2]!.replace(/\s*\{#[^{}]*\}\s*$/u, '').trim()
+      blocks.push({ kind: 'heading', level: heading[1]!.length, text: headingText })
       continue
     }
 

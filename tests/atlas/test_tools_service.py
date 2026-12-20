@@ -13,6 +13,7 @@ ATLAS_TOOLS = (
     "atlas_search",
     "atlas_read",
     "atlas_links",
+    "atlas_core_digest",
     "atlas_upsert_note",
     "atlas_file_back",
     "atlas_generate_architecture",
@@ -82,6 +83,16 @@ def test_service_map_search_read_links_and_generate(tmp_path):
     assert links["outgoing"][0]["path"] == "cores/svc/wiki/entities/server.md"
     incoming = service.atlas_links("cores/svc/wiki/entities/server.md", vault=vault)
     assert incoming["incoming"][0]["path"] == "cores/svc/wiki/entities/parser.md"
+    digest = service.atlas_core_digest("svc", vault=vault)
+    assert digest["ok"] is True and digest["total"] == 2 and digest["truncated"] is False
+    by_path = {item["path"]: item for item in digest["notes"]}
+    parser = by_path["cores/svc/wiki/entities/parser.md"]
+    assert parser["headings"] == ["Parser"]
+    assert "Parses input" in parser["summary"]
+    assert parser["links_out"] == 1
+    server = by_path["cores/svc/wiki/entities/server.md"]
+    assert server["links_in"] == 1
+    assert service.atlas_core_digest("../bad", vault=vault)["ok"] is False
 
     project = tmp_path / "proj"
     project.mkdir()

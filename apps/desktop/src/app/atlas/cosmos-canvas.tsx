@@ -1035,7 +1035,12 @@ export function AtlasCosmosCanvas({
       const sunViews: SunView[] = current.systems.map(system => {
         const point = proj(system.x, system.y, system.z)
         const radius = Math.max(4.5, system.sunRadius * camera.base * point.scale * 1.25)
-        return { system, point, radius, dim: systemDim(system.slug) }
+        return {
+          system,
+          point,
+          radius,
+          dim: systemDim(system.slug) * (system.isMain ? 1 - macroLod * 0.42 : 1)
+        }
       })
       const sunBySlug = new Map(sunViews.map(view => [view.system.slug, view]))
 

@@ -407,7 +407,9 @@ def guide_answer(
         for item in hits
     ]
     expanded_query = expand_search_query(text)
-    note_count = sum(int(core.get("notes") or 0) for core in cores)
+    from atlas import ops as atlas_ops
+
+    note_count = int(atlas_ops.graph_stats(vault).get("notes") or 0)
     system_prompt = (
         "You are the Savant Atlas Librarian and AI guide inside the knowledge Atlas, an active agent over the local Atlas. "
         "Mode 'conversation' means the user greets you or asks about your capabilities, the Atlas itself or its commands: "

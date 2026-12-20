@@ -105,6 +105,23 @@ def test_guide_conversation_mode_skips_search_and_returns_no_cards(tmp_path):
     assert "ИИ-гид" in result["answer"]
 
 
+def test_guide_note_count_matches_graph_and_hud_predicate(tmp_path, monkeypatch):
+    vault = _vault(tmp_path)
+    captured: dict = {}
+
+    def fake_aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        captured.update(json.loads(user_prompt))
+        return json.dumps({"answer": "Привет", "focus": {"type": "none", "path": "", "core": ""}})
+
+    monkeypatch.setattr(guide, "call_aux_model", fake_aux)
+    guide.guide_answer(vault, "Привет, что умеешь?")
+    graph = ops.get_graph(vault, scope="all")
+    hud_notes = sum(
+        1 for node in graph["nodes"] if not node.get("is_core_hub") and not node.get("unresolved")
+    )
+    assert captured["note_count"] == graph["stats"]["notes"] == hud_notes == ops.graph_stats(vault)["notes"]
+
+
 def test_search_expands_russian_terms_and_returns_en_notes(tmp_path):
     vault = _vault(tmp_path)
     vault.write_note(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 
@@ -57,6 +58,27 @@ def test_delegate_tool_loop_reports_mutations_and_report(tmp_path, monkeypatch):
     assert "BG Note" in result["report"]
     assert result["steps"] == 1 and result["tool_calls"] == ["atlas_upsert_note"]
     assert result["mutations"] == {"added": [rel], "updated": [], "deleted": []}
+
+
+def test_delegate_uses_batch_core_digest_and_large_step_budget(tmp_path, monkeypatch):
+    vault = _vault(tmp_path)
+    assert inspect.signature(delegate.run_guide_delegate).parameters["max_steps"].default == 18
+    replies = iter(
+        [
+            json.dumps({"tool": "atlas_core_digest", "args": {"core": "demo"}}),
+            json.dumps({"final": "Ядро demo проверено через пакетную сводку."}),
+        ]
+    )
+    monkeypatch.setattr(
+        guide,
+        "call_aux_model",
+        lambda system_prompt, user_prompt, **kwargs: next(replies),
+    )
+    result = delegate.run_guide_delegate("Сделай аудит ядра demo", "Audit", vault=vault)
+    assert result["ok"] is True
+    assert result["steps"] == 1
+    assert result["tool_calls"] == ["atlas_core_digest"]
+    assert "пакетную сводку" in result["report"]
 
 
 def test_delegate_diff_snapshots():

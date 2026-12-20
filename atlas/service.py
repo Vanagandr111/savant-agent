@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from collections import Counter, defaultdict
+from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
 from atlas.arch_tool import generate_architecture
@@ -549,6 +550,104 @@ def atlas_links(
         "degree": index.degree(rel),
         "outgoing": outgoing,
         "incoming": incoming,
+    }
+
+
+def atlas_core_digest(
+    core: str,
+    limit: int = 60,
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+) -> dict[str, Any]:
+    """One compact batch view of a whole core: metadata, headings, summary and links."""
+    try:
+        core_slug = validate_slug(str(core or ""))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        limit_value = max(1, min(int(limit or 60), 120))
+    except (TypeError, ValueError):
+        limit_value = 60
+    instance = _vault(hermes_home, vault)
+    index = instance.index
+    index.ensure_current()
+    metas = index.all_note_meta()
+    all_links = index.all_links()
+    outgoing: Counter[str] = Counter()
+    incoming: Counter[str] = Counter()
+    unresolved: Counter[str] = Counter()
+    targets: dict[str, list[str]] = defaultdict(list)
+    for link in all_links:
+        src = str(link.get("src_path") or "")
+        dst = str(link.get("dst_path") or "")
+        raw = str(link.get("dst_raw") or "")
+        if src:
+            outgoing[src] += 1
+            if len(targets[src]) < 8:
+                targets[src].append(dst or raw)
+        if link.get("unresolved") or not dst:
+            if src:
+                unresolved[src] += 1
+        else:
+            incoming[dst] += 1
+    notes: list[dict[str, Any]] = []
+    for meta in metas:
+        path = str(meta.get("path") or "")
+        if not path or str(meta.get("core") or "") != core_slug:
+            continue
+        name = PurePosixPath(path).name
+        if name in {"INDEX.md", "LOG.md", "SCHEMA.md"}:
+            continue
+        headings: list[str] = []
+        summary = ""
+        try:
+            body = instance.read_note(path)
+        except Exception:
+            body = ""
+        body_lines = body.splitlines()
+        if body_lines and body_lines[0].strip() == "---":
+            for boundary in range(1, len(body_lines)):
+                if body_lines[boundary].strip() == "---":
+                    body_lines = body_lines[boundary + 1 :]
+                    break
+        for line in body_lines:
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                title = stripped.lstrip("#").strip()
+                title = re.sub(r"\s*\{#[^{}]*\}\s*$", "", title).strip()
+                if title:
+                    headings.append(title[:90])
+                    if len(headings) >= 6:
+                        break
+            elif stripped and not summary:
+                summary = " ".join(stripped.split())[:200]
+        category = ""
+        if "/wiki/" in path:
+            parts = path.split("/wiki/", 1)[1].split("/")
+            category = parts[0] if len(parts) > 1 else ""
+        notes.append(
+            {
+                "path": path,
+                "title": str(meta.get("title") or PurePosixPath(path).stem),
+                "category": category or str(meta.get("type") or "note"),
+                "tags": list(meta.get("tags") or [])[:8],
+                "links_out": outgoing[path],
+                "links_in": incoming[path],
+                "unresolved_out": unresolved[path],
+                "targets": targets[path],
+                "headings": headings,
+                "summary": summary,
+            }
+        )
+    total = len(notes)
+    return {
+        "ok": True,
+        "core": core_slug,
+        "total": total,
+        "returned": min(total, limit_value),
+        "truncated": total > limit_value,
+        "notes": notes[:limit_value],
     }
 
 

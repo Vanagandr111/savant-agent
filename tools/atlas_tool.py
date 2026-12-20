@@ -49,6 +49,14 @@ def _handle_links(args: dict[str, Any], **kw: Any) -> str:
     return _json(result)
 
 
+def _handle_core_digest(args: dict[str, Any], **kw: Any) -> str:
+    result = service.atlas_core_digest(
+        core=str(args.get("core") or ""),
+        limit=args.get("limit", 60),
+    )
+    return _json(result)
+
+
 def _handle_upsert(args: dict[str, Any], **kw: Any) -> str:
     result = service.atlas_upsert_note(
         core=str(args.get("core") or ""),
@@ -96,7 +104,8 @@ registry.register(
         "description": (
             "Show the local Atlas master index (_core/INDEX.md) and the active sub-core "
             "status (slug, root, architecture freshness, scan hint). Read this first to "
-            "orient before searching notes."
+            "orient before searching notes. Use it to see which cores exist (Savant docs, "
+            "projects, saved memory) and where they live."
         ),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -110,10 +119,11 @@ registry.register(
     schema={
         "name": "atlas_search",
         "description": (
-            "Search Atlas notes. mode=tree walks _core and sub-core INDEX.md files; "
-            "mode=fts runs SQLite FTS5 BM25 (boosting the active sub-core and _core); "
-            "mode=hybrid adds a degree-capped 1-hop wikilink graph expansion. Returns "
-            "path, title, snippet and reason (tree-index / fts / graph-1hop)."
+            "Search the local Atlas knowledge vault (Savant Agent docs, architecture, projects, saved notes/memory). "
+            "Call this FIRST for questions about how Savant Agent works, its commands, configuration, internals, "
+            "projects tracked in Atlas, or when the user asks to find/check/recall something in Atlas — before "
+            "grepping the repository or guessing. mode=tree walks INDEX.md; mode=fts runs SQLite FTS5 BM25; "
+            "mode=hybrid adds a degree-capped 1-hop wikilink graph expansion. Returns path, title, snippet and reason."
         ),
         "parameters": {
             "type": "object",
@@ -150,8 +160,8 @@ registry.register(
     schema={
         "name": "atlas_read",
         "description": (
-            "Read one Atlas Markdown note by vault-relative path (optionally within a "
-            "line range). Large notes are bounded: an unspecified range returns at most "
+            "Read one Atlas Markdown note by vault-relative path (usually from atlas_search or atlas_map); "
+            "optionally read a line range. Large notes are bounded: an unspecified range returns at most "
             "400 lines and marks truncated=true."
         ),
         "parameters": {
@@ -277,6 +287,35 @@ registry.register(
         },
     },
     handler=_handle_file_back,
+    requires_env=[],
+)
+
+registry.register(
+    name="atlas_core_digest",
+    toolset="atlas",
+    schema={
+        "name": "atlas_core_digest",
+        "description": (
+            "Compact one-call digest of a whole Atlas core: every note's path, title, category, tags, "
+            "link counts, link targets, headings and short summary. Use this for audits/overviews of "
+            "large cores instead of reading notes one by one with atlas_read."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "core": {"type": "string", "description": "Core slug, e.g. skills, developer-guide, _core."},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 120,
+                    "description": "Maximum notes to return (default 60).",
+                },
+            },
+            "required": ["core"],
+            "additionalProperties": False,
+        },
+    },
+    handler=_handle_core_digest,
     requires_env=[],
 )
 

@@ -18,6 +18,7 @@ _TOOL_NAMES = (
     "atlas_search",
     "atlas_read",
     "atlas_links",
+    "atlas_core_digest",
     "atlas_upsert_note",
     "atlas_file_back",
 )
@@ -61,6 +62,7 @@ def _handle_tool(name: str, args: dict[str, Any]) -> str:
         "atlas_search": atlas_tool._handle_search,
         "atlas_read": atlas_tool._handle_read,
         "atlas_links": atlas_tool._handle_links,
+        "atlas_core_digest": atlas_tool._handle_core_digest,
         "atlas_upsert_note": atlas_tool._handle_upsert,
         "atlas_file_back": atlas_tool._handle_file_back,
     }
@@ -68,7 +70,7 @@ def _handle_tool(name: str, args: dict[str, Any]) -> str:
     if handler is None:
         return json.dumps({"ok": False, "error": f"unknown atlas tool: {name}"})
     try:
-        return str(handler(args, session_id="atlas-guide-delegate"))[:6000]
+        return str(handler(args, session_id="atlas-guide-delegate"))[:12000]
     except Exception as exc:
         return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
 
@@ -79,7 +81,7 @@ def run_guide_delegate(
     *,
     vault: Optional[AtlasVault] = None,
     hermes_home: Optional[str | Path] = None,
-    max_steps: int = 5,
+    max_steps: int = 18,
 ) -> dict[str, Any]:
     """Run one background guide subagent and return its report and mutations."""
     from atlas import guide
@@ -93,7 +95,9 @@ def run_guide_delegate(
         "You are the Savant Atlas Librarian background subagent. Work autonomously on the user's "
         "task using ONLY the provided native atlas_* tools. Available tools: atlas_map (overview), "
         "atlas_search ({query, core?, mode?, limit?}), atlas_read ({path, start_line?, end_line?}), "
-        "atlas_links ({path}), atlas_upsert_note ({core, category, slug, title, body, tags?, links?}), "
+        "atlas_links ({path}), atlas_core_digest ({core, limit?}) — one compact batch call with every "
+        "note's metadata, headings, summary and link counts; prefer it for core-wide audits instead of "
+        "reading files one by one, atlas_upsert_note ({core, category, slug, title, body, tags?, links?}), "
         "atlas_file_back ({title, content, core?, category?, links?, tags?}). "
         "Respond with strict JSON only: either {\"tool\": \"atlas_name\", \"args\": {...}} for one "
         "tool call, or {\"final\": \"concise Russian report of what was done and found\"} when done. "
@@ -102,9 +106,9 @@ def run_guide_delegate(
     transcript: list[dict[str, Any]] = []
     final = ""
     steps = 0
-    for _ in range(max(1, min(int(max_steps or 5), 8))):
+    for _ in range(max(1, min(int(max_steps or 18), 32))):
         user_prompt = json.dumps(
-            {"task": task_text, "title": task_title, "recent_tool_results": transcript[-4:]},
+            {"task": task_text, "title": task_title, "recent_tool_results": transcript[-6:]},
             ensure_ascii=False,
         )
         raw = guide.call_aux_model(
@@ -121,7 +125,7 @@ def run_guide_delegate(
         if tool_name:
             args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
             result = _handle_tool(tool_name, args)
-            transcript.append({"tool": tool_name, "ok": '"ok": true' in result.lower(), "result": result[:3500]})
+            transcript.append({"tool": tool_name, "ok": '"ok": true' in result.lower(), "result": result[:8500]})
             steps += 1
             continue
         candidate = str(parsed.get("final") or parsed.get("report") or parsed.get("answer") or "").strip()

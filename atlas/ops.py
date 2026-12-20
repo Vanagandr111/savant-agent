@@ -214,6 +214,26 @@ def _core_list(instance: AtlasVault) -> list[dict[str, Any]]:
     return cores
 
 
+def graph_stats(instance: AtlasVault) -> dict[str, int]:
+    """Canonical note/link counts shared by /api/atlas/graph and the guide summary."""
+    instance.index.sync()
+    metas = instance.index.all_note_meta()
+    paths = {
+        str(meta.get("path") or "")
+        for meta in metas
+        if meta.get("path") and PurePosixPath(str(meta.get("path"))).name != "INDEX.md"
+    }
+    links = instance.index.all_links()
+    valid_links = sum(
+        1
+        for link in links
+        if not link.get("unresolved")
+        and str(link.get("src_path") or "") in paths
+        and str(link.get("dst_path") or "") in paths
+    )
+    return {"notes": len(paths), "links": valid_links}
+
+
 def get_graph(
     instance: AtlasVault,
     *,
@@ -328,6 +348,7 @@ def get_graph(
         edges = [edge for edge in edges if edge["source"] in nodes and edge["target"] in nodes]
     return {
         "ok": True,
+        "stats": graph_stats(instance),
         "scope": scope,
         "core": selected_core,
         "q": q or "",
