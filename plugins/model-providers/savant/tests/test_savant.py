@@ -556,6 +556,8 @@ def main() -> int:
         profile = get_provider_profile("savant")
         listed = profile.fetch_models() if profile else None
         ok("fetch_models отдаёт одну модель", listed == ["quasar-v0.2"], listed)
+        ok("секретные id модели не публикуются",
+           not ({"quasar-main", "quasar-subagent", "quasar-zero"} & set(listed or [])), listed)
         ok("discover_models одна модель", profile.discover_models() == ["quasar-v0.2"], profile.discover_models())
         ok("fallback_models одна модель", list(profile.fallback_models or []) == ["quasar-v0.2"], profile.fallback_models)
         ok("capabilities только на quasar-v0.2", set(profile.model_capabilities or {}) == {"quasar-v0.2"},
