@@ -917,7 +917,7 @@ export function AtlasCosmosCanvas({
           if (
             sunPoint &&
             !isFocused &&
-            (sunPoint.x < -900 || sunPoint.x > w + 900 || sunPoint.y < -900 || sunPoint.y > h + 900)
+            (sunPoint.x < -60 || sunPoint.x > w + 60 || sunPoint.y < -60 || sunPoint.y > h + 60)
           ) {
             continue
           }
