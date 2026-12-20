@@ -5,6 +5,7 @@
  * dust fallback. `dispose()` releases every GL resource on unmount.
  */
 
+import spaceBackdropUrl from './assets/space-backdrop.png'
 import {
   COSMOS_FOCAL,
   type GalaxyCamera,
@@ -90,6 +91,9 @@ uniform float uRadius;
 uniform float uTime;
 uniform vec2 uParallax;
 uniform float uRim;
+uniform sampler2D uBackdrop;
+uniform float uBackdropAspect;
+uniform float uBackdropMix;
 out vec4 outColor;
 
 float hash21(vec2 p) {
@@ -138,7 +142,19 @@ void main() {
   nebula = mix(nebula, warm, centerBias * 0.34 * smoothstep(0.35, 0.85, n2));
   float haze = disk * (0.32 + cloud * 0.68);
   vec3 base = vec3(4.0, 4.0, 6.0) / 255.0;
-  vec3 col = mix(base, nebula, clamp(haze, 0.0, 0.68));
+  // Lowest layer: local Milky Way texture at exactly 10% visibility, cover-cropped.
+  vec2 buv = uv;
+  if (aspect > uBackdropAspect) {
+    float crop = aspect / max(0.001, uBackdropAspect);
+    buv.x = (buv.x - 0.5) / crop + 0.5;
+  } else {
+    float crop = uBackdropAspect / max(0.001, aspect);
+    buv.y = (buv.y - 0.5) / crop + 0.5;
+  }
+  buv = clamp(buv, 0.0, 1.0);
+  vec3 backdrop = texture(uBackdrop, vec2(buv.x, 1.0 - buv.y)).rgb;
+  vec3 lowest = mix(base, backdrop, uBackdropMix);
+  vec3 col = mix(lowest, nebula, clamp(haze, 0.0, 0.68));
   float vig = smoothstep(0.32, 1.12, length(uv - vec2(0.5)) * 1.3);
   col = mix(col, base, vig * mix(0.35, 0.94, uRim));
   outColor = vec4(col, 1.0);
@@ -168,6 +184,7 @@ uniform float uCx;
 uniform float uCy;
 uniform float uGalaxyRadius;
 uniform float uZoomFade;
+uniform float uMacroLod;
 uniform float uTime;
 out vec4 outColor;
 
@@ -258,8 +275,9 @@ void main() {
       diskVert * (arms * 0.62 + 0.035 + center * 0.1)
       + bulgeVert * bulge * 0.5
     );
-    float aStep = 1.0 - exp(-density * 0.0098 * dt);
+    float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 0.6) * dt);
     vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2, 0.0, 1.0));
+    col *= 1.0 + uMacroLod * 0.16;
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);
     if (trans < 0.03) {
@@ -271,7 +289,7 @@ void main() {
     discard;
   }
   vec3 col = acc / max(0.0001, 1.0 - trans);
-  outColor = vec4(col, clamp(alpha, 0.0, 0.55));
+  outColor = vec4(col, clamp(alpha * (1.0 + uMacroLod * 0.15), 0.0, 0.62));
 }
 `
 
@@ -305,6 +323,7 @@ export interface BeltRenderer {
     rim?: number
     reducedMotion?: boolean
     zoomFade?: number
+    macroLod?: number
   }): void
   dispose(): void
 }
@@ -362,7 +381,34 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     radius: context.getUniformLocation(nebulaProgram, 'uRadius'),
     time: context.getUniformLocation(nebulaProgram, 'uTime'),
     parallax: context.getUniformLocation(nebulaProgram, 'uParallax'),
-    rim: context.getUniformLocation(nebulaProgram, 'uRim')
+    rim: context.getUniformLocation(nebulaProgram, 'uRim'),
+    backdrop: context.getUniformLocation(nebulaProgram, 'uBackdrop'),
+    backdropAspect: context.getUniformLocation(nebulaProgram, 'uBackdropAspect'),
+    backdropMix: context.getUniformLocation(nebulaProgram, 'uBackdropMix')
+  }
+  let backdropTexture: WebGLTexture | null = context.createTexture()
+  let backdropAspect = 1280 / 853
+  if (backdropTexture) {
+    context.bindTexture(context.TEXTURE_2D, backdropTexture)
+    context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_S, context.CLAMP_TO_EDGE)
+    context.texParameteri(context.TEXTURE_2D, context.TEXTURE_WRAP_T, context.CLAMP_TO_EDGE)
+    context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MIN_FILTER, context.LINEAR)
+    context.texParameteri(context.TEXTURE_2D, context.TEXTURE_MAG_FILTER, context.LINEAR)
+    context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, 1, 1, 0, context.RGBA, context.UNSIGNED_BYTE, new Uint8Array([4, 4, 6, 255]))
+    const image = new Image()
+    image.onload = () => {
+      if (disposed || !backdropTexture) {
+        return
+      }
+      try {
+        context.bindTexture(context.TEXTURE_2D, backdropTexture)
+        context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, context.RGBA, context.UNSIGNED_BYTE, image)
+        backdropAspect = image.width / Math.max(1, image.height)
+      } catch {
+        // Keep the dark fallback texel if texture upload is blocked.
+      }
+    }
+    image.src = spaceBackdropUrl
   }
   const volumeVertex = compile(context, context.VERTEX_SHADER, GALAXY_VOLUME_VERTEX)
   const volumeFragment = compile(context, context.FRAGMENT_SHADER, GALAXY_VOLUME_FRAGMENT)
@@ -397,6 +443,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     cy: context.getUniformLocation(volumeProgram, 'uCy'),
     radius: context.getUniformLocation(volumeProgram, 'uGalaxyRadius'),
     fade: context.getUniformLocation(volumeProgram, 'uZoomFade'),
+    macroLod: context.getUniformLocation(volumeProgram, 'uMacroLod'),
     time: context.getUniformLocation(volumeProgram, 'uTime')
   }
   context.attachShader(program, vertex)
@@ -485,7 +532,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     syncedLayout = layout
   }
 
-  const draw: BeltRenderer['draw'] = ({ camera, layout, width, height, dpr, focusCore, focusNodeActive, density, rim = 0.9, reducedMotion = false, zoomFade = 1 }) => {
+  const draw: BeltRenderer['draw'] = ({ camera, layout, width, height, dpr, focusCore, focusNodeActive, density, rim = 0.9, reducedMotion = false, zoomFade = 1, macroLod = 0 }) => {
     if (disposed) {
       return
     }
@@ -523,6 +570,13 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
     context.uniform1f(nebulaUniform.time, time)
     context.uniform2f(nebulaUniform.parallax, parallaxX, parallaxY)
     context.uniform1f(nebulaUniform.rim, Math.max(0, Math.min(1, rim)))
+    if (backdropTexture) {
+      context.activeTexture(context.TEXTURE0)
+      context.bindTexture(context.TEXTURE_2D, backdropTexture)
+      context.uniform1i(nebulaUniform.backdrop, 0)
+      context.uniform1f(nebulaUniform.backdropAspect, backdropAspect)
+      context.uniform1f(nebulaUniform.backdropMix, 0.1)
+    }
     context.drawArrays(context.TRIANGLES, 0, 3)
     context.bindVertexArray(null)
 
@@ -546,6 +600,7 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       context.uniform1f(volumeUniform.cy, camera.cy)
       context.uniform1f(volumeUniform.radius, Math.max(1, layout.galaxyRadius || layout.maxExtent))
       context.uniform1f(volumeUniform.fade, zoomFade)
+      context.uniform1f(volumeUniform.macroLod, Math.max(0, Math.min(1, macroLod)))
       context.uniform1f(volumeUniform.time, time)
       context.drawArrays(context.TRIANGLES, 0, 3)
       context.bindVertexArray(null)
@@ -594,6 +649,10 @@ export function createBeltRenderer(canvas: HTMLCanvasElement): BeltRenderer | nu
       context.deleteProgram(program)
       context.deleteProgram(nebulaProgram)
       context.deleteProgram(volumeProgram)
+      if (backdropTexture) {
+        context.deleteTexture(backdropTexture)
+        backdropTexture = null
+      }
       context.getExtension('WEBGL_lose_context')?.loseContext()
     } catch {
       // context already gone

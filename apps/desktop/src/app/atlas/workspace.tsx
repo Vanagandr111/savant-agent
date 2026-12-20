@@ -35,6 +35,7 @@ import {
   getAtlasSessionsOverview,
   getAtlasTrash,
   getAtlasTree,
+  getAtlasUnseen,
   getLibrarianPending,
   postAtlasRestore,
   postAtlasScan
@@ -255,6 +256,7 @@ export function AtlasView() {
   const [inspectorNote, setInspectorNote] = useState<AtlasNote | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [galaxyFocus, setGalaxyFocus] = useState<{ path: string; nonce: number } | null>(null)
+  const [birthPaths, setBirthPaths] = useState<string[]>([])
   const galaxyFocusNonce = useRef(0)
 
   const noteContext = activeTab !== 'graph' && isNoteTab(activeTab)
@@ -461,8 +463,25 @@ export function AtlasView() {
   }, [activeNotePath, noteController.mode, noteController.setMode])
 
   useEffect(() => {
-    void markAtlasSeen()
-    window.dispatchEvent(new Event('atlas:seen'))
+    let alive = true
+    // Read unseen new_paths BEFORE marking the base as seen; the canvas animates them.
+    void (async () => {
+      try {
+        const unseen = await getAtlasUnseen()
+        if (alive && Array.isArray(unseen.new_paths) && unseen.new_paths.length > 0) {
+          setBirthPaths(unseen.new_paths)
+        }
+      } catch {
+        // best effort — no birth animation when the endpoint is unavailable
+      }
+      await markAtlasSeen()
+      if (alive) {
+        window.dispatchEvent(new Event('atlas:seen'))
+      }
+    })()
+    return () => {
+      alive = false
+    }
   }, [])
 
   const goTab = (id: TabId) => {
@@ -988,6 +1007,7 @@ export function AtlasView() {
           <div className='atlas-pane-stack'>
             <div className='atlas-pane' style={{ display: activeTab === 'graph' ? 'flex' : 'none' }}>
               <AtlasGraphViewport
+                birthPaths={birthPaths}
                 explorerCollapsed={!explorerOpen}
                 focusRequest={galaxyFocus}
                 graph={graph}

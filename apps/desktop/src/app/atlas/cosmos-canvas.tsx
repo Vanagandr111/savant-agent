@@ -23,10 +23,21 @@ import {
 import { useNavigate } from 'react-router'
 
 import { type AtlasCoreMeta } from '@/api/atlas'
+import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 
+import spaceBackdropUrl from './assets/space-backdrop.png'
 import { type CometBody, createComet, type GravityMass, stepComet } from './comet-physics'
+import {
+  BIRTH_DURATION_MS,
+  BIRTH_STAGGER_MS,
+  birthPhase,
+  DEATH_DURATION_MS,
+  DEATH_STAGGER_MS,
+  deathPhase,
+  isHudRestoreKey
+} from './cosmos-controls'
 import { CosmosHud, type CosmosRecentItem, type CosmosTelemetry } from './cosmos-hud'
 import {
   buildGalaxy,
@@ -36,18 +47,13 @@ import {
   cameraTargetForSystem,
   COSMOS_MAX_ZOOM,
   COSMOS_MIN_ZOOM,
+  cosmosCameraDistance,
   cosmosCameraRig,
+  cosmosCompassAxes,
   cosmosDefaultQuat,
+  cosmosOrientationDegrees,
   dragCameraQuat,
-  quatAngleBetween,
-  quatFromAxisAngle,
-  quatMultiply,
-  quatNormalize,
-  quatSlerp,
-  FOCUS_RAY_FAR_ALPHA,
-  FOCUS_RAY_NEAR_ALPHA,
-  focusNeighborIds,
-  galaxyBaseScale,
+  galaxyMacroLod,
   galaxyOverviewFrame,
   galaxyRotationSpeed,
   galaxyZoomFade,
@@ -57,15 +63,26 @@ import {
   localOrbitPoint,
   panCameraTarget,
   projectCosmosPoint,
+  quatAngleBetween,
+  quatFromAxisAngle,
+  quatMultiply,
+  quatNormalize,
+  quatSlerp,
   solarTooltip,
   stepCameraValue,
+  FOCUS_RAY_FAR_ALPHA,
+  FOCUS_RAY_NEAR_ALPHA,
+  focusNeighborIds,
+  galaxyBaseScale,
   type GalaxyBridge,
   type GalaxyCamera,
   type GalaxyCameraTarget,
+  type GalaxyLayout,
   type GalaxyPlanet,
   type GalaxyRing,
   type GalaxySystem,
   type ProjectedPoint,
+  type Quat,
   type Vec3
 } from './cosmos-model'
 import { type GraphEdge, type GraphNode } from './graph-model'
@@ -86,6 +103,8 @@ export interface AtlasCosmosCanvasProps {
   /** One-shot camera flight request from the note tab ("В галактике"). */
   focusRequest?: { path: string; nonce: number } | null
   onCleanViewChange?: (clean: boolean) => void
+  /** Notes created by the agent before last_seen_at; animated as newborn stars. */
+  birthPaths?: string[]
   webglModule?: typeof import('./cosmos-webgl') | null
 }
 
@@ -244,6 +263,7 @@ export function AtlasCosmosCanvas({
   guideHighlights,
   focusRequest,
   onCleanViewChange,
+  birthPaths = [],
   webglModule
 }: AtlasCosmosCanvasProps) {
   const { locale, t } = useI18n()
@@ -277,6 +297,15 @@ export function AtlasCosmosCanvas({
   const [recent, setRecent] = useState<CosmosRecentItem[]>([])
   const [sparkline, setSparkline] = useState<number[]>(() => Array.from({ length: 12 }, () => 0))
   const [sunTip, setSunTip] = useState<{ x: number; y: number; title: string } | null>(null)
+  const [hudWake, setHudWake] = useState(false)
+  const hudWakeTimerRef = useRef<number | null>(null)
+  const compassRef = useRef<HTMLCanvasElement | null>(null)
+  const compassAnglesRef = useRef<HTMLSpanElement | null>(null)
+  const backdropImgRef = useRef<HTMLImageElement | null>(null)
+  const birthsRef = useRef<Map<string, { start: number; path: string }>>(new Map())
+  const deathsRef = useRef<Array<{ start: number; path: string; x: number; y: number; z: number }>>([])
+  const prevLayoutRef = useRef<GalaxyLayout | null>(null)
+  const initialBirthScheduledRef = useRef<Set<string>>(new Set())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const layout = useMemo(() => buildGalaxy(nodes, edges, cores, { ringTilt: ringTilt / 100 }), [nodes, edges, cores, ringTilt])
@@ -523,8 +552,27 @@ export function AtlasCosmosCanvas({
   }, [locale, nodes, recentKey])
 
   useEffect(() => {
+    const img = new Image()
+    img.src = spaceBackdropUrl
+    backdropImgRef.current = img
+    return () => {
+      if (backdropImgRef.current === img) {
+        backdropImgRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
+      // Clean view: O and Esc always restore the HUD, regardless of focus.
+      if (isHudRestoreKey(event, hudVisible)) {
+        event.preventDefault()
+        if (!event.repeat) {
+          setHudVisible(true)
+        }
+        return
+      }
       const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
       if (event.key === '/' && !typing) {
         event.preventDefault()
@@ -550,7 +598,52 @@ export function AtlasCosmosCanvas({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [exitToOverview])
+  }, [exitToOverview, hudVisible])
+
+  // Animate new/missing notes and the initial unseen new_paths set.
+  useEffect(() => {
+    const now = performance.now()
+    const prev = prevLayoutRef.current
+    const currentIds = new Set(layout.planets.map(planet => planet.node.id))
+    const scheduleBirth = (path: string, index: number, at = now): boolean => {
+      const planet = layout.planets.find(item => item.node.path === path)
+      if (!planet || birthsRef.current.has(planet.node.id)) {
+        return false
+      }
+      birthsRef.current.set(planet.node.id, { start: at + index * BIRTH_STAGGER_MS, path })
+      return true
+    }
+    if (prev) {
+      const prevIds = new Set(prev.planets.map(planet => planet.node.id))
+      const added = layout.planets.filter(planet => !prevIds.has(planet.node.id))
+      added.forEach((planet, index) => scheduleBirth(planet.node.path, index))
+      const removed = prev.planets.filter(planet => !currentIds.has(planet.node.id))
+      removed.forEach((planet, index) => {
+        if (!deathsRef.current.some(item => item.path === planet.node.path)) {
+          deathsRef.current.push({
+            start: now + index * DEATH_STAGGER_MS,
+            path: planet.node.path,
+            x: planet.x,
+            y: planet.y,
+            z: planet.z
+          })
+        }
+      })
+    } else if (birthPaths.length > 0) {
+      birthPaths.forEach((path, index) => {
+        if (!initialBirthScheduledRef.current.has(path) && scheduleBirth(path, index)) {
+          initialBirthScheduledRef.current.add(path)
+        }
+      })
+    }
+    // Initial unseen paths may arrive after the first graph snapshot.
+    birthPaths.forEach((path, index) => {
+      if (!initialBirthScheduledRef.current.has(path) && scheduleBirth(path, index)) {
+        initialBirthScheduledRef.current.add(path)
+      }
+    })
+    prevLayoutRef.current = layout
+  }, [layout, birthPaths])
 
   const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
@@ -652,6 +745,8 @@ export function AtlasCosmosCanvas({
       }
       const current = layoutRef.current
       const focusCore = focusedCoreRef.current
+      camera.camDist = cosmosCameraDistance(current.galaxyRadius)
+      const macroLod = galaxyMacroLod(camera.zoom)
       if (!tourRef.current) {
         const interacting = Boolean(
           dragRef.current ||
@@ -692,6 +787,17 @@ export function AtlasCosmosCanvas({
           ctx.fillStyle = '#050507'
           ctx.fillRect(0, 0, w, h)
         }
+        // Fallback backdrop: same 10% Milky Way texture when WebGL2 is unavailable.
+        const backdropImg = backdropImgRef.current
+        if (backdropImg && backdropImg.complete && backdropImg.naturalWidth > 0) {
+          ctx.save()
+          ctx.globalAlpha = 0.1
+          const scale = Math.max(w / backdropImg.naturalWidth, h / backdropImg.naturalHeight)
+          const dw = backdropImg.naturalWidth * scale
+          const dh = backdropImg.naturalHeight * scale
+          ctx.drawImage(backdropImg, (w - dw) / 2, (h - dh) / 2, dw, dh)
+          ctx.restore()
+        }
         // Fallback disk haze; source-over and capped to RGB(18,22,32).
         const origin = proj(0, 0, 0)
         const diskPx = current.maxExtent * camera.base * camera.zoom * origin.scale * 0.94
@@ -723,7 +829,8 @@ export function AtlasCosmosCanvas({
           density: starDensityRef.current,
           rim: rimRef.current / 100,
           reducedMotion: reducedRef.current,
-          zoomFade: galaxyZoomFade(camera.zoom)
+          zoomFade: galaxyZoomFade(camera.zoom),
+          macroLod
         })
       } else {
         // Canvas 2D fallback for environments without WebGL2.
@@ -771,7 +878,8 @@ export function AtlasCosmosCanvas({
       }
 
       // Thin local orbits: whisper-thin 3D-tilted guide rings controlled by Link Lines.
-      const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current)
+      // Macro LOD fades them out as the galaxy shrinks into a distant spiral.
+      const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.92)
       if (showOrbitsRef.current && orbitBase > 0.0005) {
         ctx.save()
         for (const system of current.systems) {
@@ -1020,7 +1128,7 @@ export function AtlasCosmosCanvas({
           return
         }
         // Soft halo and readable alpha, source-over to avoid additive blobs.
-        const safeRadius = Math.max(1, Math.min(radius, 16))
+        const safeRadius = Math.max(1, Math.min(radius, 96))
         ctx.save()
         ctx.globalCompositeOperation = 'source-over'
         ctx.globalAlpha = clamp(alpha * glowScale, 0, 0.42)
@@ -1065,6 +1173,27 @@ export function AtlasCosmosCanvas({
       // Suns: MAIN CORE is the galactic hub — a compact warm heart with a dark
       // gold accretion ring, a 1.4× geodesic sphere and a slow counter-rotating
       // astrolabe ring with delicate arcs. Sub-cores stay simple smooth spheres.
+      if (!hideSunsRef.current && macroLod > 0.01) {
+        // Macro LOD: each local system merges into one soft spectral cluster glow.
+        for (const view of sunViews) {
+          const { system, point, radius, dim } = view
+          const haloRadius = Math.max(radius * 3.4, system.extent * camera.base * camera.zoom * point.scale * 0.95)
+          if (haloRadius <= 1) {
+            continue
+          }
+          const cluster = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, haloRadius)
+          cluster.addColorStop(0, rgba(system.tint, 0.22 * macroLod * dim))
+          cluster.addColorStop(0.35, rgba(system.tint, 0.11 * macroLod * dim))
+          cluster.addColorStop(1, rgba(system.tint, 0))
+          ctx.save()
+          ctx.globalCompositeOperation = 'source-over'
+          ctx.fillStyle = cluster
+          ctx.beginPath()
+          ctx.arc(point.x, point.y, haloRadius, 0, TAU)
+          ctx.fill()
+          ctx.restore()
+        }
+      }
       if (!hideSunsRef.current) {
         for (const view of sunViews) {
           const { system, point, radius, dim } = view
@@ -1255,6 +1384,21 @@ export function AtlasCosmosCanvas({
       for (const view of planetViews) {
         const { planet, point, depthNorm, alpha, coreRadius, isFocus, isSelected, searchMatch, guided } = view
         const system = current.systems.find(item => item.slug === planet.systemSlug)
+        const birth = birthsRef.current.get(planet.node.id)
+        let birthAlpha = 1
+        let birthScale = 1
+        if (birth) {
+          if (now < birth.start) {
+            continue
+          }
+          const phase = birthPhase(now - birth.start, reducedRef.current)
+          if (phase.active) {
+            birthAlpha = phase.starAlpha
+            birthScale = phase.starScale
+          }
+        }
+        const drawCore = coreRadius * birthScale
+        const macroFade = 1 - macroLod * 0.62
         // Short readable radial halo (7–13 px, alpha 0.22–0.42 after glow slider).
         const haloRadius = planet.meteor
           ? 3.2
@@ -1264,16 +1408,16 @@ export function AtlasCosmosCanvas({
           system?.cool ? sprites?.cool : sprites?.warm,
           point.x,
           point.y,
-          haloRadius,
-          haloAlpha * (isSelected || isFocus ? 1.08 : 1) * (guided ? 1.08 : 1)
+          haloRadius * (0.5 + 0.5 * birthScale),
+          haloAlpha * birthAlpha * macroFade * (isSelected || isFocus ? 1.08 : 1) * (guided ? 1.08 : 1)
         )
         const bodyColor =
           isSelected ? '#ffe0a0' : planet.brightness >= 0.75 ? BRIGHT_CORE : system?.cool ? BODY_COOL : BODY_WARM
         ctx.save()
-        ctx.globalAlpha = clamp(alpha, 0, 1)
+        ctx.globalAlpha = clamp(alpha * birthAlpha * macroFade, 0, 1)
         if (planet.meteor) {
           // Stone-ash angular shard for belt notes with degree === 0.
-          const shard = coreRadius + 1.9
+          const shard = drawCore + 1.9
           ctx.translate(point.x, point.y)
           ctx.rotate(planet.angle + meteorDrift)
           ctx.fillStyle = '#9b9890'
@@ -1292,13 +1436,13 @@ export function AtlasCosmosCanvas({
         } else {
           ctx.fillStyle = bodyColor
           ctx.beginPath()
-          ctx.arc(point.x, point.y, coreRadius, 0, TAU)
+          ctx.arc(point.x, point.y, drawCore, 0, TAU)
           ctx.fill()
           const sparkRadius =
             planet.brightness >= 0.75 || isSelected
-              ? Math.max(2.28, coreRadius * 0.72)
+              ? Math.max(2.28, drawCore * 0.72)
               : planet.brightness >= 0.55
-                ? Math.max(1.55, coreRadius * 0.43)
+                ? Math.max(1.55, drawCore * 0.43)
                 : 0
           if (sparkRadius > 0) {
             // Tiny white spark in bright/mid hubs; clipped pixels stay punctual, not blobby.
@@ -1338,6 +1482,172 @@ export function AtlasCosmosCanvas({
         pushedHits.push({ kind: 'planet', node: planet.node, x: point.x, y: point.y, radius: Math.max(7, coreRadius + 6) })
       }
       hitsRef.current = pushedHits
+
+      // Birth (mini-nova) and death (collapse + comet shards) star animations.
+      if (!reducedRef.current) {
+        for (const [nodeId, life] of Array.from(birthsRef.current.entries())) {
+          const elapsed = now - life.start
+          const planet = current.planetByNodeId.get(nodeId)
+          if (elapsed >= BIRTH_DURATION_MS || !planet) {
+            if (elapsed >= BIRTH_DURATION_MS) {
+              birthsRef.current.delete(nodeId)
+            }
+            continue
+          }
+          if (elapsed < 0) {
+            continue
+          }
+          const phase = birthPhase(elapsed, false)
+          const point = proj(planet.x, planet.y, planet.z)
+          const system = current.systems.find(item => item.slug === planet.systemSlug)
+          const tint = system?.tint ?? '#ffe0a0'
+          ctx.save()
+          const burstRadius = 6 + 24 * phase.progress
+          if (phase.flash > 0.01) {
+            const flash = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, burstRadius)
+            flash.addColorStop(0, `rgba(255, 248, 228, ${0.85 * phase.flash})`)
+            flash.addColorStop(0.35, rgba(tint, 0.5 * phase.flash))
+            flash.addColorStop(1, rgba(tint, 0))
+            ctx.fillStyle = flash
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, burstRadius, 0, TAU)
+            ctx.fill()
+          }
+          if (phase.ring > 0.01) {
+            ctx.strokeStyle = rgba(tint, 0.62 * phase.ring)
+            ctx.lineWidth = 0.9
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, 5 + 26 * phase.progress, 0, TAU)
+            ctx.stroke()
+          }
+          if (phase.sparks > 0.01) {
+            const count = 12
+            for (let index = 0; index < count; index += 1) {
+              const angle = (index / count) * TAU + hashStringRuntime(`${nodeId}:b:${index}`) * 0.6
+              const speed = 10 + hashStringRuntime(`${nodeId}:s:${index}`) * 16
+              const dist = 3 + speed * phase.progress
+              const sx = point.x + Math.cos(angle) * dist
+              const sy = point.y + Math.sin(angle) * dist * 0.72
+              ctx.fillStyle = rgba(index % 3 === 0 ? '#fff3d6' : tint, 0.72 * phase.sparks)
+              ctx.beginPath()
+              ctx.arc(sx, sy, 0.8 + (index % 2) * 0.5, 0, TAU)
+              ctx.fill()
+            }
+          }
+          if (phase.progress < 0.82) {
+            const rayAlpha = (1 - phase.progress / 0.82) * 0.6
+            for (const neighborId of Array.from(current.adjacency.get(nodeId) ?? []).slice(0, 5)) {
+              const other = current.planetByNodeId.get(neighborId)
+              if (other) {
+                const tx2 = proj(other.x, other.y, other.z)
+                ctx.strokeStyle = rgba(tint, rayAlpha)
+                ctx.lineWidth = 0.65
+                ctx.beginPath()
+                ctx.moveTo(point.x, point.y)
+                ctx.lineTo(tx2.x, tx2.y)
+                ctx.stroke()
+                continue
+              }
+              const neighborSystem = current.systems.find(item => item.slug === current.systemByNodeId.get(neighborId))
+              if (!neighborSystem) {
+                continue
+              }
+              const ts = proj(neighborSystem.x, neighborSystem.y, neighborSystem.z)
+              ctx.strokeStyle = rgba(tint, rayAlpha)
+              ctx.lineWidth = 0.65
+              ctx.beginPath()
+              ctx.moveTo(point.x, point.y)
+              ctx.lineTo(ts.x, ts.y)
+              ctx.stroke()
+            }
+          }
+          ctx.restore()
+        }
+        for (let index = deathsRef.current.length - 1; index >= 0; index -= 1) {
+          const death = deathsRef.current[index]!
+          const elapsed = now - death.start
+          if (elapsed >= DEATH_DURATION_MS) {
+            deathsRef.current.splice(index, 1)
+            continue
+          }
+          if (elapsed < 0) {
+            continue
+          }
+          const phase = deathPhase(elapsed, false)
+          const point = proj(death.x, death.y, death.z)
+          ctx.save()
+          if (phase.collapse > 0.01) {
+            ctx.strokeStyle = `rgba(239, 224, 176, ${0.7 * phase.collapse})`
+            ctx.lineWidth = 1.1
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, 12 * phase.collapse + 1, 0, TAU)
+            ctx.stroke()
+          }
+          if (phase.burst > 0.01) {
+            const burst = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, 20)
+            burst.addColorStop(0, `rgba(255, 244, 220, ${0.7 * phase.burst})`)
+            burst.addColorStop(0.5, `rgba(239, 224, 176, ${0.32 * phase.burst})`)
+            burst.addColorStop(1, 'rgba(239, 224, 176, 0)')
+            ctx.fillStyle = burst
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, 20, 0, TAU)
+            ctx.fill()
+            const count = 14
+            for (let spark = 0; spark < count; spark += 1) {
+              const angle = (spark / count) * TAU + hashStringRuntime(`${death.path}:d:${spark}`) * 0.7
+              const dist = 3 + (18 + hashStringRuntime(`${death.path}:v:${spark}`) * 22) * phase.progress
+              ctx.fillStyle = `rgba(255, 224, 176, ${0.7 * phase.burst})`
+              ctx.beginPath()
+              ctx.arc(point.x + Math.cos(angle) * dist, point.y + Math.sin(angle) * dist * 0.75, 0.9, 0, TAU)
+              ctx.fill()
+            }
+          }
+          if (phase.shards > 0.01) {
+            // 1-2 short comet fragments fly outward from the collapsing star.
+            for (let shard = 0; shard < 2; shard += 1) {
+              const angle = hashStringRuntime(`${death.path}:sh:${shard}`) * TAU
+              const dist = 6 + (40 + shard * 16) * phase.progress
+              const hx = point.x + Math.cos(angle) * dist
+              const hy = point.y + Math.sin(angle) * dist * 0.65
+              const tail = 7 + 7 * phase.shards
+              const grad = ctx.createLinearGradient(hx, hy, hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.65)
+              grad.addColorStop(0, `rgba(255, 238, 208, ${0.8 * phase.shards})`)
+              grad.addColorStop(1, 'rgba(160, 178, 204, 0)')
+              ctx.strokeStyle = grad
+              ctx.lineWidth = 1.2
+              ctx.beginPath()
+              ctx.moveTo(hx, hy)
+              ctx.lineTo(hx - Math.cos(angle) * tail, hy - Math.sin(angle) * tail * 0.65)
+              ctx.stroke()
+            }
+          }
+          ctx.restore()
+        }
+      } else {
+        // Reduced motion: simply expire queues; birth fade is already applied per star.
+        for (const [nodeId, life] of Array.from(birthsRef.current.entries())) {
+          if (now - life.start >= BIRTH_DURATION_MS) {
+            birthsRef.current.delete(nodeId)
+          }
+        }
+        for (let index = deathsRef.current.length - 1; index >= 0; index -= 1) {
+          const death = deathsRef.current[index]!
+          if (now - death.start >= DEATH_DURATION_MS) {
+            deathsRef.current.splice(index, 1)
+            continue
+          }
+          if (now >= death.start) {
+            const point = proj(death.x, death.y, death.z)
+            const phase = deathPhase(now - death.start, true)
+            ctx.save()
+            ctx.fillStyle = `rgba(239, 224, 176, ${0.28 * (1 - phase.progress)})`
+            ctx.beginPath()
+            ctx.arc(point.x, point.y, 3 + 6 * phase.progress, 0, TAU)
+            ctx.fill()
+            ctx.restore()
+          }
+        }
+      }
 
       // Dynamic labels: only hovered star + nearest neighbours, selected star,
       // deep zoom inside one system, and sun names above.
@@ -1401,6 +1711,14 @@ export function AtlasCosmosCanvas({
       }
       ctx.restore()
 
+      // 3D astrolabe compass: live camera quaternion + orientation readout.
+      if (compassRef.current) {
+        drawCompassCanvas(compassRef.current, camera.quat)
+      }
+      if (compassAnglesRef.current) {
+        const orientation = cosmosOrientationDegrees(camera.quat)
+        compassAnglesRef.current.textContent = `X ${Math.round(orientation.elevation)}° · Y ${Math.round(orientation.azimuth)}° · Z ${Math.round(orientation.roll)}°`
+      }
     }
 
     raf = window.requestAnimationFrame(draw)
@@ -1557,7 +1875,18 @@ export function AtlasCosmosCanvas({
   }
 
   return (
-    <div className='atlas-graph atlas-cosmos' data-slot='atlas-cosmos' data-focused-core={focusedCore ?? ''}>
+    <div
+      className='atlas-graph atlas-cosmos'
+      data-focused-core={focusedCore ?? ''}
+      data-slot='atlas-cosmos'
+      onPointerMove={() => {
+        setHudWake(true)
+        if (hudWakeTimerRef.current) {
+          window.clearTimeout(hudWakeTimerRef.current)
+        }
+        hudWakeTimerRef.current = window.setTimeout(() => setHudWake(false), 1400)
+      }}
+    >
       <div className='atlas-graph-stage' data-slot='atlas-graph-stage' onKeyDown={handleKeyDown} ref={wrapRef} tabIndex={0}>
         <canvas
           aria-label={copy.graphLabel}
@@ -1630,12 +1959,119 @@ export function AtlasCosmosCanvas({
           tour={tour}
         />
       ) : (
-        <button className='atlas-hud-restore' onClick={() => setHudVisible(true)} title='O' type='button'>
-          ◦
+        <button
+          className={cn('atlas-hud-restore', hudWake && 'is-awake')}
+          onClick={() => setHudVisible(true)}
+          title='Показать интерфейс (O)'
+          type='button'
+        >
+          Показать интерфейс (O)
         </button>
       )}
+      {hudVisible ? (
+        <Tip label='Пространственный компас · двойной клик — центр' side='top'>
+          <button
+            aria-label='Пространственный компас'
+            className='atlas-compass'
+            data-slot='atlas-compass'
+            onDoubleClick={exitToOverview}
+            type='button'
+          >
+            <canvas className='atlas-compass-canvas' height={78} ref={compassRef} width={78} />
+            <span className='atlas-compass-angles' ref={compassAnglesRef}>
+              X 67° · Y -20° · Z 0°
+            </span>
+          </button>
+        </Tip>
+      ) : null}
     </div>
   )
+}
+
+function drawCompassCanvas(canvas: HTMLCanvasElement, quat: Quat): void {
+  const size = 78
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  const pixel = Math.round(size * dpr)
+  if (canvas.width !== pixel || canvas.height !== pixel) {
+    canvas.width = pixel
+    canvas.height = pixel
+  }
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    return
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, size, size)
+  const cx = size / 2
+  const cy = size / 2
+  const brass = '#efe0b0'
+  const silver = '#7ea8d4'
+  const orientation = cosmosOrientationDegrees(quat)
+  ctx.save()
+  // Brass astrolabe rings + cold silver inner ring.
+  ctx.lineWidth = 0.8
+  ctx.strokeStyle = 'rgba(239, 224, 176, 0.5)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, 35, 0, TAU)
+  ctx.stroke()
+  ctx.strokeStyle = 'rgba(126, 168, 212, 0.42)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, 29.5, 0, TAU)
+  ctx.stroke()
+  ctx.strokeStyle = 'rgba(239, 224, 176, 0.22)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, 21, 0, TAU)
+  ctx.stroke()
+  // Graduated rotating arcs / ticks driven by azimuth and elevation.
+  const az = (orientation.azimuth * Math.PI) / 180
+  const el = (orientation.elevation * Math.PI) / 180
+  for (let index = 0; index < 24; index += 1) {
+    const angle = az + (index / 24) * TAU
+    const major = index % 6 === 0
+    const inner = major ? 30 : 32.2
+    ctx.strokeStyle = major ? 'rgba(239, 224, 176, 0.55)' : 'rgba(126, 168, 212, 0.34)'
+    ctx.lineWidth = major ? 0.9 : 0.6
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner)
+    ctx.lineTo(cx + Math.cos(angle) * 35, cy + Math.sin(angle) * 35)
+    ctx.stroke()
+  }
+  ctx.strokeStyle = 'rgba(239, 224, 176, 0.5)'
+  ctx.lineWidth = 0.9
+  ctx.beginPath()
+  ctx.arc(cx, cy, 16.5, el - 0.7, el + 0.7)
+  ctx.stroke()
+  ctx.strokeStyle = 'rgba(126, 168, 212, 0.4)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, 13, az - 2.4, az + 0.6)
+  ctx.stroke()
+  // Three world axes projected from the live camera quaternion.
+  const axes = cosmosCompassAxes(quat)
+  const axisColors: Record<'X' | 'Y' | 'Z', string> = { X: brass, Y: silver, Z: '#d7c1ad' }
+  for (const axis of axes) {
+    const ox = cx + axis.x * 25
+    const oy = cy + axis.y * 25
+    const alpha = 0.45 + 0.5 * clamp((axis.depth + 1) / 2, 0, 1)
+    ctx.strokeStyle = rgba(axisColors[axis.axis], alpha)
+    ctx.lineWidth = 1.05
+    ctx.beginPath()
+    ctx.moveTo(cx, cy)
+    ctx.lineTo(ox, oy)
+    ctx.stroke()
+    ctx.fillStyle = rgba(axisColors[axis.axis], alpha)
+    ctx.beginPath()
+    ctx.arc(ox, oy, 1.5, 0, TAU)
+    ctx.fill()
+    ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(axis.axis, cx + axis.x * 31, cy + axis.y * 31)
+  }
+  ctx.fillStyle = 'rgba(237, 234, 226, 0.85)'
+  ctx.beginPath()
+  ctx.arc(cx, cy, 1.4, 0, TAU)
+  ctx.fill()
+  ctx.restore()
 }
 
 function depthNormAlpha(depthNorm: number): number {

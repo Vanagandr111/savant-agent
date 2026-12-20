@@ -153,7 +153,10 @@ describe('spectral classification', () => {
     }
     const layout = buildGalaxy(nodes, [], cores)
     for (const system of layout.systems.filter(item => !item.isMain)) {
-      expect(system.extent / layout.galaxyRadius).toBeLessThan(0.1)
+      const ratio = system.extent / layout.galaxyRadius
+      expect(ratio).toBeLessThan(0.1)
+      // Even the largest local system covers < 5% of the disk area.
+      expect(ratio * ratio).toBeLessThan(0.05)
     }
   })
 })

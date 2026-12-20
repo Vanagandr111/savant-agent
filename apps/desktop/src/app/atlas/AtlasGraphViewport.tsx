@@ -19,6 +19,7 @@ export interface AtlasGraphViewportProps {
   graph: AtlasGraph | null
   selectedPath: string | null
   explorerCollapsed?: boolean
+  birthPaths?: string[]
   guideFocus?: { type: 'node' | 'core' | 'none'; path: string; core: string } | null
   guideHighlights?: string[]
   onCleanViewChange?: (clean: boolean) => void
@@ -35,6 +36,7 @@ export function AtlasGraphViewport({
   graph,
   selectedPath,
   explorerCollapsed = false,
+  birthPaths = [],
   guideFocus,
   guideHighlights,
   onCleanViewChange,
@@ -107,6 +109,7 @@ export function AtlasGraphViewport({
   return (
     <div className='atlas-graph-viewport' data-slot='atlas-graph-viewport'>
       <AtlasCosmosCanvas
+        birthPaths={birthPaths}
         cores={cores}
         edges={edges}
         explorerCollapsed={explorerCollapsed}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildGalaxy, cosmosDefaultQuat, galaxyOverviewFrame, projectCosmosPoint } from './cosmos-model'
+import { buildGalaxy, cosmosCameraDistance, cosmosDefaultQuat, galaxyOverviewFrame, projectCosmosPoint } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
 function node(id: string, core: string, degree: number): GraphNode {
@@ -57,7 +57,17 @@ describe('galaxy overview framing', () => {
     const h = 827
     const quat = cosmosDefaultQuat()
     const frame = galaxyOverviewFrame(layout, w, h, quat)
-    const camera = { quat, zoom: 1, tx: 0, ty: 0, tz: 0, cx: frame.cx, cy: frame.cy, base: frame.base }
+    const camera = {
+      quat,
+      zoom: 1,
+      tx: 0,
+      ty: 0,
+      tz: 0,
+      cx: frame.cx,
+      cy: frame.cy,
+      base: frame.base,
+      camDist: cosmosCameraDistance(layout.galaxyRadius)
+    }
     const points = layout.systems.map(system => ({ slug: system.slug, ...projectCosmosPoint(system.x, system.y, system.z, camera) }))
     console.log('SYSTEMS', JSON.stringify(points.map(p => ({ slug: p.slug, x: Math.round(p.x), y: Math.round(p.y) }))))
     const allPoints = [...points, ...layout.planets.filter(p => !p.meteor).map(p => ({ ...projectCosmosPoint(p.x, p.y, p.z, camera), slug: p.node.id }))]
@@ -70,7 +80,8 @@ describe('galaxy overview framing', () => {
       expect(point.y).toBeGreaterThan(h * 0.08)
       expect(point.y).toBeLessThan(h * 0.92)
     }
-    expect(span / w).toBeGreaterThan(0.55)
+    // FOV is capped at 40° (full expanded disk in view), so the six cores span ~1/3 width.
+    expect(span / w).toBeGreaterThan(0.3)
     expect(span / w).toBeLessThan(0.92)
   })
 })

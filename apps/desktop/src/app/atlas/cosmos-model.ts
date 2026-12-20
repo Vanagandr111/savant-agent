@@ -296,6 +296,8 @@ export interface GalaxyCamera {
   cx: number
   cy: number
   base: number
+  /** Camera distance from target; Q(galaxyRadius*2.6) on the galaxy view. */
+  camDist?: number
 }
 
 export interface GalaxyCameraTarget {
@@ -323,6 +325,13 @@ export interface GeodesicMesh {
 export const COSMOS_MIN_ZOOM = 0.22
 export const COSMOS_MAX_ZOOM = 5.8
 export const COSMOS_FOCAL = 11.5
+/** Camera distance is proportional to galaxyRadius: rigid orbit, no near-plane blowups. */
+export const COSMOS_CAM_DISTANCE_FACTOR = 2.6
+/** Comfortable tele/standard vertical field of view for the galaxy overview. */
+export const COSMOS_VERTICAL_FOV = (40 * Math.PI) / 180
+export function cosmosCameraDistance(galaxyRadius: number): number {
+  return Math.max(COSMOS_FOCAL, Math.max(0.001, galaxyRadius) * COSMOS_CAM_DISTANCE_FACTOR)
+}
 /** Disk spacing factor relative to local system extents; effective galaxyRadius is ~1.56× previous. */
 export const GALAXY_SPREAD = 3.2
 /** Local solar-system scale: 2.01× more compact than the previous 1.85. */
@@ -997,11 +1006,12 @@ export function buildGalaxy(
 
 /** Fit the whole galaxy inside the canvas; camera target zoom is relative to this. */
 export function galaxyOverviewFrame(
-  layout: Pick<GalaxyLayout, 'systems' | 'planets' | 'maxExtent'>,
+  layout: Pick<GalaxyLayout, 'systems' | 'planets' | 'maxExtent' | 'galaxyRadius'>,
   width: number,
   height: number,
   quat: Quat
 ): { base: number; cx: number; cy: number } {
+  const camDist = cosmosCameraDistance(layout.galaxyRadius || layout.maxExtent * 1.55)
   const probe: GalaxyCamera = {
     quat,
     zoom: 1,
@@ -1010,7 +1020,8 @@ export function galaxyOverviewFrame(
     tz: 0,
     cx: 0,
     cy: 0,
-    base: 1
+    base: 1,
+    camDist
   }
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
@@ -1036,10 +1047,58 @@ export function galaxyOverviewFrame(
   }
   const spanX = Math.max(1, maxX - minX)
   const spanY = Math.max(1, maxY - minY)
-  const base = Math.min((width * 0.82) / spanX, (height * 0.82) / spanY)
+  const fitBase = Math.min((width * 0.82) / spanX, (height * 0.82) / spanY)
+  // Cap the scale so the effective vertical FOV stays ~40° instead of a telephoto crop.
+  const fovBase = height / (2 * Math.tan(COSMOS_VERTICAL_FOV / 2) * camDist)
+  const base = Math.min(fitBase, fovBase)
   const midX = (minX + maxX) / 2
   const midY = (minY + maxY) / 2
   return { base, cx: width * 0.5 - midX * base, cy: height * 0.5 - midY * base }
+}
+
+/** Effective vertical field of view in degrees for the current camera framing. */
+export function cosmosVerticalFovDegrees(camera: Pick<GalaxyCamera, 'base' | 'zoom' | 'camDist'>, height: number): number {
+  const camDist = camera.camDist && camera.camDist > 0 ? camera.camDist : COSMOS_FOCAL
+  const focalPx = Math.max(1, camera.base * camera.zoom * camDist)
+  return (2 * Math.atan(Math.max(1, height) / (2 * focalPx)) * 180) / Math.PI
+}
+
+/** Mono/LOD factor: 0 at zoom ≥0.75, 1 at zoom ≤0.22. */
+export function galaxyMacroLod(zoom: number): number {
+  if (zoom >= 0.75) {
+    return 0
+  }
+  if (zoom <= 0.22) {
+    return 1
+  }
+  const t = (0.75 - zoom) / (0.75 - 0.22)
+  return t * t * (3 - 2 * t)
+}
+
+/** Camera orientation angles for the astrolabe compass readout. */
+export function cosmosOrientationDegrees(quat: Quat): { elevation: number; azimuth: number; roll: number } {
+  const basis = quatBasis(quat)
+  const backward = basis.backward
+  const elevation = (Math.asin(clamp(backward.y, -1, 1)) * 180) / Math.PI
+  const azimuth = (Math.atan2(backward.x, backward.z) * 180) / Math.PI
+  const roll = (Math.atan2(basis.right.y, basis.up.y) * 180) / Math.PI
+  return { elevation, azimuth, roll }
+}
+
+/** Screen-space projection of world axes for the 3D astrolabe. */
+export function cosmosCompassAxes(quat: Quat): Array<{ axis: 'X' | 'Y' | 'Z'; x: number; y: number; depth: number }> {
+  const basis = quatBasis(quat)
+  const axes: Array<{ axis: 'X' | 'Y' | 'Z'; vector: Vec3 }> = [
+    { axis: 'X', vector: { x: 1, y: 0, z: 0 } },
+    { axis: 'Y', vector: { x: 0, y: 1, z: 0 } },
+    { axis: 'Z', vector: { x: 0, y: 0, z: 1 } }
+  ]
+  return axes.map(({ axis, vector }) => ({
+    axis,
+    x: vector.x * basis.right.x + vector.y * basis.right.y + vector.z * basis.right.z,
+    y: -(vector.x * basis.up.x + vector.y * basis.up.y + vector.z * basis.up.z),
+    depth: vector.x * basis.backward.x + vector.y * basis.backward.y + vector.z * basis.backward.z
+  }))
 }
 
 /** Spiral plane haze fades out between 1.15× and 2.4× overview zoom. */
@@ -1070,9 +1129,16 @@ export function doubleClickCameraTarget(
   return cameraTargetForSystem(layout, hit.slug, width, height)
 }
 
-export function galaxyBaseScale(layout: Pick<GalaxyLayout, 'maxExtent'>, width: number, height: number): number {
-  const extent = Math.max(2.8, layout.maxExtent)
-  return Math.min((width * 0.82) / (extent * 1.45), (height * 0.82) / (extent * 1.0))
+export function galaxyBaseScale(
+  layout: Pick<GalaxyLayout, 'maxExtent'> & { galaxyRadius?: number },
+  width: number,
+  height: number
+): number {
+  const radius = layout.galaxyRadius || Math.max(2.8, layout.maxExtent) * 1.55
+  const camDist = cosmosCameraDistance(radius)
+  const fovBase = height / (2 * Math.tan(COSMOS_VERTICAL_FOV / 2) * camDist)
+  const fitBase = Math.min((width * 0.82) / (Math.max(2.8, layout.maxExtent) * 2.2), height * 0.82)
+  return Math.min(fitBase, fovBase)
 }
 
 export function cameraTargetForOverview(): GalaxyCameraTarget {
@@ -1080,7 +1146,7 @@ export function cameraTargetForOverview(): GalaxyCameraTarget {
 }
 
 export function cameraTargetForSystem(
-  layout: Pick<GalaxyLayout, 'systems' | 'maxExtent'>,
+  layout: Pick<GalaxyLayout, 'systems' | 'maxExtent'> & { galaxyRadius?: number },
   slug: string | null | undefined,
   width: number,
   height: number
@@ -1099,7 +1165,7 @@ export function cameraTargetForSystem(
 }
 
 export function cameraTargetForNode(
-  layout: Pick<GalaxyLayout, 'systems' | 'maxExtent' | 'planetByNodeId' | 'systemByNodeId'>,
+  layout: Pick<GalaxyLayout, 'systems' | 'maxExtent' | 'planetByNodeId' | 'systemByNodeId'> & { galaxyRadius?: number },
   nodeId: string,
   width: number,
   height: number
@@ -1174,7 +1240,7 @@ export interface CosmosCameraRig {
  */
 export function cosmosCameraRig(camera: GalaxyCamera): CosmosCameraRig {
   const basis = quatBasis(camera.quat)
-  const focal = COSMOS_FOCAL
+  const focal = camera.camDist && camera.camDist > 0 ? camera.camDist : COSMOS_FOCAL
   return {
     position: {
       x: camera.tx - basis.forward.x * focal,
@@ -1208,7 +1274,8 @@ export function projectCosmosPoint(x: number, y: number, z: number, camera: Gala
   const xr = rx * rig.right.x + ry * rig.right.y + rz * rig.right.z
   const yr = rx * rig.up.x + ry * rig.up.y + rz * rig.up.z
   const depth = -(rx * rig.forward.x + ry * rig.forward.y + rz * rig.forward.z)
-  const persp = COSMOS_FOCAL / Math.max(2.5, COSMOS_FOCAL - depth)
+  // rig.focal is the real camera distance (camDist), shared with WebGL.
+  const persp = rig.focal / Math.max(2.5, rig.focal - depth)
   const scale = camera.base * camera.zoom * persp
   return {
     x: camera.cx + xr * scale,
