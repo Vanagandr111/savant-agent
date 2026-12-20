@@ -408,8 +408,11 @@ const TAU = Math.PI * 2
 const MAX_POINTS_PER_RING_MAIN = 12
 const MAX_POINTS_PER_RING_SUB = 26
 const DUST_TOTAL = 2100
-export const GALAXY_ARM_COUNT = 3
-export const GALAXY_ARM_TWIST = 0.55
+export const GALAXY_ARM_COUNT = 5
+/** Phase coefficient shared with GALAXY_VOLUME_FRAGMENT: arm angle = (TWIST/COUNT) * ln(r/R + 0.085). */
+export const GALAXY_ARM_TWIST = 9.4
+export const GALAXY_SPUR_COUNT = 6
+export const GALAXY_SPUR_TWIST = 6.8
 
 export function hashString(value: string): number {
   let h = 2166136261
@@ -957,18 +960,32 @@ export function buildGalaxy(
     const inArm = rand() < 0.85
     let radius: number
     let angle: number
+    let armFactor = 1
+    const logRadius = (value: number) =>
+      Math.log(value / Math.max(1, diskRadius) + 0.085)
     if (inArm) {
       radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.8)
       const arm = Math.floor(rand() * GALAXY_ARM_COUNT)
-      const width = 0.16 + 0.07 * (radius / Math.max(1, diskRadius))
-      // Match the volume shader's log-spiral arms so every dust star sits on a filament.
+      const width = 0.14 + 0.06 * (radius / Math.max(1, diskRadius))
+      const asymmetry = 0.68 + 0.32 * (0.5 + 0.5 * Math.cos(arm * 2.4 + 0.6))
+      // Match the volume shader's five log-spiral arms so dust stars sit on filaments.
       angle =
         (arm / GALAXY_ARM_COUNT) * TAU +
-        1.733 * Math.log(radius / Math.max(1, diskRadius) + 0.085) +
+        (GALAXY_ARM_TWIST / GALAXY_ARM_COUNT) * logRadius(radius) +
         gaussian(rand) * width
+      armFactor = 0.72 + 0.28 * asymmetry
+    } else if (rand() < 0.4) {
+      radius = minRadius + (diskRadius - minRadius) * Math.pow(rand(), 0.8)
+      const spur = Math.floor(rand() * GALAXY_SPUR_COUNT)
+      angle =
+        (spur / GALAXY_SPUR_COUNT) * TAU +
+        (GALAXY_SPUR_TWIST / GALAXY_SPUR_COUNT) * logRadius(radius) +
+        gaussian(rand) * 0.14
+      armFactor = 0.55
     } else {
       radius = minRadius + (diskRadius - minRadius) * Math.sqrt(rand())
       angle = rand() * TAU + gaussian(rand) * 0.25
+      armFactor = 0.7
     }
     radius *= 1 + gaussian(rand) * 0.07
     const x = Math.cos(angle) * radius
@@ -977,7 +994,7 @@ export function buildGalaxy(
     const y = gaussian(rand) * (0.12 + radius * 0.09)
     const tone = rand()
     const baseAlpha = tone < 0.75 ? 0.28 + rand() * 0.2 : tone < 0.95 ? 0.52 + rand() * 0.14 : 0.75 + rand() * 0.1
-    const alpha = inArm ? baseAlpha : baseAlpha * 0.7
+    const alpha = baseAlpha * armFactor
     const size = tone < 0.75 ? 0.6 + rand() * 0.5 : tone < 0.95 ? 0.8 + rand() * 0.45 : 0.95 + rand() * 0.45
     dust.push({
       x,
