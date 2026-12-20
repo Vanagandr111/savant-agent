@@ -1190,21 +1190,36 @@ export function AtlasCosmosCanvas({
         const armRadius = current.galaxyRadius * 0.74
         const sampleScale = camera.base * camera.zoom
         const arms = 3
-        const blobs = 20
+        const blobs = 22
         for (let arm = 0; arm < arms; arm += 1) {
           const sprite = arm % 2 === 0 ? sprites?.warm : sprites?.cool
+          const stroke = arm % 2 === 0 ? '239, 224, 176' : '150, 178, 214'
+          ctx.save()
+          ctx.beginPath()
+          for (let lineStep = 0; lineStep <= 48; lineStep += 1) {
+            const t = lineStep / 48
+            const radius = armRadius * (0.1 + 0.92 * t)
+            const angle = (arm / arms) * TAU + 0.5 + 2.35 * Math.log(1 + 2.6 * t)
+            const point = proj(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
+            if (lineStep === 0) ctx.moveTo(point.x, point.y)
+            else ctx.lineTo(point.x, point.y)
+          }
+          ctx.strokeStyle = `rgba(${stroke}, ${0.3 * macroLod})`
+          ctx.lineWidth = 1.15
+          ctx.stroke()
+          ctx.restore()
           for (let step = 0; step < blobs; step += 1) {
             const t = step / (blobs - 1)
             const radius = armRadius * (0.1 + 0.92 * t)
             const angle = (arm / arms) * TAU + 0.5 + 2.35 * Math.log(1 + 2.6 * t)
             const point = proj(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
-            const blobRadius = Math.max(5, armRadius * 0.15 * sampleScale * point.scale * (0.72 + 0.38 * t))
+            const blobRadius = Math.max(7, armRadius * 0.22 * sampleScale * point.scale * (0.8 + 0.4 * t))
             drawGlow(
               sprite,
               point.x,
               point.y,
               blobRadius,
-              macroLod * (0.2 - 0.07 * t) * glowScale
+              macroLod * (0.55 - 0.24 * t)
             )
           }
         }
