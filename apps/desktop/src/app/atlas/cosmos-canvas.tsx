@@ -902,7 +902,7 @@ export function AtlasCosmosCanvas({
       // Local orbits are drawn from each note's real 3D orbital radius, so every
       // planet travels exactly along its own visible ring. Macro LOD fades them.
       const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.98)
-      if (showOrbitsRef.current && orbitBase > 0.0005) {
+      if (showOrbitsRef.current && macroLod < 0.75) {
         ctx.save()
         const camDistOrbit = camera.camDist ?? COSMOS_FOCAL
         const orbitSegments = camera.zoom > 3 ? 128 : 88
@@ -952,11 +952,13 @@ export function AtlasCosmosCanvas({
             if (!broken) {
               ctx.closePath()
             }
+            const orbitAlpha = (isFocused ? 0.3 : 0.16) * dim * (0.45 + 0.55 * orbitBase / 0.024)
+            const orbitHot = planet.node.id === focusNodeId || planet.node.id === selectedIdRef.current
             ctx.strokeStyle = rgba(
               system.isMain ? WARM : system.tint,
-              orbitBase * 0.72 * dim * (isFocused ? 1.45 : 1)
+              (orbitHot ? orbitAlpha * 1.35 : orbitAlpha) * (1 - macroLod * 0.85)
             )
-            ctx.lineWidth = 0.55
+            ctx.lineWidth = isFocused ? 0.7 : 0.6
             ctx.stroke()
           }
         }
