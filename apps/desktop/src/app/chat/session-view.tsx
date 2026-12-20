@@ -2,6 +2,12 @@ import { computed, type ReadableAtom } from 'nanostores'
 import { createContext, useContext } from 'react'
 
 import type { ClientSessionState } from '@/app/types'
+import {
+  DEFAULT_VISION_MODE,
+  EMPTY_GENERATION,
+  type GenerationOverrides,
+  type VisionMode
+} from '@/lib/chat-generation'
 import type { ChatMessage } from '@/lib/chat-messages'
 import {
   $activeSessionId,
@@ -9,11 +15,13 @@ import {
   $busy,
   $currentCwd,
   $currentFastMode,
+  $currentGeneration,
   $currentModel,
   $currentProvider,
   $currentReasoningEffort,
   $currentReasoningEffortWire,
   $currentServiceTier,
+  $currentVisionMode,
   $messages,
   $selectedStoredSessionId,
   $turnStartedAt
@@ -71,6 +79,10 @@ export interface SessionView {
   $reasoningEffortPending: ReadableAtom<boolean>
   /** Gateway-reported level the route sends for `$reasoningEffort` ('' = unknown). */
   $reasoningEffortWire: ReadableAtom<string>
+  /** Dynamic generation overrides mirrored from session.info (Brain tab). */
+  $generation?: ReadableAtom<GenerationOverrides>
+  /** Effective eyes mode mirrored from session.info (Eyes tab). */
+  $visionMode?: ReadableAtom<VisionMode>
 }
 
 /** The active session's own slice, or `undefined` while it's a draft. */
@@ -135,6 +147,8 @@ export const PRIMARY_SESSION_VIEW: SessionView = {
   $reasoningEffort: primaryField<string>(state => state.reasoningEffort, $currentReasoningEffort),
   $reasoningEffortPending: $primaryReasoningEffortPending,
   $reasoningEffortWire: primaryField<string>(state => state.reasoningEffortWire ?? '', $currentReasoningEffortWire),
+  $generation: primaryField<GenerationOverrides>(state => state.generation ?? EMPTY_GENERATION, $currentGeneration),
+  $visionMode: primaryField<VisionMode>(state => state.visionMode ?? DEFAULT_VISION_MODE, $currentVisionMode),
   $runtimeId: $activeSessionId,
   $storedId: $selectedStoredSessionId,
   $transcriptStoredId: computed($primaryState, state => state?.storedSessionId ?? null),

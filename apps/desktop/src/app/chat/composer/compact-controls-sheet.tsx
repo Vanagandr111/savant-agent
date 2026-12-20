@@ -27,6 +27,7 @@ import { $signUpRequired } from '@/store/visitor-access'
 
 import { useComposerCodingRow } from './coding-status'
 import { useComposerModelPillLabel } from './contrib'
+import { BrainEyeMenu } from './brain-eye-menu'
 import { GHOST_ICON_BTN } from './control-classes'
 import { onComposerModelMenuRequest } from './focus'
 import { ModelPill } from './model-pill'
@@ -621,6 +622,16 @@ export function ComposerCompactControlsSheet({
               <ReasoningPill disabled={disabled} model={model} />
             </div>
           )}
+
+          <div
+            className="flex items-center justify-between gap-3 border-b border-(--ui-stroke-tertiary) py-1"
+            data-slot="composer-controls-row"
+          >
+            <span className="shrink-0 text-xs font-medium text-(--ui-text-secondary)">
+              {t.shell.brainEye.trigger}
+            </span>
+            <BrainEyeMenu disabled={disabled} />
+          </div>
 
           <div
             className="flex items-center justify-between gap-3 border-b border-(--ui-stroke-tertiary) py-1"

@@ -6,6 +6,12 @@ import { lastVisibleMessageIsUser } from '@/app/chat/thread-loading'
 import type { ContextSuggestion } from '@/app/types'
 import type { SavantConnection } from '@/global'
 import { browserFolderBasePath, readBrowserDefaultProjectDir } from '@/lib/browser-settings'
+import {
+  DEFAULT_VISION_MODE,
+  EMPTY_GENERATION,
+  type GenerationOverrides,
+  type VisionMode
+} from '@/lib/chat-generation'
 import type { ChatMessage } from '@/lib/chat-messages'
 import {
   activeConnectionScopeSuffix,
@@ -1434,6 +1440,19 @@ export const $currentProvider = atom(storedComposerString(COMPOSER_PROVIDER_KEY)
 export const $currentReasoningEffort = atom(storedString(COMPOSER_EFFORT_KEY) ?? '')
 export const $currentServiceTier = atom(storedString(COMPOSER_SERVICE_TIER_KEY) ?? '')
 export const $currentFastMode = atom(storedBoolean(COMPOSER_FAST_KEY, false))
+// Transient mirrors of the profile-wide generation overrides and effective
+// eyes mode. The gateway owns persistence (config.yaml) and reports both in
+// session.info; these atoms only let composer controls paint the live state.
+export const $currentGeneration = atom<GenerationOverrides>({ ...EMPTY_GENERATION })
+export const $currentVisionMode = atom<VisionMode>(DEFAULT_VISION_MODE)
+
+export const setCurrentGeneration = (next: Updater<GenerationOverrides>) => {
+  updateAtom($currentGeneration, next)
+}
+
+export const setCurrentVisionMode = (next: Updater<VisionMode>) => {
+  updateAtom($currentVisionMode, next)
+}
 // Effective approval-bypass state mirrored from the gateway (session.info).
 // Persistence lives in the backend config (approvals.mode), so this is a plain
 // reflection of the truth the gateway reports rather than its own store.

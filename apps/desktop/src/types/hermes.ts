@@ -972,6 +972,9 @@ export interface SessionRuntimeInfo {
   reasoning_effort?: string
   /** What the route actually sends for `reasoning_effort` (empty when unset; equal when verbatim). */
   reasoning_effort_wire?: string
+  /** Dynamic generation overrides echoed by session.info (Brain/Eyes popover). */
+  generation?: Record<string, unknown> | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
   running?: boolean
   service_tier?: string
   skills?: Record<string, string[]> | string[]

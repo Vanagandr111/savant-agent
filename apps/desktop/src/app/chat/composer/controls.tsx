@@ -17,6 +17,7 @@ import { $wakeWord, toggleWakeWord } from '@/store/wake-word'
 
 import { ComposerSignUpLink } from '../../discovery/sign-up-link'
 
+import { BrainEyeMenu } from './brain-eye-menu'
 import {
   type CompactControlsSheetState,
   ComposerCompactControlsSheet,
@@ -164,6 +165,7 @@ export function ComposerControls({
             <>
               <ModelPill compact={compactModelPill} disabled={disabled} model={state.model} />
               {compactModelPill ? null : <ReasoningPill disabled={disabled} model={state.model} />}
+              {compactModelPill ? null : <BrainEyeMenu disabled={disabled} />}
             </>
           )}
           {voiceControls}
@@ -352,6 +354,7 @@ export function ComposerModelRow({
         <>
           <ModelPill disabled={disabled} model={model} />
           <ReasoningPill disabled={disabled} model={model} />
+          <BrainEyeMenu disabled={disabled} />
         </>
       )}
     </div>

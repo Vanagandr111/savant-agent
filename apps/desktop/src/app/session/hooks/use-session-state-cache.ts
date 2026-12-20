@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
 
 import { PRIMARY_SESSION_VIEW } from '@/app/chat/session-view'
+import { DEFAULT_VISION_MODE, EMPTY_GENERATION, sameGeneration } from '@/lib/chat-generation'
 import type { ChatMessage } from '@/lib/chat-messages'
 import { preserveLocalAssistantErrors, reconcileLocalAssistantTimeline } from '@/lib/chat-messages'
 import { createClientSessionState } from '@/lib/chat-runtime'
@@ -11,22 +12,26 @@ import { adoptPendingRuntimeTabs, rekeyPreviewTabsSession } from '@/store/previe
 import {
   $activeSessionId,
   $currentFastMode,
+  $currentGeneration,
   $currentModel,
   $currentPersonality,
   $currentProvider,
   $currentReasoningEffort,
   $currentReasoningEffortWire,
   $currentServiceTier,
+  $currentVisionMode,
   $messages,
   $yoloActive,
   setActiveSessionStoredIdRotation,
   setCurrentFastMode,
+  setCurrentGeneration,
   setCurrentModelTransient,
   setCurrentPersonality,
   setCurrentProviderTransient,
   setCurrentReasoningEffort,
   setCurrentReasoningEffortWire,
   setCurrentServiceTier,
+  setCurrentVisionMode,
   setSessionStartedAt,
   setTurnStartedAt,
   setYoloActive
@@ -125,6 +130,18 @@ function syncRuntimeMetadataToView(state: ClientSessionState) {
 
   if ($currentReasoningEffortWire.get() !== reasoningEffortWire) {
     setCurrentReasoningEffortWire(reasoningEffortWire)
+  }
+
+  const generation = state.generation ?? EMPTY_GENERATION
+
+  if (!sameGeneration($currentGeneration.get(), generation)) {
+    setCurrentGeneration(generation)
+  }
+
+  const visionMode = state.visionMode ?? DEFAULT_VISION_MODE
+
+  if ($currentVisionMode.get() !== visionMode) {
+    setCurrentVisionMode(visionMode)
   }
 
   const serviceTier = state.serviceTier ?? ''

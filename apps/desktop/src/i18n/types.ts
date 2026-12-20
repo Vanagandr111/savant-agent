@@ -3758,6 +3758,40 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     windowControls: string
     paneControls: string
     appControls: string
+    brainEye: {
+      trigger: string
+      brainTab: string
+      eyesTab: string
+      auto: string
+      resetAll: string
+      resetParam: (label: string) => string
+      hintDefault: string
+      hintTopP: string
+      hintTemperature: string
+      hintPresence: string
+      hintFrequency: string
+      hintMaxTokens: string
+      paramTopP: string
+      paramTemperature: string
+      paramPresence: string
+      paramFrequency: string
+      maxTokens: string
+      brainFootnote: string
+      eyesMode: string
+      modeNative: string
+      modeAuxFast: string
+      modeAuxDetailed: string
+      eyesNativeHint: string
+      eyesAuxFastHint: string
+      eyesAuxDetailedHint: string
+      visionModel: string
+      visionModelAuto: string
+      visionModelNative: string
+      visionModelMain: (model: string) => string
+      visionModelsLoading: string
+      saveError: string
+      brainZonesLabel: string
+    }
     modelMenu: ModelMenuTranslations
     modelOptions: {
       noOptions: string

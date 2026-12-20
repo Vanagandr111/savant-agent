@@ -1,4 +1,10 @@
 import { type ChatMessage, chatMessageText, type GatewayEventPayload, textPart } from '@/lib/chat-messages'
+import {
+  EMPTY_GENERATION,
+  isVisionMode,
+  normalizeGeneration,
+  sameGeneration
+} from '@/lib/chat-generation'
 import { normalizePersonalityValue } from '@/lib/chat-runtime'
 import type { ErrorSurface } from '@/lib/error-surface'
 import { isTodoToolName } from '@/lib/todos'
@@ -19,6 +25,8 @@ export type SessionRuntimeStatePatch = Partial<
     | 'reasoningEffort'
     | 'reasoningEffortPending'
     | 'reasoningEffortWire'
+    | 'generation'
+    | 'visionMode'
     | 'revision'
     | 'serviceTier'
     | 'yolo'
@@ -131,6 +139,14 @@ export function sessionInfoStatePatch(payload: GatewayEventPayload | undefined):
     patch.reasoningEffortWire = payload.reasoning_effort_wire
   }
 
+  if (payload && payload.generation !== undefined) {
+    patch.generation = payload.generation === null ? { ...EMPTY_GENERATION } : normalizeGeneration(payload.generation)
+  }
+
+  if (isVisionMode(payload?.vision_mode)) {
+    patch.visionMode = payload.vision_mode
+  }
+
   if (typeof payload?.service_tier === 'string') {
     patch.serviceTier = payload.service_tier
   }
@@ -160,6 +176,7 @@ const SESSION_INFO_PATCH_KEYS = [
   'reasoningEffort',
   'reasoningEffortWire',
   'serviceTier',
+  'visionMode',
   'yolo'
 ] as const
 
@@ -168,6 +185,13 @@ function sessionInfoFieldsUnchanged(state: ClientSessionState, patch: SessionRun
     if (patch[key] !== undefined && patch[key] !== state[key]) {
       return false
     }
+  }
+
+  if (
+    patch.generation !== undefined &&
+    !sameGeneration(patch.generation, state.generation ?? EMPTY_GENERATION)
+  ) {
+    return false
   }
 
   return (

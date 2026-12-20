@@ -37,8 +37,10 @@ import {
   setCurrentModelTransient,
   setCurrentPersonality,
   setCurrentProviderTransient,
+  setCurrentGeneration,
   setCurrentReasoningEffort,
   setCurrentReasoningEffortWire,
+  setCurrentVisionMode,
   setCurrentServiceTier,
   setCurrentUsage,
   setMessagingSessions,
@@ -2068,6 +2070,7 @@ type SessionRuntimeStatePatch = Partial<
     | 'branch'
     | 'cwd'
     | 'fast'
+    | 'generation'
     | 'model'
     | 'modelRevision'
     | 'personality'
@@ -2078,6 +2081,7 @@ type SessionRuntimeStatePatch = Partial<
     | 'revision'
     | 'serviceTier'
     | 'usage'
+    | 'visionMode'
     | 'yolo'
   >
 >
@@ -2140,6 +2144,14 @@ function publishRuntimeToComposer(state: SessionRuntimeStatePatch): void {
 
   if (state.reasoningEffortWire !== undefined) {
     setCurrentReasoningEffortWire(state.reasoningEffortWire)
+  }
+
+  if (state.generation !== undefined) {
+    setCurrentGeneration(state.generation)
+  }
+
+  if (state.visionMode !== undefined) {
+    setCurrentVisionMode(state.visionMode)
   }
 
   if (state.serviceTier !== undefined) {
