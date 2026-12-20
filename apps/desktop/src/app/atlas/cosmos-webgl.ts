@@ -229,7 +229,7 @@ void main() {
 
   // Bounding 3D ellipsoid with soft zero density well before its boundary.
   // At far macro distance the spiral disk reads larger and more cohesive.
-  float macroScale = mix(1.0, 1.55, uMacroLod);
+  float macroScale = mix(1.0, 0.94, uMacroLod);
   float R = uGalaxyRadius * 1.15 * macroScale;
   float H = 0.20 * R;
   float a = dot(rd.xz, rd.xz) / (R * R) + (rd.y * rd.y) / (H * H);
@@ -280,11 +280,11 @@ void main() {
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     float density = radial * (
-      diskVert * (arms * mix(0.62, 1.3, uMacroLod) + 0.035 + center * mix(0.1, 0.045, uMacroLod))
-      + bulgeVert * bulge * mix(0.5, 0.5, uMacroLod)
+      diskVert * (arms * mix(0.62, 1.65, uMacroLod) + 0.035 + center * mix(0.1, 0.018, uMacroLod))
+      + bulgeVert * bulge * mix(0.5, 0.26, uMacroLod)
     );
     float aStep = 1.0 - exp(-density * 0.0098 * (1.0 + uMacroLod * 3.4) * dt);
-    vec3 col = mix(cold, warm, clamp(center * 0.55 + 0.08 + bulge * 0.2 + uMacroLod * 0.08, 0.0, 1.0));
+    vec3 col = mix(cold, warm, clamp(center * mix(0.55, 0.22, uMacroLod) + 0.08 + bulge * 0.16 + uMacroLod * 0.04, 0.0, 1.0));
     col *= 1.0 + uMacroLod * 0.7;
     acc += trans * col * aStep;
     trans *= (1.0 - aStep);

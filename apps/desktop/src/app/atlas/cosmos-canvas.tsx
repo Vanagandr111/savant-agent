@@ -1039,7 +1039,7 @@ export function AtlasCosmosCanvas({
           system,
           point,
           radius,
-          dim: systemDim(system.slug) * (system.isMain ? 1 - macroLod * 0.42 : 1)
+          dim: systemDim(system.slug) * (system.isMain ? 1 - macroLod * 0.65 : 1)
         }
       })
       const sunBySlug = new Map(sunViews.map(view => [view.system.slug, view]))
