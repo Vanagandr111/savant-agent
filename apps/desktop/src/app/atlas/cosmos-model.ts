@@ -333,6 +333,11 @@ export const COSMOS_VERTICAL_FOV = (40 * Math.PI) / 180
 export function cosmosCameraDistance(galaxyRadius: number): number {
   return Math.max(COSMOS_FOCAL, Math.max(0.001, galaxyRadius) * COSMOS_CAM_DISTANCE_FACTOR)
 }
+
+/** Soft sub-linear growth of note-node radii when zooming in (1.0 on overview, cap 1.85×). */
+export function nodeZoomScale(zoom: number): number {
+  return Math.min(1.85, Math.max(1, Math.pow(Math.max(1, zoom), 0.35)))
+}
 /** Disk spacing factor relative to local system extents; effective galaxyRadius is ~1.56× previous. */
 export const GALAXY_SPREAD = 3.2
 /** Local solar-system scale: 2.01× more compact than the previous 1.85. */

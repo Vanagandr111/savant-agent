@@ -21,6 +21,7 @@ import {
   cosmosVerticalFovDegrees,
   galaxyMacroLod,
   galaxyOverviewFrame,
+  nodeZoomScale,
   projectCosmosPoint,
   webglVolumePixel,
   quatFromAxisAngle,
@@ -68,6 +69,17 @@ function sampleLayout() {
   }
   return buildGalaxy(nodes, [], cores)
 }
+
+describe('node zoom scaling', () => {
+  it('grows nodes smoothly on zoom and caps at 1.85x', () => {
+    expect(nodeZoomScale(1)).toBe(1)
+    expect(nodeZoomScale(4)).toBeGreaterThan(nodeZoomScale(1))
+    expect(nodeZoomScale(4)).toBeLessThanOrEqual(1.85)
+    expect(nodeZoomScale(4)).toBeCloseTo(Math.pow(4, 0.35), 5)
+    expect(nodeZoomScale(80)).toBe(1.85)
+    expect(nodeZoomScale(0.5)).toBe(1)
+  })
+})
 
 describe('macro LOD coefficients', () => {
   it('aligns the raymarch volume center with 2D MAIN CORE under zoom 0.25 and pan', () => {

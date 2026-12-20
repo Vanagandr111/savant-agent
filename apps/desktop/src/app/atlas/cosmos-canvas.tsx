@@ -55,10 +55,11 @@ import {
   dragCameraQuat,
   galaxyMacroLod,
   galaxyOverviewFrame,
+  nodeZoomScale,
   galaxyRotationSpeed,
   galaxyZoomFade,
   doubleClickCameraTarget,
-  GRID_SPHERE,
+  COSMOS_FOCAL,
   incidentEdges,
   localOrbitPoint,
   panCameraTarget,
@@ -904,14 +905,30 @@ export function AtlasCosmosCanvas({
             ctx.lineWidth = 0.55
             ctx.stroke()
           }
+          const orbitSegments = camera.zoom > 3 ? 144 : 96
+          const camDistOrbit = camera.camDist ?? COSMOS_FOCAL
           for (const ring of system.rings) {
             ctx.beginPath()
-            for (let step = 0; step <= 96; step += 1) {
-              const angle = (step / 96) * TAU
+            let drawing = false
+            let broken = false
+            for (let step = 0; step <= orbitSegments; step += 1) {
+              const angle = (step / orbitSegments) * TAU
               const local = localOrbitPoint(ring, angle, ring.radius)
               const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
-              if (step === 0) ctx.moveTo(point.x, point.y)
-              else ctx.lineTo(point.x, point.y)
+              if (point.depth > camDistOrbit - 1.5) {
+                drawing = false
+                broken = true
+                continue
+              }
+              if (!drawing) {
+                ctx.moveTo(point.x, point.y)
+                drawing = true
+              } else {
+                ctx.lineTo(point.x, point.y)
+              }
+            }
+            if (!broken) {
+              ctx.closePath()
             }
             ctx.strokeStyle = rgba(
               system.isMain ? WARM : system.tint,
@@ -1069,7 +1086,8 @@ export function AtlasCosmosCanvas({
           0,
           0.94
         )
-        const coreRadius = clamp(planet.size * (1.35 + 0.25 * depthNorm), 1.8, 3.2) * (guided ? 1.08 : 1)
+        const nodeScale = nodeZoomScale(camera.zoom)
+        const coreRadius = clamp(planet.size * (1.35 + 0.25 * depthNorm), 1.8, 3.2) * (guided ? 1.08 : 1) * nodeScale
         return { planet, point, depthNorm, dim, alpha, coreRadius, focusDim, searchMatch, isFocus, isSelected, guided }
       })
       const nodeProjection = new Map<string, ProjectedPoint>()
@@ -1168,15 +1186,27 @@ export function AtlasCosmosCanvas({
         ctx.lineWidth = width
         ctx.lineCap = 'round'
         ctx.beginPath()
+        const camDist = camera.camDist ?? COSMOS_FOCAL
+        let drawing = false
+        let broken = false
         for (let step = 0; step <= segments; step += 1) {
           const angle = start + ((end - start) * step) / Math.max(1, segments)
           const local = localOrbitPoint({ incl: 0, tiltX, tiltZ }, angle, radius)
           const p = proj(system.x + local.x, system.y + local.y, system.z + local.z)
-          if (step === 0) {
+          if (p.depth > camDist - 1.5) {
+            drawing = false
+            broken = true
+            continue
+          }
+          if (!drawing) {
             ctx.moveTo(p.x, p.y)
+            drawing = true
           } else {
             ctx.lineTo(p.x, p.y)
           }
+        }
+        if (!broken && Math.abs(end - start - TAU) < 1e-4) {
+          ctx.closePath()
         }
         ctx.stroke()
         ctx.restore()
@@ -1269,71 +1299,88 @@ export function AtlasCosmosCanvas({
               isHover ? 0.28 : 0.16
             )
           }
-          // Smooth geodesic wireframe sphere. Main is ~1.39× the sub-core radius.
-          const mesh = GRID_SPHERE
+          // Smooth lat-long wireframe sphere. Each meridian/parallel is its own
+          // closed path, so no segment can bridge across the sphere interior.
           const meshRadius = system.sunRadius * (isMain ? 1 : 0.72)
           const spin = isMain ? now * 0.00011 : now * 0.00011 + hashStringRuntime(system.slug) * 1.4
           const tilt = 0.28
-          const projected = mesh.vertices.map(vertex => {
-            const spun = rotateY(vertex, spin)
-            const tilted = rotateX(spun, tilt)
-            return proj(
-              system.x + tilted.x * meshRadius,
-              system.y + tilted.y * meshRadius,
-              system.z + tilted.z * meshRadius
-            )
-          })
+          const camDistMesh = camera.camDist ?? COSMOS_FOCAL
+          const strokeSphereCircle = (pointAt: (angle: number) => Vec3, segments = 72) => {
+            ctx.beginPath()
+            let drawing = false
+            let broken = false
+            for (let step = 0; step <= segments; step += 1) {
+              const local = pointAt((step / segments) * TAU)
+              const spun = rotateY(local, spin)
+              const tilted = rotateX(spun, tilt)
+              const p = proj(
+                system.x + tilted.x * meshRadius,
+                system.y + tilted.y * meshRadius,
+                system.z + tilted.z * meshRadius
+              )
+              if (p.depth > camDistMesh - 1.5) {
+                drawing = false
+                broken = true
+                continue
+              }
+              if (!drawing) {
+                ctx.moveTo(p.x, p.y)
+                drawing = true
+              } else {
+                ctx.lineTo(p.x, p.y)
+              }
+            }
+            if (!broken) {
+              ctx.closePath()
+            }
+            ctx.stroke()
+          }
           ctx.save()
           ctx.globalCompositeOperation = 'source-over'
           ctx.strokeStyle = isMain ? '#efe0b0' : rgba(system.tint, (isHover ? 0.8 : 0.5) * dim)
-          ctx.globalAlpha = isMain ? clamp(0.6 * dim, 0, 1) : 1
-          ctx.lineWidth = isMain ? 0.9 : 0.8
-          ctx.beginPath()
-          for (const [from, to] of mesh.edges) {
-            const a = projected[from]
-            const b = projected[to]
-            if (!a || !b) {
-              continue
-            }
-            ctx.moveTo(a.x, a.y)
-            ctx.lineTo(b.x, b.y)
+          ctx.globalAlpha = isMain ? clamp(0.42 * dim, 0, 1) : 0.55 * dim
+          ctx.lineWidth = isMain ? 0.72 : 0.68
+          const meridians = isMain ? 4 : 3
+          for (let m = 0; m < meridians; m += 1) {
+            const lon = (m / meridians) * Math.PI
+            strokeSphereCircle(angle => ({
+              x: Math.sin(angle) * Math.cos(lon),
+              y: Math.cos(angle),
+              z: Math.sin(angle) * Math.sin(lon)
+            }))
           }
-          ctx.stroke()
+          const parallels = isMain ? [-0.52, 0.52] : [0]
+          for (const lat of parallels) {
+            const cosLat = Math.cos(lat)
+            const sinLat = Math.sin(lat)
+            strokeSphereCircle(angle => ({
+              x: cosLat * Math.cos(angle),
+              y: sinLat,
+              z: cosLat * Math.sin(angle)
+            }))
+          }
           ctx.restore()
           if (isMain) {
-            // Counter-rotating equatorial astrolabe ring with three delicate arcs.
+            // Counter-rotating equatorial astrolabe: closed 3D rings only.
             const ringSpin = -now * 0.000075
-            drawSunArc(
-              system,
-              system.sunRadius * 1.55,
-              0.4,
-              0.22,
-              ringSpin,
-              ringSpin + TAU,
-              72,
-              '#efe0b0',
-              0.75,
-              dim,
-              isHover ? 0.5 : 0.34
-            )
-            const arcs = [
-              { radius: 1.68, tiltX: 0.56, tiltZ: 0.16, span: 1.24, offset: 0.35, alpha: 0.44 },
-              { radius: 1.8, tiltX: 0.32, tiltZ: 0.46, span: 1.02, offset: 2.5, alpha: 0.36 },
-              { radius: 1.94, tiltX: 0.64, tiltZ: 0.32, span: 0.86, offset: 4.35, alpha: 0.28 }
+            const closedRings = [
+              { radius: 1.55, tiltX: 0.4, tiltZ: 0.22, alpha: 0.34 },
+              { radius: 1.7, tiltX: 0.56, tiltZ: 0.16, alpha: 0.27 },
+              { radius: 1.86, tiltX: 0.32, tiltZ: 0.46, alpha: 0.2 }
             ]
-            for (const arc of arcs) {
+            for (const ring of closedRings) {
               drawSunArc(
                 system,
-                system.sunRadius * arc.radius,
-                arc.tiltX,
-                arc.tiltZ,
-                ringSpin + arc.offset,
-                ringSpin + arc.offset + arc.span,
-                28,
+                system.sunRadius * ring.radius,
+                ring.tiltX,
+                ring.tiltZ,
+                ringSpin,
+                ringSpin + TAU,
+                84,
                 '#efe0b0',
                 0.65,
                 dim,
-                isHover ? arc.alpha + 0.12 : arc.alpha
+                isHover ? ring.alpha + 0.12 : ring.alpha
               )
             }
           }
@@ -1413,9 +1460,11 @@ export function AtlasCosmosCanvas({
         const drawCore = coreRadius * birthScale
         const macroFade = 1 - macroLod * 0.88
         // Short readable radial halo (7–13 px, alpha 0.22–0.42 after glow slider).
-        const haloRadius = planet.meteor
-          ? 3.2
-          : 7 + (planet.brightness >= 0.75 ? 5.5 : planet.brightness >= 0.45 ? 2.2 : 0) + depthNorm * 1.1
+        const haloRadius =
+          (planet.meteor
+            ? 3.2
+            : 7 + (planet.brightness >= 0.75 ? 5.5 : planet.brightness >= 0.45 ? 2.2 : 0) + depthNorm * 1.1) *
+          (0.75 + 0.25 * nodeZoomScale(camera.zoom))
         const haloAlpha = planet.meteor ? 0.14 : planet.brightness >= 0.75 ? 0.46 : planet.brightness >= 0.45 ? 0.36 : 0.26
         drawGlow(
           system?.cool ? sprites?.cool : sprites?.warm,
