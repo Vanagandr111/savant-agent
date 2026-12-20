@@ -755,6 +755,7 @@ export function AtlasCosmosCanvas({
       camera.camDist = cosmosCameraDistance(current.galaxyRadius)
       const macroLod = galaxyMacroLod(camera.zoom)
       const macroVisibility = clamp(1 - macroLod / 0.45, 0, 1)
+      const deepZoomBridgeFade = clamp(1 - Math.max(0, camera.zoom - 1.8) / 1.2, 0, 1)
       if (!tourRef.current) {
         const interacting = Boolean(
           dragRef.current ||
@@ -1010,12 +1011,12 @@ export function AtlasCosmosCanvas({
       const bridgeAlpha = (bridge: GalaxyBridge): number => {
         if (bridge.kind === 'spine') {
           const highlighted = hoverSun === bridge.toSystem || focusCore === bridge.toSystem
-          return (highlighted ? 0.2 : 0.035) * macroVisibility
+          return (highlighted ? 0.2 : 0.035) * macroVisibility * deepZoomBridgeFade
         }
         const highlighted =
           (focusNodeId && (bridge.sourceId === focusNodeId || bridge.targetId === focusNodeId)) ||
           (hoverSun && (bridge.fromSystem === hoverSun || bridge.toSystem === hoverSun))
-        return (highlighted ? 0.3 : 0.04 * quietBridgeScale) * macroVisibility
+        return (highlighted ? 0.3 : 0.04 * quietBridgeScale) * macroVisibility * deepZoomBridgeFade
       }
       ctx.save()
       for (const bridge of current.bridges) {
