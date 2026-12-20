@@ -112,6 +112,10 @@ def run_guide_delegate(
         )
         parsed = guide._parse_json(raw)
         if not isinstance(parsed, dict):
+            plain = str(raw or "").strip()
+            if plain:
+                final = plain
+                break
             continue
         tool_name = str(parsed.get("tool") or "").strip()
         if tool_name:
@@ -125,9 +129,26 @@ def run_guide_delegate(
             final = candidate
             break
     if not final:
+        # Always ask the model for a human-readable synthesis of tool results
+        # instead of returning a raw JSON tool dump to the chat.
+        try:
+            report_raw = guide.call_aux_model(
+                "You are the Savant Atlas Librarian. Write a concise Russian report (<=120 words) "
+                "summarizing what was found/done from the task and tool results. Do not output JSON.",
+                json.dumps(
+                    {"task": task_text, "title": task_title, "tool_results": transcript[-4:]},
+                    ensure_ascii=False,
+                ),
+                max_tokens=700,
+                timeout=60.0,
+            )
+            final = str(report_raw or "").strip()
+        except Exception:
+            final = ""
+    if not final:
         if transcript:
             last = transcript[-1]
-            final = f"Задача обработана ({last['tool']}): {last['result'][:700]}"
+            final = f"Задача обработана ({last['tool']})."
         else:
             final = "Фоновый субагент не вернул итоговый отчёт."
     try:

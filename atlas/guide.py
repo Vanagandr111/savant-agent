@@ -485,18 +485,24 @@ def guide_answer(
         action.get("type") in {"focus_node", "focus_core", "open_card", "open_tab"}
         for action in ui_actions
     )
-    if not conversational and not has_navigation_action and nav_focus:
+    if not conversational and nav_focus:
+        has_open_card = any(action.get("type") == "open_card" for action in ui_actions)
+        has_open_tab = any(action.get("type") == "open_tab" for action in ui_actions)
         extra: list[dict[str, Any]] = []
-        if "откр" in lowered_query:
-            if nav_focus.get("type") == "node" and nav_focus.get("path"):
-                extra.append({"type": "open_tab", "path": nav_focus["path"]})
-            elif nav_focus.get("type") == "core" and nav_focus.get("core"):
-                extra.append({"type": "focus_core", "core": nav_focus["core"]})
-        elif "покаж" in lowered_query:
-            if nav_focus.get("type") == "node" and nav_focus.get("path"):
-                extra.append({"type": "focus_node", "path": nav_focus["path"]})
-            elif nav_focus.get("type") == "core" and nav_focus.get("core"):
-                extra.append({"type": "focus_core", "core": nav_focus["core"]})
+        if "карточк" in lowered_query and nav_focus.get("type") == "node" and nav_focus.get("path") and not has_open_card:
+            # Explicit card request wins even if the model only emitted focus_node.
+            extra.append({"type": "open_card", "path": nav_focus["path"]})
+        elif "откр" in lowered_query and nav_focus.get("type") == "node" and nav_focus.get("path") and not has_open_tab:
+            extra.append({"type": "open_tab", "path": nav_focus["path"]})
+        elif not has_navigation_action:
+            if "откр" in lowered_query:
+                if nav_focus.get("type") == "core" and nav_focus.get("core"):
+                    extra.append({"type": "focus_core", "core": nav_focus["core"]})
+            elif "покаж" in lowered_query:
+                if nav_focus.get("type") == "node" and nav_focus.get("path"):
+                    extra.append({"type": "focus_node", "path": nav_focus["path"]})
+                elif nav_focus.get("type") == "core" and nav_focus.get("core"):
+                    extra.append({"type": "focus_core", "core": nav_focus["core"]})
         if extra:
             extra_ui, extra_mut, extra_del, focus = _apply_actions(
                 vault,

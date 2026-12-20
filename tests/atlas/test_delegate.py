@@ -44,7 +44,11 @@ def test_delegate_tool_loop_reports_mutations_and_report(tmp_path, monkeypatch):
         created = ops.create_note(vault, source="agent", **args)
         return json.dumps({"ok": True, "path": created["path"]})
 
-    monkeypatch.setattr(delegate, "_handle_tool", fake_tool)
+    monkeypatch.setattr(
+        delegate,
+        "_handle_tool",
+        fake_tool,
+    )
     result = delegate.run_guide_delegate(
         "Создай заметку BG Note", "Background task", vault=vault
     )

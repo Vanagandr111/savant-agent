@@ -362,9 +362,11 @@ export function AtlasCosmosCanvas({
   )
 
   const flyToNode = useCallback(
-    (node: GraphNode) => {
+    (node: GraphNode, keepSelection = false) => {
       const { w, h } = dims()
-      onClearSelection?.()
+      if (!keepSelection) {
+        onClearSelection?.()
+      }
       hoveredNodeIdRef.current = node.id
       applyCameraTarget(cameraTargetForNode(layoutRef.current, node.id, w, h))
     },
@@ -397,7 +399,8 @@ export function AtlasCosmosCanvas({
     if (guideFocus.type === 'node' && guideFocus.path) {
       const node = nodes.find(item => item.path === guideFocus.path || item.id === guideFocus.path)
       if (node) {
-        flyToNode(node)
+        // Guide navigation must keep an already-open note card (open_card).
+        flyToNode(node, true)
         return
       }
     }
