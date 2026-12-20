@@ -181,6 +181,55 @@ export interface GalaxyPlanet {
   meteor?: boolean
 }
 
+export interface SolarSpectral {
+  code: 'M' | 'K' | 'G' | 'F/A' | 'B'
+  className: string
+  color: string
+  radiusScale: number
+  mass: number
+  gravity: number
+}
+
+/** Spectral class is a pure function of the node count in one core. */
+export function spectralClassForNotes(nodeCount: number): SolarSpectral {
+  const count = Math.max(0, Math.floor(Number(nodeCount) || 0))
+  if (count <= 5) {
+    return { code: 'M', className: 'Красный карлик', color: '#d97862', radiusScale: 0.72, mass: 0.6, gravity: 0.55 }
+  }
+  if (count <= 20) {
+    return { code: 'K', className: 'Оранжевый карлик', color: '#e8a368', radiusScale: 0.86, mass: 1.1, gravity: 0.72 }
+  }
+  if (count <= 55) {
+    return { code: 'G', className: 'Жёлтый карлик', color: '#edd28a', radiusScale: 1.0, mass: 2.0, gravity: 1.0 }
+  }
+  if (count <= 115) {
+    return { code: 'F/A', className: 'Белый гигант', color: '#eef0f6', radiusScale: 1.15, mass: 3.5, gravity: 1.45 }
+  }
+  return { code: 'B', className: 'Голубой гигант', color: '#9cc8ff', radiusScale: 1.3, mass: 6.0, gravity: 2.0 }
+}
+
+export function formatNoteCount(count: number): string {
+  const n = Math.abs(Math.floor(count))
+  const mod100 = n % 100
+  const mod10 = n % 10
+  let word = 'заметок'
+  if (mod100 < 11 || mod100 > 14) {
+    if (mod10 === 1) {
+      word = 'заметка'
+    } else if (mod10 >= 2 && mod10 <= 4) {
+      word = 'заметки'
+    }
+  }
+  return `${n} ${word}`
+}
+
+export function solarTooltip(system: Pick<GalaxySystem, 'isMain' | 'spectral' | 'nodeCount'>): string {
+  if (system.isMain) {
+    return `Ядро галактики · ${formatNoteCount(system.nodeCount)}`
+  }
+  return `${system.spectral.className} (${system.spectral.code}) · ${formatNoteCount(system.nodeCount)}`
+}
+
 export interface GalaxySystem {
   slug: string
   name: string
@@ -194,6 +243,10 @@ export interface GalaxySystem {
   extent: number
   rings: GalaxyRing[]
   noteIds: string[]
+  spectral: SolarSpectral
+  nodeCount: number
+  mass: number
+  gravity: number
   spiralArms?: number
   spiralShape?: { arms: number; maxRadius: number; phase: number; twist: number; tiltX: number; tiltZ: number }
 }
@@ -270,9 +323,16 @@ export interface GeodesicMesh {
 export const COSMOS_MIN_ZOOM = 0.22
 export const COSMOS_MAX_ZOOM = 5.8
 export const COSMOS_FOCAL = 11.5
-/** Spatial breathing room: scales orbits, core belt, disk radius and dust spacing together. */
-export const GALAXY_SPREAD = 1.85
-const SUN_SPREAD = 1.35
+/** Disk scale: 1.49× the previous 1.85, giving the galaxy room to breathe. */
+export const GALAXY_SPREAD = 2.75
+/** Local solar-system scale: 2.01× more compact than the previous 1.85. */
+export const LOCAL_ORBIT_SPREAD = 0.92
+/** Sub-core suns stay legible after the disk expansion. */
+const SUN_SPREAD = 1.55
+/** Distance of a sub-core sun from the galactic core, in local extents. */
+const SYSTEM_SPACING = 7.5
+/** galaxyRadius = maxOuter × this factor (was 1.35). */
+const DISK_RADIUS_FACTOR = 1.55
 export const COSMOS_DEFAULT_AZIMUTH = -0.35
 export const COSMOS_DEFAULT_ELEVATION = (67 * Math.PI) / 180
 
@@ -291,10 +351,6 @@ const MAX_POINTS_PER_RING_SUB = 26
 const DUST_TOTAL = 2100
 export const GALAXY_ARM_COUNT = 3
 export const GALAXY_ARM_TWIST = 0.55
-
-/** Calm system tints: warm sand, cold ice, muted mint, pale lavender, soft amber. */
-const SUB_TINTS = ['#e6d3ac', '#b8d2e4', '#b6d4c0', '#cfc2e4', '#e4c9a6', '#d7c1ad']
-const FALLBACK_CORE_TINTS = ['#e6d3ac', '#b8d2e4', '#b6d4c0', '#cfc2e4', '#e4c9a6']
 
 export function hashString(value: string): number {
   let h = 2166136261
@@ -441,17 +497,6 @@ export function localOrbitPoint(
   return { x: x0 * cz - y1 * sz, y: x0 * sz + y1 * cz, z: z1 }
 }
 
-function systemTint(slug: string, subIndex: number, meta: AtlasCoreMeta | undefined): string {
-  const raw = meta?.color
-  if (raw && /^#[0-9a-f]{3,8}$/i.test(raw) && slug === MAIN_CORE) {
-    return raw
-  }
-  if (subIndex >= 0) {
-    return SUB_TINTS[subIndex % SUB_TINTS.length]!
-  }
-  return FALLBACK_CORE_TINTS[Math.floor(hashString(slug) * FALLBACK_CORE_TINTS.length) % FALLBACK_CORE_TINTS.length]!
-}
-
 interface PendingRing extends GalaxyRing {
   nodes: GraphNode[]
 }
@@ -507,16 +552,17 @@ export function buildGalaxy(
   }
 
   const pending: PendingSystem[] = []
-  let subIndex = 0
   for (const slug of orderedSlugs) {
     const isMain = slug === MAIN_CORE
     const meta = metaBySlug.get(slug)
-    const tint = isMain ? '#edeae2' : systemTint(slug, subIndex++, meta)
-    const cool = !isMain && subIndex % 2 === 0
-    const sunRadius = (isMain ? 0.26 : 0.18) * SUN_SPREAD
     const sysNotes = noteNodes
       .filter(node => node.core === slug && Number(node.degree || 0) > 0)
       .sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))
+    const spectral = spectralClassForNotes(sysNotes.length)
+    const tint = isMain ? '#edeae2' : spectral.color
+    const cool = !isMain && (spectral.code === 'F/A' || spectral.code === 'B')
+    const sunRadius = (isMain ? 0.26 : 0.18) * SUN_SPREAD * (isMain ? 1 : spectral.radiusScale)
+    const localRingSpread = LOCAL_ORBIT_SPREAD * (isMain ? 1 : spectral.radiusScale)
     const categories = [...new Set(sysNotes.map(node => node.category || 'notes'))].sort()
     const rings: PendingRing[] = []
     const maxPerRing = isMain ? MAX_POINTS_PER_RING_MAIN : MAX_POINTS_PER_RING_SUB
@@ -537,7 +583,7 @@ export function buildGalaxy(
         for (let start = 0; start < members.length; start += maxPerRing) {
           const chunk = members.slice(start, start + maxPerRing)
           const id = `${slug}:${category}:${ringOrder}`
-          const radius = ((isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)) * GALAXY_SPREAD
+          const radius = ((isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)) * localRingSpread
           const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
           const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
           const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
@@ -568,7 +614,7 @@ export function buildGalaxy(
           id,
           systemSlug: slug,
           category: 'ambient',
-          radius: (isMain ? 1.2 : 0.62) * GALAXY_SPREAD,
+          radius: (isMain ? 1.2 : 0.62) * localRingSpread,
           count: 0,
           incl: 0,
           tiltX: isMain
@@ -583,7 +629,7 @@ export function buildGalaxy(
         })
       }
     }
-    const spiralMaxRadius = useSpiral ? (0.8 + Math.sqrt(sysNotes.length) * 0.14) * GALAXY_SPREAD : 0
+    const spiralMaxRadius = useSpiral ? (0.8 + Math.sqrt(sysNotes.length) * 0.14) * localRingSpread : 0
     const spiral = useSpiral
       ? {
           arms: sysNotes.length >= 100 ? 3 : 2,
@@ -601,7 +647,7 @@ export function buildGalaxy(
     const maxRing = useSpiral
       ? spiralMaxRadius
       : Math.max(...rings.map(ring => ring.radius), sunRadius * 2)
-    const extent = maxRing * 1.13 + 0.38 * GALAXY_SPREAD
+    const extent = maxRing * 1.13 + 0.38 * LOCAL_ORBIT_SPREAD
     pending.push({
       slug,
       name: meta?.name || (isMain ? 'Main core' : slug),
@@ -611,17 +657,21 @@ export function buildGalaxy(
       sunRadius,
       rings,
       noteIds: sysNotes.map(node => node.id),
+      spectral,
+      nodeCount: sysNotes.length,
+      mass: spectral.mass,
+      gravity: spectral.gravity,
       extent,
       spiral
     })
   }
 
-  // Harmonic sub-core placement: equal angular sectors, radius in the 0.38R..0.66R
-  // band scaled by the largest sub-core's own extent, then galaxyRadius = maxOuter * 1.35.
+  // Compact local systems sit inside a wide disk: the sun spacing is decoupled
+  // from the shrunk local extents, and galaxyRadius uses a 1.55× disk factor.
   const main = pending.find(system => system.isMain) ?? pending[0]!
   const subSystems = pending.filter(system => !system.isMain)
   const maxSubExtent = Math.max(main.extent, ...subSystems.map(system => system.extent))
-  const baseArmRadius = maxSubExtent * 2.15
+  const baseArmRadius = maxSubExtent * SYSTEM_SPACING
   const systems: GalaxySystem[] = []
   const systemPositions = new Map<string, Vec3>()
   const horizontal = subSystems.map((system, index) => {
@@ -634,7 +684,7 @@ export function buildGalaxy(
     const placement = horizontal[index]!
     horizontalOuter = Math.max(horizontalOuter, placement.distance + system.extent)
   })
-  const radiusBase = Math.max(main.extent * 1.5, horizontalOuter * 1.35)
+  const radiusBase = Math.max(main.extent, horizontalOuter) * DISK_RADIUS_FACTOR
   let maxOuter = main.extent
   subSystems.forEach((system, index) => {
     const placement = horizontal[index]!
@@ -650,7 +700,7 @@ export function buildGalaxy(
     maxOuter = Math.max(maxOuter, Math.hypot(position.x, position.y, position.z) + system.extent)
   })
   systemPositions.set(main.slug, { x: 0, y: 0, z: 0 })
-  const galaxyRadius = Math.max(main.extent * 1.5, maxOuter * 1.35)
+  const galaxyRadius = Math.max(main.extent, maxOuter) * DISK_RADIUS_FACTOR
 
   const planets: GalaxyPlanet[] = []
   const dust: GalaxyDust[] = []
@@ -767,6 +817,10 @@ export function buildGalaxy(
       extent: system.extent,
       rings,
       noteIds: system.noteIds,
+      spectral: system.spectral,
+      nodeCount: system.nodeCount,
+      mass: system.mass,
+      gravity: system.gravity,
       spiralArms: system.spiral?.arms,
       spiralShape: system.spiral
     })

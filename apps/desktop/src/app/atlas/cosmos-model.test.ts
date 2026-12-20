@@ -255,7 +255,9 @@ describe('multi-star galaxy model', () => {
       }
       nearestSum += Number.isFinite(nearest) ? nearest : 0
     }
-    expect(nearestSum / Math.max(1, stars.length)).toBeGreaterThan(1.0)
+    // Local systems are now deliberately compact inside the wide disk; stars
+    // stay distinct without matching the old sprawling orbit spacing.
+    expect(nearestSum / Math.max(1, stars.length)).toBeGreaterThan(0.45)
   })
 
   it('pans the camera target in screen space with RMB semantics', () => {

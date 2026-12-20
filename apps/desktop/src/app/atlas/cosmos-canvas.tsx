@@ -57,6 +57,7 @@ import {
   localOrbitPoint,
   panCameraTarget,
   projectCosmosPoint,
+  solarTooltip,
   stepCameraValue,
   type GalaxyBridge,
   type GalaxyCamera,
@@ -114,7 +115,31 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
+function rgbTuple(color: string): [number, number, number] {
+  const value = color.trim()
+  if (value.startsWith('#')) {
+    const hex = value.slice(1)
+    const full = hex.length === 3 ? hex.split('').map(char => char + char).join('') : hex.slice(0, 6)
+    const number = Number.parseInt(full, 16)
+    if (Number.isFinite(number)) {
+      return [(number >> 16) & 255, (number >> 8) & 255, number & 255]
+    }
+  }
+  return [232, 228, 218]
+}
+
+function mixHex(color: string, target: string, amount: number): string {
+  const a = rgbTuple(color)
+  const b = rgbTuple(target)
+  const t = clamp(amount, 0, 1)
+  const mix = (index: number) => Math.round(a[index]! + (b[index]! - a[index]!) * t)
+  return `rgb(${mix(0)}, ${mix(1)}, ${mix(2)})`
+}
+
 function rgba(color: string, alpha: number): string {
+  if (color.trim().startsWith('rgb')) {
+    return color.replace(/^rgb\(([^)]+)\)$/, `rgba($1, ${alpha})`)
+  }
   const value = color.trim()
   if (value.startsWith('#')) {
     const hex = value.slice(1)
@@ -251,6 +276,7 @@ export function AtlasCosmosCanvas({
   const [focusedCore, setFocusedCore] = useState<string | null>(null)
   const [recent, setRecent] = useState<CosmosRecentItem[]>([])
   const [sparkline, setSparkline] = useState<number[]>(() => Array.from({ length: 12 }, () => 0))
+  const [sunTip, setSunTip] = useState<{ x: number; y: number; title: string } | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const layout = useMemo(() => buildGalaxy(nodes, edges, cores, { ringTilt: ringTilt / 100 }), [nodes, edges, cores, ringTilt])
@@ -786,9 +812,8 @@ export function AtlasCosmosCanvas({
       if (cometsRef.current && !reducedRef.current && qualityRef.current !== 'performance') {
         const masses: GravityMass[] = current.systems.map(system => ({
           pos: { x: system.x, y: system.y, z: system.z },
-          mass: system.isMain
-            ? Math.max(2.2, Math.sqrt(Math.max(1, system.noteIds.length)) * 0.85)
-            : Math.sqrt(Math.max(1, system.noteIds.length))
+          // Mass follows the spectral class: red dwarf pulls weakly, blue giant strongly.
+          mass: system.isMain ? Math.max(2.2, system.mass * 1.4) : system.mass
         }))
         if (now >= nextCometAtRef.current) {
           nextCometAtRef.current = now + 8000 + Math.random() * 10000
@@ -1059,10 +1084,12 @@ export function AtlasCosmosCanvas({
               core.addColorStop(0.8, `rgba(180, 154, 116, ${clamp(0.025 * dim * glowScale, 0, 1)})`)
               core.addColorStop(1, 'rgba(180, 154, 116, 0)')
             } else {
-              core.addColorStop(0, `rgba(255, 244, 214, ${clamp(0.58 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.3, `rgba(244, 224, 176, ${clamp(0.26 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(0.64, `rgba(210, 190, 150, ${clamp(0.07 * dim * glowScale, 0, 1)})`)
-              core.addColorStop(1, 'rgba(210, 190, 150, 0)')
+              const hot = mixHex(system.tint, '#fff7e6', 0.55)
+              core.addColorStop(0, rgba(hot, clamp(0.5 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.26, rgba(mixHex(system.tint, '#ffffff', 0.2), clamp(0.32 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.56, rgba(system.tint, clamp(0.14 * dim * glowScale, 0, 1)))
+              core.addColorStop(0.82, rgba(system.tint, clamp(0.04 * dim * glowScale, 0, 1)))
+              core.addColorStop(1, rgba(system.tint, 0))
             }
             ctx.save()
             ctx.globalCompositeOperation = 'source-over'
@@ -1207,7 +1234,9 @@ export function AtlasCosmosCanvas({
             ctx.textBaseline = 'middle'
             ctx.shadowColor = 'rgba(4, 6, 10, 0.95)'
             ctx.shadowBlur = 5
-            ctx.fillStyle = `rgba(236, 232, 222, ${(isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim})`
+            const labelRgb = system.isMain ? [236, 232, 222] : rgbTuple(system.tint)
+            const labelAlpha = (isHover ? 0.95 : focusCore && system.slug !== focusCore ? 0.18 : 0.78) * dim
+            ctx.fillStyle = `rgba(${labelRgb[0]}, ${labelRgb[1]}, ${labelRgb[2]}, ${labelAlpha})`
             ctx.fillText(system.name.toUpperCase(), point.x, labelY)
             ;(ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'
             ctx.restore()
@@ -1404,6 +1433,7 @@ export function AtlasCosmosCanvas({
     if (event.button === 2) {
       event.preventDefault()
     }
+    setSunTip(null)
     dragRef.current = { x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, moved: false, button: event.button }
     event.currentTarget.setPointerCapture(event.pointerId)
     event.currentTarget.style.cursor = event.button === 2 ? 'grabbing' : 'move'
@@ -1440,20 +1470,31 @@ export function AtlasCosmosCanvas({
       }
       drag.lastX = event.clientX
       drag.lastY = event.clientY
+      if (drag.moved) {
+        setSunTip(null)
+      }
       return
     }
     const hit = nodeAt(event.clientX, event.clientY)
     if (hit?.kind === 'planet') {
       hoveredNodeIdRef.current = hit.node.id
       hoveredSunSlugRef.current = null
+      setSunTip(null)
       event.currentTarget.style.cursor = 'pointer'
     } else if (hit?.kind === 'sun') {
       hoveredNodeIdRef.current = null
       hoveredSunSlugRef.current = hit.system.slug
+      const title = solarTooltip(hit.system)
+      setSunTip(prev =>
+        prev && prev.title === title && Math.abs(prev.x - hit.x) < 0.5 && Math.abs(prev.y - hit.y) < 0.5
+          ? prev
+          : { x: hit.x, y: hit.y, title }
+      )
       event.currentTarget.style.cursor = 'pointer'
     } else {
       hoveredNodeIdRef.current = null
       hoveredSunSlugRef.current = null
+      setSunTip(null)
       event.currentTarget.style.cursor = 'grab'
     }
   }
@@ -1527,6 +1568,7 @@ export function AtlasCosmosCanvas({
           onPointerLeave={() => {
             hoveredNodeIdRef.current = null
             hoveredSunSlugRef.current = null
+            setSunTip(null)
           }}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -1535,6 +1577,16 @@ export function AtlasCosmosCanvas({
           role='img'
         />
         <canvas aria-hidden='true' className='atlas-cosmos-webgl' ref={webglCanvasRef} />
+        {sunTip ? (
+          <div
+            className='atlas-sun-tip'
+            data-slot='atlas-sun-tip'
+            role='tooltip'
+            style={{ left: `${sunTip.x}px`, top: `${sunTip.y}px` }}
+          >
+            {sunTip.title}
+          </div>
+        ) : null}
       </div>
       {hudVisible ? (
         <CosmosHud

@@ -2118,6 +2118,25 @@ button.atlas-chip {
   color: var(--portal-text-primary, #e7e8ea);
 }
 
+.atlas-sun-tip {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, calc(-100% - 14px));
+  padding: 4px 8px;
+  border: 1px solid rgba(239, 224, 176, 0.2);
+  border-radius: 5px;
+  background: rgba(9, 11, 15, 0.88);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #e8e4da;
+  font-family: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+
 .atlas-cosmos-settings {
   position: absolute;
   top: 34px;
