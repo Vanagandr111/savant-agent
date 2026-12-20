@@ -4802,7 +4802,8 @@ export const deOverrides = {
       brainZonesLabel: 'Gehirnzonen',
       nativeTextWarning: 'Das Modell ist ein Textmodell und unterstützt keine Bilder — es greift ein Text-Fallback.',
       eyesFootnote: 'Der Modus gilt auch für Anhänge und Computer-Use-Screenshots.',
-      supportsImages: 'Unterstützt Bilder'
+      supportsImages: 'Unterstützt Bilder',
+      resetDefaults: 'Standardwerte wiederherstellen'
     },
     modelMenu: deModelMenu,
     modelOptions: {

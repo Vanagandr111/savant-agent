@@ -4218,7 +4218,8 @@ export const zhOverrides = {
       brainZonesLabel: '脑区',
       nativeTextWarning: '该模型为纯文本模型，不支持图片——将使用文本回退。',
       eyesFootnote: '该模式同样适用于附件和 Computer Use 截图。',
-      supportsImages: '支持图片'
+      supportsImages: '支持图片',
+      resetDefaults: '恢复默认'
     },
     modelMenu: zhModelMenu,
     modelOptions: {

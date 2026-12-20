@@ -152,6 +152,58 @@ describe('Brain tab', () => {
     expect(screen.getByText('Смелость формулировок: ниже — стабильнее и точнее, выше — креативнее.')).toBeTruthy()
   })
 
+  it('renders the exact brain anatomy, glow filter and gyri geometry', async () => {
+    renderMenu()
+    await openMenu()
+
+    const svg = document.querySelector('[data-slot="brain-eye-svg"]') as SVGSVGElement
+    expect(svg.getAttribute('viewBox')).toBe('0 0 260 156')
+    expect(svg.getAttribute('class')).toContain('max-w-[248px]')
+    expect(svg.querySelector('filter#brain-lobe-glow feGaussianBlur')?.getAttribute('stdDeviation')).toBe('3.5')
+    expect(svg.querySelector('[data-slot="brain-stem"]')?.getAttribute('opacity')).toBe('0.45')
+
+    const frontal = zone('top_p')
+    expect(frontal.querySelector('[data-slot="brain-lobe"]')?.getAttribute('d')).toBe(
+      'M 78,90 C 66,94 48,94 40,84 C 30,72 34,48 52,34 C 72,20 98,17 122,20 C 117,38 112,56 108,72 C 98,78 88,85 78,90 Z'
+    )
+    expect(frontal.querySelectorAll('[data-slot="brain-gyri"]')).toHaveLength(4)
+    expect(zone('temperature').querySelectorAll('[data-slot="brain-gyri"]')).toHaveLength(5)
+    expect(zone('presence_penalty').querySelectorAll('[data-slot="brain-gyri"]')).toHaveLength(3)
+    expect(zone('frequency_penalty').querySelectorAll('[data-slot="brain-gyri"]')).toHaveLength(4)
+    expect([...document.querySelectorAll('[data-slot="brain-eye-param-name"]')].map(node => node.textContent)).toEqual([
+      'top_p',
+      'temperature',
+      'presence_penalty',
+      'frequency_penalty'
+    ])
+  })
+
+  it('highlights the hovered lobe with glow and focuses its slider on click', async () => {
+    renderMenu()
+    await openMenu()
+
+    fireEvent.mouseEnter(zone('temperature'))
+    const parietal = zone('temperature').querySelector('[data-slot="brain-lobe"]') as SVGPathElement
+    expect(zone('temperature').getAttribute('data-active')).toBe('true')
+    expect(parietal.getAttribute('filter')).toBe('url(#brain-lobe-glow)')
+    expect(parietal.getAttribute('stroke-width')).toBe('1.7')
+    expect(zone('top_p').getAttribute('opacity')).toBe('0.65')
+
+    fireEvent.click(zone('temperature'))
+    expect(document.activeElement).toBe(slider('temperature'))
+  })
+
+  it('marks a custom lobe with the accent state', async () => {
+    renderMenu({ generation: { ...EMPTY_GENERATION, top_p: 0.5 } })
+    await openMenu()
+
+    expect(zone('top_p').getAttribute('data-custom')).toBe('true')
+    const lobe = zone('top_p').querySelector('[data-slot="brain-lobe"]') as SVGPathElement
+    expect(lobe.getAttribute('fill')).toBe('var(--dt-primary)')
+    expect(lobe.getAttribute('fill-opacity')).toBe('0.12')
+    expect(lobe.getAttribute('stroke-opacity')).toBe('0.7')
+  })
+
   it('commits a slider only on release and sends all five generation fields', async () => {
     renderMenu()
     await openMenu()
@@ -196,6 +248,29 @@ describe('Brain tab', () => {
       session_id: 'runtime-1',
       value: 'reset'
     })
+  })
+
+  it('restores both brain and eyes defaults', async () => {
+    renderMenu({
+      generation: { ...EMPTY_GENERATION, temperature: 1.4 },
+      visionMode: 'aux_fast'
+    })
+    await openMenu()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть стандартные' }))
+
+    await waitFor(() => expect(mocks.setModelAssignment).toHaveBeenCalledTimes(1))
+    expect(mocks.requestGateway.mock.calls).toEqual([
+      ['config.set', { key: 'generation', session_id: 'runtime-1', value: 'reset' }],
+      ['config.set', { key: 'vision_mode', session_id: 'runtime-1', value: 'native' }]
+    ])
+    expect(mocks.setModelAssignment.mock.calls[0]?.[0]).toEqual({
+      scope: 'auxiliary',
+      task: 'vision',
+      provider: 'auto',
+      model: ''
+    })
+    expect(screen.getByTestId('brain-eye-trigger').getAttribute('data-active')).toBe('false')
   })
 
   it('validates max_tokens and commits on blur', async () => {

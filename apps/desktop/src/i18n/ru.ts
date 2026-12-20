@@ -3647,7 +3647,8 @@ export const ruOverrides = {
       brainZonesLabel: 'Зоны мозга',
       nativeTextWarning: 'Модель текстовая и не поддерживает изображения — сработает текстовый fallback.',
       eyesFootnote: 'Режим также применяется к вложениям и скриншотам Computer Use.',
-      supportsImages: 'Поддерживает изображения'
+      supportsImages: 'Поддерживает изображения',
+      resetDefaults: 'Вернуть стандартные'
     },
     modelMenu: ruModelMenu,
     modelOptions: {

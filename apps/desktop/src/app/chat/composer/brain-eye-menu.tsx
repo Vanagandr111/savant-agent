@@ -109,17 +109,59 @@ const SLIDERS: readonly SliderSpec[] = [
   }
 ] as const
 
-/** The four interactive zones of the side-profile brain silhouette. */
-const BRAIN_ZONES: Record<SliderSpec['zone'], string> = {
-  frontal:
-    'M 18 72 C 14 52 24 34 44 26 C 54 22 64 22 73 26 C 78 38 78 54 74 68 C 68 82 56 92 42 94 C 28 94 20 86 18 72 Z',
-  parietal:
-    'M 73 26 C 84 16 100 10 118 9 C 146 7 174 14 194 32 C 204 42 210 54 208 66 C 184 60 158 56 130 52 C 108 49 88 46 74 42 Z',
-  temporal:
-    'M 74 66 C 98 62 128 64 162 72 C 170 74 176 78 180 82 C 176 98 162 110 142 118 C 120 126 94 126 74 118 C 60 112 54 100 56 86 C 58 76 64 70 74 66 Z',
-  cerebellum:
-    'M 182 84 C 198 80 218 86 228 100 C 236 114 230 130 212 134 C 194 138 178 128 174 112 C 172 102 176 92 182 84 Z'
+interface BrainLobeGeometry {
+  contour: string
+  gyri: readonly string[]
 }
+
+/** Exact shared-boundary geometry for the side-profile brain (260x156). */
+const BRAIN_GEOMETRY: Record<SliderSpec['zone'], BrainLobeGeometry> = {
+  frontal: {
+    contour:
+      'M 78,90 C 66,94 48,94 40,84 C 30,72 34,48 52,34 C 72,20 98,17 122,20 C 117,38 112,56 108,72 C 98,78 88,85 78,90 Z',
+    gyri: [
+      'M 54,48 C 66,38 86,34 104,38',
+      'M 46,70 C 58,62 72,62 84,68 C 92,72 98,64 102,54',
+      'M 86,35 C 88,46 84,54 76,58',
+      'M 52,82 C 60,78 68,78 74,82'
+    ]
+  },
+  parietal: {
+    contour:
+      'M 122,20 C 154,17 186,25 206,44 C 224,61 224,80 210,92 C 202,84 195,74 186,68 C 162,74 134,76 108,72 C 112,56 117,38 122,20 Z',
+    gyri: [
+      'M 134,30 C 130,44 128,56 134,64',
+      'M 132,48 C 150,42 168,44 184,52',
+      'M 156,28 C 172,32 186,40 198,54',
+      'M 184,52 C 194,58 204,68 206,78',
+      'M 148,64 C 158,58 170,58 178,64'
+    ]
+  },
+  temporal: {
+    contour:
+      'M 78,90 C 88,85 98,78 108,72 C 134,76 162,74 186,68 C 195,74 202,84 210,92 C 192,98 172,102 152,106 C 128,113 100,114 86,105 C 79,100 76,95 78,90 Z',
+    gyri: [
+      'M 92,94 C 118,88 148,86 178,80',
+      'M 106,104 C 128,100 150,96 172,92',
+      'M 118,88 C 122,94 120,98 114,101'
+    ]
+  },
+  cerebellum: {
+    contour:
+      'M 152,106 C 172,102 192,98 210,92 C 214,106 206,126 186,133 C 168,139 152,130 148,118 C 146,113 148,108 152,106 Z',
+    gyri: [
+      'M 156,112 C 172,110 190,106 204,100',
+      'M 155,119 C 172,118 190,114 205,108',
+      'M 160,126 C 175,126 190,122 201,116',
+      'M 170,131 C 180,131 190,128 196,124'
+    ]
+  }
+}
+
+const BRAIN_STEM = {
+  outline: 'M 118,109 C 120,120 127,128 131,136 L 134,148 L 151,148 C 149,136 148,126 149,117',
+  pons: 'M 129,122 C 134,128 138,136 140,145'
+} as const
 
 function isDigits(value: string): boolean {
   return /^\d+$/.test(value)
@@ -160,6 +202,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   const storedVisionMode = isVisionMode(rawStoredVisionMode) ? rawStoredVisionMode : DEFAULT_VISION_MODE
 
   const [open, setOpen] = useState(false)
+  const popoverBodyRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<BrainEyeTab>('brain')
   const [draft, setDraft] = useState<GenerationOverrides>(() => ({ ...storedGeneration }))
   const draftRef = useRef<GenerationOverrides>(draft)
@@ -484,6 +527,45 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
       ? `${visionAssignment.provider}::${visionAssignment.model}`
       : 'auto'
 
+  const focusSlider = useCallback((key: SliderSpec['key']) => {
+    const input = popoverBodyRef.current?.querySelector<HTMLInputElement>(
+      `[data-slot="brain-eye-slider"][data-parameter="${key}"]`
+    )
+
+    input?.focus()
+  }, [])
+
+  const resetDefaults = useCallback(async () => {
+    clearMaxTokensTimer()
+
+    const previousGeneration = draftRef.current
+    const previousAssignment = visionAssignment
+    const empty: GenerationOverrides = { ...EMPTY_GENERATION }
+
+    replaceDraft(empty)
+    setMaxTokensText('')
+    setMaxTokensInvalid(false)
+    setSaveError(false)
+    lastSentRef.current = empty
+    setOptimisticVisionMode(DEFAULT_VISION_MODE)
+    setVisionAssignment({ provider: 'auto', model: '' })
+
+    try {
+      await setConfigValue('generation', 'reset')
+      await setConfigValue('vision_mode', DEFAULT_VISION_MODE)
+      await setModelAssignment(
+        { scope: 'auxiliary', task: 'vision', provider: 'auto', model: '' },
+        profile || undefined
+      )
+    } catch {
+      lastSentRef.current = null
+      replaceDraft(previousGeneration)
+      setOptimisticVisionMode(null)
+      setVisionAssignment(previousAssignment)
+      setSaveError(true)
+    }
+  }, [clearMaxTokensTimer, profile, replaceDraft, setConfigValue, visionAssignment])
+
   const selectedVisionLabel =
     visionAssignment.provider !== 'auto' && visionAssignment.model
       ? visionAssignment.model
@@ -559,6 +641,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
         side="top"
         sideOffset={8}
       >
+        <div ref={popoverBodyRef}>
         <Tabs className="gap-2" onValueChange={value => setTab(value as BrainEyeTab)} value={tab}>
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="brain">{copy.brainTab}</TabsTrigger>
@@ -568,42 +651,115 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           <TabsContent className="flex flex-col gap-2" value="brain">
             <svg
               aria-label={copy.brainZonesLabel}
-              className="h-[128px] w-full"
+              className="w-full max-w-[248px] h-auto mx-auto select-none overflow-visible"
               data-slot="brain-eye-svg"
               role="img"
-              viewBox="0 0 248 142"
+              viewBox="0 0 260 156"
             >
+              <defs>
+                <filter height="140%" id="brain-lobe-glow" width="140%" x="-20%" y="-20%">
+                  <feGaussianBlur result="blur" stdDeviation="3.5" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+
+              <g
+                aria-hidden="true"
+                data-slot="brain-stem"
+                fill="var(--ui-bg-tertiary)"
+                opacity={0.45}
+                pointerEvents="none"
+                stroke="var(--ui-stroke-secondary)"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.3}
+              >
+                <path d={BRAIN_STEM.outline} />
+                <path d={BRAIN_STEM.pons} fill="none" />
+              </g>
+
               {SLIDERS.map(spec => {
                 const zoneActive = activeKey === spec.key
+                const zoneCustom = draft[spec.key] !== null
+                const zoneDimmed = activeKey !== null && !zoneActive
+                const geometry = BRAIN_GEOMETRY[spec.zone]
+                const mainFill = zoneActive || zoneCustom ? 'var(--dt-primary)' : 'currentColor'
+                const mainFillOpacity = zoneActive ? 0.24 : zoneCustom ? 0.12 : 0.04
+                const mainStroke = zoneActive || zoneCustom ? 'var(--dt-primary)' : 'var(--ui-text-tertiary)'
+                const mainStrokeOpacity = zoneActive ? 1 : zoneCustom ? 0.7 : 0.55
+                const mainStrokeWidth = zoneActive ? 1.7 : 1.3
+                const gyriStroke = zoneActive || zoneCustom ? 'var(--dt-primary)' : 'var(--ui-text-tertiary)'
+                const gyriOpacity = zoneActive ? 0.85 : zoneCustom ? 0.55 : 0.32
+                const gyriStrokeWidth = zoneActive ? 1.25 : 1.1
 
                 return (
-                  <path
+                  <g
                     aria-label={zoneLabel(spec)}
-                    className={cn(
-                      'cursor-pointer transition-[fill,stroke,opacity] duration-150 focus-visible:outline-none',
-                      zoneActive ? 'opacity-100' : 'opacity-80 hover:opacity-100'
-                    )}
-                    d={BRAIN_ZONES[spec.zone]}
+                    className="cursor-pointer transition-all duration-200 focus-visible:outline-none"
                     data-active={zoneActive}
+                    data-custom={zoneCustom}
                     data-parameter={spec.key}
                     data-slot="brain-zone"
                     data-zone={spec.zone}
-                    fill={
-                      zoneActive
-                        ? 'color-mix(in srgb, var(--dt-primary) 34%, var(--ui-bg-tertiary))'
-                        : 'color-mix(in srgb, var(--dt-primary) 10%, var(--ui-bg-tertiary))'
-                    }
                     key={spec.key}
                     onBlur={() => setFocusedKey(current => (current === spec.key ? null : current))}
+                    onClick={() => focusSlider(spec.key)}
                     onFocus={() => setFocusedKey(spec.key)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        focusSlider(spec.key)
+                      }
+                    }}
                     onMouseEnter={() => setHoveredKey(spec.key)}
                     onMouseLeave={() => setHoveredKey(current => (current === spec.key ? null : current))}
+                    opacity={zoneDimmed ? 0.65 : 1}
                     role="button"
-                    stroke={zoneActive ? 'var(--dt-primary)' : 'var(--ui-stroke-secondary)'}
-                    strokeLinejoin="round"
-                    strokeWidth={zoneActive ? 2 : 1.5}
+                    style={{
+                      transition:
+                        'opacity 200ms ease, fill 200ms ease, fill-opacity 200ms ease, stroke 200ms ease, stroke-opacity 200ms ease, stroke-width 200ms ease'
+                    }}
                     tabIndex={0}
-                  />
+                  >
+                    <path
+                      className="transition-all duration-200"
+                      d={geometry.contour}
+                      data-slot="brain-lobe"
+                      fill={mainFill}
+                      fillOpacity={mainFillOpacity}
+                      filter={zoneActive ? 'url(#brain-lobe-glow)' : undefined}
+                      stroke={mainStroke}
+                      strokeLinejoin="round"
+                      strokeOpacity={mainStrokeOpacity}
+                      strokeWidth={mainStrokeWidth}
+                      style={{
+                        transition:
+                          'fill 200ms ease, fill-opacity 200ms ease, stroke 200ms ease, stroke-opacity 200ms ease, stroke-width 200ms ease'
+                      }}
+                    />
+                    {geometry.gyri.map((d, index) => (
+                      <path
+                        className="transition-all duration-200"
+                        d={d}
+                        data-slot="brain-gyri"
+                        fill="none"
+                        key={`${spec.key}-gyrus-${index}`}
+                        pointerEvents="none"
+                        stroke={gyriStroke}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeOpacity={gyriOpacity}
+                        strokeWidth={gyriStrokeWidth}
+                        style={{
+                          transition:
+                            'stroke 200ms ease, stroke-opacity 200ms ease, stroke-width 200ms ease'
+                        }}
+                      />
+                    ))}
+                  </g>
                 )
               })}
             </svg>
@@ -635,8 +791,16 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                     onMouseEnter={() => setHoveredKey(spec.key)}
                     onMouseLeave={() => setHoveredKey(current => (current === spec.key ? null : current))}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-foreground">{label}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate text-xs font-medium text-foreground">{label}</span>
+                        <span
+                          className="font-mono text-[9px] leading-tight text-(--ui-text-tertiary)"
+                          data-slot="brain-eye-param-name"
+                        >
+                          {spec.key}
+                        </span>
+                      </span>
                       <div className="flex shrink-0 items-center gap-1">
                         <span
                           className={cn(
@@ -863,6 +1027,20 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
             </p>
           </TabsContent>
         </Tabs>
+          <div className="mt-2 flex justify-end border-t border-(--ui-stroke-tertiary) pt-2">
+            <Button
+              className="h-7 text-xs"
+              data-slot="brain-eye-reset-defaults"
+              disabled={disabled}
+              onClick={() => void resetDefaults()}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {copy.resetDefaults}
+            </Button>
+          </div>
+        </div>
       </PopoverContent>
     </Popover>
   )

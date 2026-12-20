@@ -3794,6 +3794,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       nativeTextWarning: string
       eyesFootnote: string
       supportsImages: string
+      resetDefaults: string
     }
     modelMenu: ModelMenuTranslations
     modelOptions: {

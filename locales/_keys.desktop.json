@@ -5246,6 +5246,7 @@
     "shell.brainEye.paramTemperature",
     "shell.brainEye.paramTopP",
     "shell.brainEye.resetAll",
+    "shell.brainEye.resetDefaults",
     "shell.brainEye.resetParam",
     "shell.brainEye.saveError",
     "shell.brainEye.supportsImages",

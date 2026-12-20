@@ -4788,7 +4788,8 @@ export const esOverrides = {
       brainZonesLabel: 'Zonas del cerebro',
       nativeTextWarning: 'El modelo es de texto y no admite imágenes: se usará el fallback de texto.',
       eyesFootnote: 'El modo también se aplica a adjuntos y capturas de Computer Use.',
-      supportsImages: 'Admite imágenes'
+      supportsImages: 'Admite imágenes',
+      resetDefaults: 'Restaurar valores predeterminados'
     },
     modelMenu: esModelMenu,
     modelOptions: {
