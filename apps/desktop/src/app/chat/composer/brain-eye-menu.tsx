@@ -188,6 +188,83 @@ function formattedValue(value: number | null, digits: number): string {
   return value === null ? '' : value.toFixed(digits)
 }
 
+/** Side-on eye diagram for the «Глаза» tab; all inks come from theme tokens. */
+function EyesDiagram({ label }: { label: string }) {
+  return (
+    <svg
+      aria-label={label}
+      className="w-full max-w-[236px] h-auto mx-auto select-none overflow-visible"
+      data-slot="brain-eye-eyes-svg"
+      role="img"
+      viewBox="0 0 260 112"
+    >
+      <defs>
+        <filter height="160%" id="brain-eye-iris-glow" width="160%" x="-30%" y="-30%">
+          <feGaussianBlur result="blur" stdDeviation="2.5" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+
+      {/* Eyelid crease + almond outline */}
+      <path
+        d="M 44 37 C 82 15 178 12 223 36"
+        fill="none"
+        opacity={0.35}
+        stroke="var(--ui-text-tertiary)"
+        strokeLinecap="round"
+        strokeWidth={1.2}
+      />
+      <path
+        d="M 18 56 C 54 20 96 10 130 10 C 164 10 206 20 242 56 C 206 92 164 102 130 102 C 96 102 54 92 18 56 Z"
+        fill="currentColor"
+        fillOpacity={0.035}
+        stroke="var(--ui-text-tertiary)"
+        strokeLinejoin="round"
+        strokeOpacity={0.55}
+        strokeWidth={1.3}
+      />
+
+      {/* Iris, inner ring, pupil and catchlight */}
+      <circle
+        cx="130"
+        cy="56"
+        fill="var(--dt-primary)"
+        fillOpacity={0.12}
+        filter="url(#brain-eye-iris-glow)"
+        r="35"
+        stroke="var(--dt-primary)"
+        strokeOpacity={0.72}
+        strokeWidth={1.4}
+      />
+      <circle
+        cx="130"
+        cy="56"
+        fill="none"
+        r="25"
+        stroke="var(--dt-primary)"
+        strokeOpacity={0.42}
+        strokeWidth={1}
+      />
+      <circle cx="130" cy="56" fill="var(--dt-primary)" fillOpacity={0.82} r="13" />
+      <circle cx="118" cy="43" fill="var(--ui-bg-elevated)" fillOpacity={0.82} r="5" />
+      <circle cx="142" cy="67" fill="var(--dt-primary)" fillOpacity={0.55} r="2.4" />
+
+      {/* Corner glints */}
+      <path
+        d="M 28 56 C 34 54 38 54 42 56 M 232 56 C 226 54 222 54 218 56"
+        fill="none"
+        stroke="var(--dt-primary)"
+        strokeLinecap="round"
+        strokeOpacity={0.45}
+        strokeWidth={1.1}
+      />
+    </svg>
+  )
+}
+
 export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   const copy = useI18n().t.shell.brainEye
   const view = useSessionView()
@@ -933,6 +1010,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           </TabsContent>
 
           <TabsContent className="flex flex-col gap-3" value="eyes">
+            <EyesDiagram label={copy.eyesTab} />
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">{copy.eyesMode}</span>
               <SegmentedControl

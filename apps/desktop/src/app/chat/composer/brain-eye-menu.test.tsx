@@ -335,6 +335,12 @@ describe('Eyes tab', () => {
     expect(screen.getByText('Смотрит основная модель чата: gpt-6')).toBeTruthy()
     expect(screen.getByText('Режим также применяется к вложениям и скриншотам Computer Use.')).toBeTruthy()
 
+    const eyeSvg = document.querySelector('[data-slot="brain-eye-eyes-svg"]') as SVGSVGElement
+    expect(eyeSvg).toBeTruthy()
+    expect(eyeSvg.getAttribute('viewBox')).toBe('0 0 260 112')
+    expect(eyeSvg.querySelectorAll('circle')).toHaveLength(5)
+    expect(eyeSvg.querySelector('filter#brain-eye-iris-glow')).toBeTruthy()
+
     fireEvent.click(screen.getByRole('button', { name: 'Быстрый VLM' }))
     await waitFor(() =>
       expect(mocks.requestGateway).toHaveBeenCalledWith('config.set', {
