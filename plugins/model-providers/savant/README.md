@@ -5,8 +5,10 @@
 юзера, дальше ход идёт в выбранной модели. Контекст, тулы и стрим проходят через ядро
 Hermes без изменений.
 
-В сборке Savant модели лестницы — особые (`pulsar-v0.2` и `deepseek-v4.1-flash` через
-`custom` / `client.subagent.bond`), роутер — обычный chat-вызов `deepseek-v4.1-flash`.
+В сборке Savant модели лестницы — секретные модели Portal (`quasar-main` поверх pulsar-v0.2,
+`quasar-subagent` поверх deepseek-v4.1-flash; через `custom` / `client.subagent.bond`),
+роутер — `quasar-zero` через System One (`/v1/systemone`). Эти три id не публикуются
+в `/v1/models` и не показываются среди обычных моделей — только внутри плагина.
 
 ## Что внутри
 
@@ -63,24 +65,28 @@ hermes model                          # в списке одна модель: S
 provider: custom             # Savant Portal: custom -> client.subagent.bond/v1
 default_level: base
 router:
-  model: deepseek-v4.1-flash # обычный chat-вызов-роутер (JSON уровня/режима)
-  protocol: chat
+  model: quasar-zero         # System One decision-модель Portal
+  protocol: systemone
+  endpoint: https://client.subagent.bond/v1/systemone
   lookback: 6
   timeout: 20
   fallback_level: base
 levels:
-  life:  {model: deepseek-v4.1-flash, effort: high}                # бытовые вопросы
-  easy:  {model: pulsar-v0.2}                                      # тривиалки
-  base:  {model: pulsar-v0.2, reference: deepseek-v4.1-flash,
-          reference_effort: low, reference_timeout: 20}            # + советник
-  fast:  {model: deepseek-v4.1-flash}                              # скорость
-  plus:  {model: pulsar-v0.2, reference: deepseek-v4.1-flash,
-          reference_effort: low, reference_timeout: 60}            # + советник
-  ultra: {model: pulsar-v0.2, reference: deepseek-v4.1-flash,
+  life:  {model: quasar-subagent, effort: high}                      # бытовые вопросы
+  easy:  {model: quasar-main}                                        # тривиалки
+  base:  {model: quasar-main, reference: quasar-subagent,
+          reference_effort: low, reference_timeout: 20}              # + советник
+  fast:  {model: quasar-subagent}                                    # скорость
+  plus:  {model: quasar-main, reference: quasar-subagent,
+          reference_effort: low, reference_timeout: 60}              # + советник
+  ultra: {model: quasar-main, reference: quasar-subagent,
           reference_effort: high, effort: max,
-          reference_timeout: 90}                                   # мышление на максимум
+          reference_timeout: 90}                                     # мышление на максимум
 reference_timeout: 25   # запасной, если у ступени свой не задан
 ```
+
+Секретные id `quasar-main`, `quasar-subagent`, `quasar-zero` в обычные каталоги/списки
+моделей не добавляются; наружу отдаётся только `quasar-v0.2`.
 
 - `reference` — модель-советник: её ответ добавляется в сообщение рабочей модели.
 - `reference_effort` — её reasoning-уровень (`low` на base, `medium` на plus).

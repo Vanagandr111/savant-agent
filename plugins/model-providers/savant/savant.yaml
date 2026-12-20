@@ -34,7 +34,7 @@ mode_skills:
 # остаётся без повторов. Ретрай — только на ТОЙ ЖЕ main-модели (KV-кэш) и только
 # пока не отдан ни один content/tool_calls чанк; штрафы шлются ровно на запрос
 # ретрая и на следующий ход не переносятся. Ретрай один, дальше — обрыв (как до фикса).
-# Живая проба: потоковый шлюз Savant принимает оба штрафа у pulsar-v0.2.
+# Живая проба: потоковый шлюз Savant принимает оба штрафа у quasar-main.
 runaway_retry:
   enabled: true
   hold_chars: 3000           # сколько символов reasoning держим назад перед выдачей
@@ -43,10 +43,10 @@ runaway_retry:
   frequency_penalty: 0.2
 
 router:
-  # В Savant нет отдельного System One-эндпоинта: уровень решает обычный
-  # чат-вызов доступной модели через custom-провайдер. Ответ — JSON уровня/режима.
-  model: deepseek-v4.1-flash
-  protocol: chat
+  # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
+  model: quasar-zero
+  protocol: systemone
+  endpoint: https://client.subagent.bond/v1/systemone
   lookback: 6          # сколько последних сообщений видит роутер
   max_chars: 1500      # обрезка текущего сообщения
   timeout: 20          # секунд на ответ роутера
@@ -59,32 +59,32 @@ router:
 reference_timeout: 25
 levels:
   life:                          # бытовые и общие вопросы без разработки, без советника
-    model: deepseek-v4.1-flash
+    model: quasar-subagent
     reasoning_effort: high
     reference_timeout: 120
   easy:                          # тривиалки: привет, короткий вопрос
-    model: pulsar-v0.2
-  base:                          # лёгкие задачи: pulsar + советник deepseek
-    model: pulsar-v0.2
-    reference: deepseek-v4.1-flash
+    model: quasar-main
+  base:                          # лёгкие задачи: quasar-main + советник quasar-subagent
+    model: quasar-main
+    reference: quasar-subagent
     reference_effort: low
     advisor_prompt: advisor_short.md
     advisor_max_chars: 3500
     advisor_max_tokens: 1500
     reference_timeout: 20
   fast:                          # обычная работа: скорость, файлы, тулы
-    model: deepseek-v4.1-flash
-  plus:                          # сложная работа: pulsar + советник deepseek, reasoning выше
-    model: pulsar-v0.2
-    reference: deepseek-v4.1-flash
+    model: quasar-subagent
+  plus:                          # сложная работа: quasar-main + советник quasar-subagent, reasoning выше
+    model: quasar-main
+    reference: quasar-subagent
     reference_effort: low
     advisor_prompt: advisor_full.md
     advisor_max_chars: 11000
     advisor_max_tokens: 4000
     reference_timeout: 60
-  ultra:                         # pulsar на максимуме мышления + советник deepseek
-    model: pulsar-v0.2
-    reference: deepseek-v4.1-flash
+  ultra:                         # quasar-main на максимуме мышления + советник quasar-subagent
+    model: quasar-main
+    reference: quasar-subagent
     reference_effort: high
     advisor_prompt: advisor_full.md
     effort: max

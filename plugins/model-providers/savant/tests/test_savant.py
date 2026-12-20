@@ -80,36 +80,37 @@ def main() -> int:
     cfg["trace_path"] = os.path.join(tempfile.gettempdir(), "savant_trace_tests_silent.jsonl")
     ok("шесть уровней", set(cfg["levels"]) == {"life", "easy", "base", "fast", "plus", "ultra"},
        cfg["levels"].keys())
-    ok("life: дипсик с high reasoning",
-       cfg["levels"]["life"]["model"] == "deepseek-v4.1-flash"
+    ok("life: quasar-subagent с high reasoning",
+       cfg["levels"]["life"]["model"] == "quasar-subagent"
        and cfg["levels"]["life"].get("effort") == "high", cfg["levels"]["life"])
     ok("life: reasoning_effort нормализован в effort",
        "reasoning_effort" not in cfg["levels"]["life"], cfg["levels"]["life"])
     ok("life без советника", "reference" not in cfg["levels"]["life"], cfg["levels"]["life"])
-    ok("easy: pulsar", cfg["levels"]["easy"]["model"] == "pulsar-v0.2", cfg["levels"]["easy"])
-    ok("base: pulsar + советник deepseek low",
-       cfg["levels"]["base"]["model"] == "pulsar-v0.2"
-       and cfg["levels"]["base"].get("reference") == "deepseek-v4.1-flash"
+    ok("easy: quasar-main", cfg["levels"]["easy"]["model"] == "quasar-main", cfg["levels"]["easy"])
+    ok("base: quasar-main + советник quasar-subagent low",
+       cfg["levels"]["base"]["model"] == "quasar-main"
+       and cfg["levels"]["base"].get("reference") == "quasar-subagent"
        and cfg["levels"]["base"].get("reference_effort") == "low", cfg["levels"]["base"])
-    ok("fast: deepseek", cfg["levels"]["fast"]["model"] == "deepseek-v4.1-flash", cfg["levels"]["fast"])
-    ok("plus: pulsar + советник deepseek low",
-       cfg["levels"]["plus"]["model"] == "pulsar-v0.2"
-       and cfg["levels"]["plus"].get("reference") == "deepseek-v4.1-flash"
+    ok("fast: quasar-subagent", cfg["levels"]["fast"]["model"] == "quasar-subagent", cfg["levels"]["fast"])
+    ok("plus: quasar-main + советник quasar-subagent low",
+       cfg["levels"]["plus"]["model"] == "quasar-main"
+       and cfg["levels"]["plus"].get("reference") == "quasar-subagent"
        and cfg["levels"]["plus"].get("reference_effort") == "low", cfg["levels"]["plus"])
-    ok("ultra: pulsar + советник high + effort max",
-       cfg["levels"]["ultra"]["model"] == "pulsar-v0.2"
-       and cfg["levels"]["ultra"].get("reference") == "deepseek-v4.1-flash"
+    ok("ultra: quasar-main + советник high + effort max",
+       cfg["levels"]["ultra"]["model"] == "quasar-main"
+       and cfg["levels"]["ultra"].get("reference") == "quasar-subagent"
        and cfg["levels"]["ultra"].get("reference_effort") == "high"
        and cfg["levels"]["ultra"].get("effort") == "max", cfg["levels"]["ultra"])
-    ok("роутер Savant: deepseek chat", cfg["router"]["model"] == "deepseek-v4.1-flash", cfg["router"])
-    ok("роутер: chat-протокол", cfg["router"].get("protocol") == "chat", cfg["router"])
-    ok("роутер: без System One endpoint", not cfg["router"].get("endpoint"), cfg["router"])
+    ok("роутер Savant: quasar-zero", cfg["router"]["model"] == "quasar-zero", cfg["router"])
+    ok("роутер: systemone-протокол", cfg["router"].get("protocol") == "systemone", cfg["router"])
+    ok("роутер: portal System One endpoint",
+       str(cfg["router"].get("endpoint", "")).endswith("/v1/systemone"), cfg["router"])
     ok("провайдер", cfg["provider"] == "custom", cfg["provider"])
 
     print("== id уровней")
     ok("tier_id", lc.tier_id("base") == "quasar-base")
     ok("tier_name", lc.tier_name("quasar-base") == "base")
-    ok("чужая модель не уровень", lc.tier_name("deepseek-v4.1-flash") == "")
+    ok("чужая модель не уровень", lc.tier_name("pulsar-v0.2") == "")
     ok("список id", lc.level_ids(cfg) == ["quasar-life", "quasar-easy", "quasar-base",
                                            "quasar-fast", "quasar-plus", "quasar-ultra"],
        lc.level_ids(cfg))
@@ -141,15 +142,15 @@ def main() -> int:
        .get("source") == "forced",
        lc.route_decision([{"role": "user", "content": "[:)] #quasar:fast диагностика"}], cfg))
 
-    print("== роутинг: обычные запросы решает роутер-модель, не правила")
+    print("== роутинг: обычные запросы решает System One-роутер, не правила")
     router_calls = {"n": 0}
 
-    def fake_llm_route(messages, config, client_kwargs=None):
+    def fake_systemone(messages, config, client_kwargs=None, meta=None):
         router_calls["n"] += 1
         return ("fast", "none")
 
-    real_llm_route = lc.llm_route
-    lc.llm_route = fake_llm_route
+    real_systemone = lc.systemone_route
+    lc.systemone_route = fake_systemone
     try:
         lc.route([{"role": "user", "content": light_text}], cfg)
         ok("лёгкое сообщение идёт в роутер", router_calls["n"] == 1, router_calls)
@@ -163,7 +164,7 @@ def main() -> int:
         ok("префикс задаёт уровень без роутера", got == ("ultra", "none"), got)
         ok("роутер не звался для префикса", router_calls["n"] == 4, router_calls)
     finally:
-        lc.llm_route = real_llm_route
+        lc.systemone_route = real_systemone
 
     print("== ключ хода")
     msgs = [
@@ -303,7 +304,7 @@ def main() -> int:
 
     print("== парсер System One (jev)")
     so = {
-        "model": "jev-1.14",
+        "model": "quasar-zero",
         "answers": {
             "level": {"type": "choice", "choice": "plus", "confidence": 0.97,
                       "probabilities": {"plus": 0.97, "fast": 0.03}},
@@ -328,7 +329,7 @@ def main() -> int:
         {"role": "assistant", "content": None,
          "tool_calls": [{"id": "c1", "type": "function",
                          "function": {"name": "read_file", "arguments": '{"path":"config.yaml"}'}}]},
-        {"role": "tool", "tool_call_id": "c1", "content": "1|model: pulsar-v0.2"},
+        {"role": "tool", "tool_call_id": "c1", "content": "1|model: quasar-main"},
         {"role": "assistant", "content": "Модель в файле mimo"},
         {"role": "user", "content": "А какой провайдер?"},
     ]
@@ -336,7 +337,7 @@ def main() -> int:
     ok("system агента выкинут", all("АГЕНТ" not in m["content"] for m in adv))
     ok("первый — system советника", adv[0]["role"] == "system" and adv[0]["content"].startswith("[режим: советник]"))
     ok("тул-вызов превращён в текст", any("[tool call: read_file" in m["content"] for m in adv))
-    ok("результат тула вплетён в реплику", any("[tool result: 1|model: pulsar-v0.2]" in m["content"] for m in adv))
+    ok("результат тула вплетён в реплику", any("[tool result: 1|model: quasar-main]" in m["content"] for m in adv))
     ok("роли tool больше нет", all(m["role"] != "tool" for m in adv))
     ok("массивов tool_calls нет", all("tool_calls" not in m for m in adv))
     ok("последнее сообщение — user", adv[-1]["role"] == "user", adv[-1])
@@ -426,9 +427,9 @@ def main() -> int:
     ok("оба раза пусто", first == "" and second == "")
 
     print("== reasoning уровня")
-    no_effort = lc.with_reasoning({"model": "x", "stream": True}, "custom", "deepseek-v4.1-flash", None)
+    no_effort = lc.with_reasoning({"model": "x", "stream": True}, "custom", "quasar-subagent", None)
     ok("без effort — kwargs как есть", no_effort == {"model": "x", "stream": True}, no_effort)
-    with_effort = lc.with_reasoning({"model": "x"}, "custom", "deepseek-v4.1-flash", "low")
+    with_effort = lc.with_reasoning({"model": "x"}, "custom", "quasar-subagent", "low")
     ok("с effort — kwargs дополнены", with_effort.get("model") == "x", with_effort)
 
     print("== effort доходит до провайдера")
@@ -441,9 +442,9 @@ def main() -> int:
     print("== клиент: подмена модели и проброс тулов")
     captured: dict = {}
 
-    # юнит-тесты без сети: роутер подменяем (чат-роутер Savant). base+plan — чтобы
+    # юнит-тесты без сети: роутер подменяем (System One Savant). base+plan — чтобы
     # проверять механику директив, а не выбор уровня.
-    lc.llm_route = lambda messages, config, client_kwargs=None: ("base", "plan")
+    lc.systemone_route = lambda messages, config, client_kwargs=None, meta=None: ("base", "plan")
 
     class FakeResp:
         def __init__(self, text: str = "ok") -> None:
@@ -463,8 +464,8 @@ def main() -> int:
         chat = type("Chat", (), {"completions": FakeCompletions()})()
 
     lc._clients[("custom", "https://example.test/v1", "k")] = FakeClient()
-    lc._ep_cache[("custom", "pulsar-v0.2")] = ("https://example.test/v1", "k", "chat_completions", 1e12)
-    lc._ep_cache[("custom", "deepseek-v4.1-flash")] = ("https://example.test/v1", "k", "chat_completions", 1e12)
+    lc._ep_cache[("custom", "quasar-main")] = ("https://example.test/v1", "k", "chat_completions", 1e12)
+    lc._ep_cache[("custom", "quasar-subagent")] = ("https://example.test/v1", "k", "chat_completions", 1e12)
 
     client = lc.SavantClient(config=cfg, client_kwargs={"timeout": 30})
     client.create({
@@ -475,7 +476,7 @@ def main() -> int:
         "stream": True,
         "timeout": 30,
     })
-    ok("модель quasar-v0.2 → роутинг и подмена", captured.get("model") == "pulsar-v0.2", captured.get("model"))
+    ok("модель quasar-v0.2 → роутинг и подмена", captured.get("model") == "quasar-main", captured.get("model"))
     ok("тулы прошли", captured.get("tools"), captured.get("tools"))
     ok("стрим прошёл", captured.get("stream") is True, captured.get("stream"))
     ok("timeout прошёл", captured.get("timeout") == 30, captured.get("timeout"))
@@ -511,7 +512,7 @@ def main() -> int:
     finally:
         lc.route_decision = original_route
     ok("роутер вызван один раз на ход", route_calls["n"] == 0, route_calls)
-    ok("второй вызов: модель та же", captured.get("model") == "pulsar-v0.2", captured.get("model"))
+    ok("второй вызов: модель та же", captured.get("model") == "quasar-main", captured.get("model"))
     ok("второй вызов: директива не задублирована",
        _user_text(captured["messages"]).count("[quasar:mode=plan]") == 1,
        _user_text(captured["messages"])[:300])
@@ -536,14 +537,14 @@ def main() -> int:
     finally:
         lc.route_decision = original_route
     ok("третий вызов: роутер не перезывался", route_calls["n"] == 0, route_calls)
-    ok("третий вызов: та же модель", captured.get("model") == "pulsar-v0.2", captured.get("model"))
+    ok("третий вызов: та же модель", captured.get("model") == "quasar-main", captured.get("model"))
     ok("третий вызов: совет один раз, не задублирован",
        _user_text(captured["messages"]).count("[quasar:ref]") == 1, _user_text(captured["messages"])[:200])
 
     print("== клиент: чужая модель (aux) уходит как есть")
     captured.clear()
-    client.create({"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "сжатие"}], "stream": False})
-    ok("aux не тронут", captured.get("model") == "deepseek-v4.1-flash", captured.get("model"))
+    client.create({"model": "quasar-subagent", "messages": [{"role": "user", "content": "сжатие"}], "stream": False})
+    ok("aux не тронут", captured.get("model") == "quasar-subagent", captured.get("model"))
     ok("aux без директив", "[quasar:" not in _user_text(captured["messages"]), _user_text(captured["messages"]))
 
     print("== в /model светится одна модель")
@@ -579,21 +580,21 @@ def main() -> int:
 
     badge = lc.build_badge(
         {"level": "plus", "mode": "grill", "mode_source": "rule", "source": "jev", "confidence": 0.97},
-        cfg["levels"]["plus"], {"status": "ok", "ms": 1420, "chars": 812, "model": "deepseek-v4.1-flash"},
+        cfg["levels"]["plus"], {"status": "ok", "ms": 1420, "chars": 812, "model": "quasar-subagent"},
         think_tokens=120)
     ok("бейдж: голова — ступень, источник, режим",
        badge.startswith("[quasar: dev/plus | jev(0.97) | grill(rule)]"), badge)
     ok("бейдж: советник с effort из конфига, секундами и статусом",
-       f"adv: deepseek-v4.1-flash({cfg['levels']['plus'].get('reference_effort')}, 1.4s, ok)" in badge,
+       f"adv: quasar-subagent({cfg['levels']['plus'].get('reference_effort')}, 1.4s, ok)" in badge,
        badge)
     ok("бейдж: стрелка и основная модель с think",
-       "→ main: pulsar-v0.2(auto, think: 120t)" in badge, badge)
+       "→ main: quasar-main(auto, think: 120t)" in badge, badge)
 
     badge_flat = lc.build_badge(
         {"level": "fast", "mode": "none", "mode_source": "jev", "source": "jev", "confidence": None},
         cfg["levels"]["fast"], None, think_tokens=0)
     ok("бейдж одной модели: effort auto и think 0t",
-       badge_flat == "[quasar: dev/fast | jev | none] deepseek-v4.1-flash (effort: auto, think: 0t)",
+       badge_flat == "[quasar: dev/fast | jev | none] quasar-subagent (effort: auto, think: 0t)",
        badge_flat)
 
     badge_ultra = lc.build_badge(
@@ -601,8 +602,8 @@ def main() -> int:
         cfg["levels"]["ultra"], None)
     ok("бейдж: effort ступени и think ? без usage",
        "[quasar: dev/ultra | forced | none]" in badge_ultra
-       and "adv: deepseek-v4.1-flash(high, 0.0s, fallback)" in badge_ultra
-       and "→ main: pulsar-v0.2(max, think: ?)" in badge_ultra,
+       and "adv: quasar-subagent(high, 0.0s, fallback)" in badge_ultra
+       and "→ main: quasar-main(max, think: ?)" in badge_ultra,
        badge_ultra)
 
     print("== вырезка бейджа из истории")
@@ -682,7 +683,7 @@ def main() -> int:
     ok("бейдж: статус cached у советника из кэша", ", cached)" in cached_badge, cached_badge)
     ok("бейдж: ступень у кэша", "dev/plus" in cached_badge, cached_badge)
     ok("бейдж: adv-модель из ступени, если state без модели",
-       "adv: deepseek-v4.1-flash(" in cached_badge, cached_badge)
+       "adv: quasar-subagent(" in cached_badge, cached_badge)
 
     class ToolResp:
         def __init__(self) -> None:
@@ -850,7 +851,7 @@ def main() -> int:
         {"level": "plus", "mode": "grill", "source": "jev", "mode_source": "jev",
          "confidence": 0.97, "is_dev": 0.9},
         cfg["levels"]["plus"], [{"role": "user", "content": "x"}],
-        {"status": "ok", "ms": 1200, "chars": 900, "model": "deepseek-v4.1-flash",
+        {"status": "ok", "ms": 1200, "chars": 900, "model": "quasar-subagent",
          "response": "ВЕРДИКТ: брать", "usage": {"prompt_tokens": 10}},
         True)
     record["turn_ms"] = 42
@@ -927,8 +928,8 @@ def main() -> int:
     print("== бейдж нового формата: вырезка, think из usage-чанка, 403-ротация")
     new_hist = [{
         "role": "assistant",
-        "content": "ответ\n\n[quasar: plus | jev(0.97) | grill(rule)] adv: deepseek-v4.1-flash(medium, 1.4s, ok) "
-                   "→ main: pulsar-v0.2(auto, think: 120t)",
+        "content": "ответ\n\n[quasar: plus | jev(0.97) | grill(rule)] adv: quasar-subagent(medium, 1.4s, ok) "
+                   "→ main: quasar-main(auto, think: 120t)",
     }]
     ok("вырезка нового формата возвращает текст побайтово",
        lc.strip_badges(new_hist)[0]["content"] == "ответ",
@@ -980,7 +981,7 @@ def main() -> int:
         c_fwd = lc.SavantClient(config=cfg, client_kwargs={})
         raised = False
         try:
-            c_fwd._forward({"messages": []}, cfg, "pulsar-v0.2", None)
+            c_fwd._forward({"messages": []}, cfg, "quasar-main", None)
         except _Http403:
             raised = True
         ok("403 без живого ключа: пробрасываем ошибку", raised)
@@ -991,7 +992,7 @@ def main() -> int:
         lc.rotate_pool_key = lambda provider, failed, status: "dead-key"
         raised = False
         try:
-            c_fwd._forward({"messages": []}, cfg, "pulsar-v0.2", None)
+            c_fwd._forward({"messages": []}, cfg, "quasar-main", None)
         except _Http403:
             raised = True
         ok("403: тот же ключ из пула не повторяем", raised and calls["n"] == 1, calls)
@@ -1008,7 +1009,7 @@ def main() -> int:
         lc.rotate_pool_key = rotate_rec
         lc.target_client = lambda provider, model, kw, refresh=False: (
             FakeClient("dead-key", True) if not refresh else FakeClient("live-key", False))
-        out = c_fwd._forward({"messages": []}, cfg, "pulsar-v0.2", None)
+        out = c_fwd._forward({"messages": []}, cfg, "quasar-main", None)
         ok("403: после ротации повтор с новым ключом", out == "ok-response" and calls["keys"] == ["dead-key", "live-key"],
            calls["keys"])
         ok("403: в пул передан статус и сбойный ключ",
@@ -1046,14 +1047,14 @@ def main() -> int:
     ok("ultra: reasoning_effort=max в запросе main",
        captured_effort.get("reasoning_effort") == "max", captured_effort.get("reasoning_effort"))
     ok("with_reasoning: фолбэк reasoning_effort для mimo",
-       lc.with_reasoning({}, "custom", "pulsar-v0.2", "high").get("reasoning_effort") == "high")
+       lc.with_reasoning({}, "custom", "quasar-main", "high").get("reasoning_effort") == "high")
     ok("бейдж ultra несёт think из usage",
        "think: 42t" in (resp_eff.choices[0].message.content or ""),
        resp_eff.choices[0].message.content)
 
     print("== 2) честный статус советника в бейдже")
     dec_base = {"level": "plus", "mode": "none", "mode_source": "jev", "source": "jev", "confidence": 0.7}
-    adv_state = {"status": "fallback", "ms": 65000, "chars": 0, "model": "deepseek-v4.1-flash"}
+    adv_state = {"status": "fallback", "ms": 65000, "chars": 0, "model": "quasar-subagent"}
     b_fb = lc.build_badge(dec_base, cfg["levels"]["plus"], adv_state, advisor_fresh=False, think_tokens=0)
     ok("бейдж: fallback виден рядом с cached", "fallback, cached" in b_fb, b_fb)
     b_tr = lc.build_badge(dec_base, cfg["levels"]["plus"],
@@ -1073,7 +1074,7 @@ def main() -> int:
                                               "tools_at": 2},
                            "effective_effort": "low", "mode": "none", "mode_source": "jev",
                            "source": "jev", "confidence": 0.5},
-                          {"model": "deepseek-v4.1-flash"}, None, think_tokens=7)
+                          {"model": "quasar-subagent"}, None, think_tokens=7)
     ok("бейдж: домен + сдвиг effort вверх",
        b_up.startswith("[quasar: dev/fast | jev(0.50) | none | effort: auto→low | shift=jev(0.84)]")
        and "think: 7t" in b_up, b_up)
@@ -1083,9 +1084,9 @@ def main() -> int:
                                                 "tools_at": 5},
                              "effective_effort": "medium", "mode": "none", "mode_source": "jev",
                              "source": "jev", "confidence": 0.44},
-                            {"model": "pulsar-v0.2", "reference": "deepseek-v4.1-flash"},
+                            {"model": "quasar-main", "reference": "quasar-subagent"},
                             {"status": "ok", "ms": 1200, "chars": 500,
-                             "model": "deepseek-v4.1-flash"},
+                             "model": "quasar-subagent"},
                             advisor_fresh=True, think_tokens=3)
     ok("бейдж: сдвиг вниз и домен general",
        b_down.startswith("[quasar: general/plus | jev(0.44) | none | effort: high→medium | shift=jev(0.90)]")
@@ -1093,7 +1094,7 @@ def main() -> int:
     b_plain = lc.build_badge({"level": "base", "domain": "dev", "effective_effort": None,
                               "mode": "none", "mode_source": "jev", "source": "jev",
                               "confidence": 0.94},
-                             {"model": "pulsar-v0.2"}, None, think_tokens=0)
+                             {"model": "quasar-main"}, None, think_tokens=0)
     ok("бейдж без сдвига: effort auto, поля shift нет",
        b_plain.startswith("[quasar: dev/base | jev(0.94) | none]")
        and "effort: auto" in b_plain and "shift=" not in b_plain, b_plain)
@@ -1119,10 +1120,10 @@ def main() -> int:
     ok("шкала mimo [None, low, medium, high, max]",
        mimo_scale == [None, "low", "medium", "high", "max"], mimo_scale)
     ok("семейство по имени модели",
-       lc.effort_family("deepseek-v4.1-flash") == "deepseek"
-       and lc.effort_family("pulsar-v0.2") == "mimo"
+       lc.effort_family("quasar-subagent") == "deepseek"
+       and lc.effort_family("quasar-main") == "mimo"
        and lc.effort_family("glm-5.3-flash") is None,
-       (lc.effort_family("deepseek-v4.1-flash"), lc.effort_family("pulsar-v0.2"),
+       (lc.effort_family("quasar-subagent"), lc.effort_family("quasar-main"),
         lc.effort_family("glm-5.3-flash"), lc.__file__))
     ok("старт по effort ступени", lc.effort_index(ds_scale, "high") == 2)
     ok("effort вне шкалы модели → None/индекс 0", lc.effort_index(ds_scale, "max") == 0)
@@ -1141,12 +1142,12 @@ def main() -> int:
     try:
         # Для многошаговых проверок берём 5-ступенчатую шкалу mimo: у deepseek
         # теперь [None, low, high] и на ней не проверить три сдвига подряд.
-        ds_level = {"model": "pulsar-v0.2", "provider": "custom"}
-        plus_level = {"model": "pulsar-v0.2", "provider": "custom",
-                      "reference": "deepseek-v4.1-flash"}
+        ds_level = {"model": "quasar-main", "provider": "custom"}
+        plus_level = {"model": "quasar-main", "provider": "custom",
+                      "reference": "quasar-subagent"}
 
         def state_of(idx=0, shifts=0, seen=0, last=-100, refresh=False):
-            return {"tier": "fast", "model": "pulsar-v0.2", "idx": idx,
+            return {"tier": "fast", "model": "quasar-main", "idx": idx,
                     "shifts": shifts, "tools_seen": seen, "last_shift_at": last,
                     "fail_streak": 0, "ok_streak": 0, "advisor_refresh_used": refresh}
 
@@ -1178,7 +1179,7 @@ def main() -> int:
            and (d1.get("effort_scaling") or {}).get("question") == "need_deeper",
            (c1._turn_state["k1"], d1.get("effort_scaling")))
         ok("скейлер не меняет домен и модель",
-           d1.get("domain") == "dev" and c1._turn_state["k1"]["model"] == "pulsar-v0.2",
+           d1.get("domain") == "dev" and c1._turn_state["k1"]["model"] == "quasar-main",
            d1)
 
         # (б) cooldown: новый сбой через 1 тул — jev не зван
@@ -1284,7 +1285,7 @@ def main() -> int:
         ok("после сдвига в kwargs main уходит reasoning_effort=low",
            captured_shift.get("reasoning_effort") == "low", captured_shift.get("reasoning_effort"))
         ok("модель в ходе осталась той же",
-           captured_shift.get("model") == "deepseek-v4.1-flash", captured_shift.get("model"))
+           captured_shift.get("model") == "quasar-subagent", captured_shift.get("model"))
         badge7 = resp7.choices[0].message.content or ""
         ok("бейдж несёт домен и сдвиг effort",
            "[quasar: dev/fast" in badge7 and "effort: auto→low" in badge7
@@ -1307,8 +1308,8 @@ def main() -> int:
             self.closed = True
             self.gen.close()
 
-    fast_level = {"model": "deepseek-v4.1-flash", "provider": "custom",
-                  "reference": "deepseek-v4.1-flash", "reference_effort": "low",
+    fast_level = {"model": "quasar-subagent", "provider": "custom",
+                  "reference": "quasar-subagent", "reference_effort": "low",
                   "reference_timeout": 0.05, "advisor_max_chars": 4000,
                   "advisor_max_tokens": 1500, "advisor_prompt": "advisor_short.md"}
 
@@ -1460,14 +1461,14 @@ def main() -> int:
 
     out_loop = list(lc.runaway_guard_stream(
         _loop_stream(), _retry_factory, hold_chars=3000, max_retries=1,
-        trace=trace_rp, retry_note={"model": "pulsar-v0.2", "presence_penalty": 0.2}))
+        trace=trace_rp, retry_note={"model": "quasar-main", "presence_penalty": 0.2}))
     ok("guard: петля поймана, ретрай ровно один", retry_calls["n"] == 1, retry_calls)
     ok("guard: петля не ушла ядру",
        not any(loop_unit in (lc._reasoning_of(c) or "") for c in out_loop))
     ok("guard: после ретрая поток чист",
        "чистое рассуждение после ретрая" in "".join(lc._reasoning_of(c) for c in out_loop))
     ok("guard: ретрай записан в трейс (модель + штрафы)",
-       (trace_rp["main"].get("runaway_retry") or {}).get("model") == "pulsar-v0.2"
+       (trace_rp["main"].get("runaway_retry") or {}).get("model") == "quasar-main"
        and trace_rp["main"]["runaway_retry"].get("presence_penalty") == 0.2
        and trace_rp["main"]["runaway_retry"].get("attempt") == 1, trace_rp)
 
@@ -1504,10 +1505,10 @@ def main() -> int:
 
     def fake_forward_loop(self, kw, config, model, level):
         forward_calls.append((model, dict(kw)))
-        if model != "pulsar-v0.2":
+        if model != "quasar-main":
             return iter([_CC("совет")])  # советник (deepseek)
         # Первая main-попытка закручивается в петлю, ретрай — чистый.
-        if any(m == "pulsar-v0.2" for m, _ in forward_calls[:-1]):
+        if any(m == "quasar-main" for m, _ in forward_calls[:-1]):
             return iter([_RC("спокойное рассуждение"), _CC("готово")])
         return _loop_stream()
 
@@ -1528,7 +1529,7 @@ def main() -> int:
         lc.SavantClient._forward = real_forward_loop
     calls_first = forward_calls[:first_n]
     calls_next = forward_calls[first_n:]
-    mimo_first = [kw for m, kw in calls_first if m == "pulsar-v0.2"]
+    mimo_first = [kw for m, kw in calls_first if m == "quasar-main"]
     ok("create: ретрай на ТОЙ ЖЕ main-модели (KV-кэш не теряем)",
        len(mimo_first) == 2, [m for m, _ in calls_first])
     ok("create: первый main-запрос без штрафов",

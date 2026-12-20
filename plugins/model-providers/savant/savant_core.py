@@ -83,9 +83,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "frequency_penalty": 0.2,
     },
     "router": {
-        # Обычный чат-роутер через custom-провайдер (без отдельного System One).
-        "model": "deepseek-v4.1-flash",
-        "protocol": "chat",
+        # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
+        "model": "quasar-zero",
+        "protocol": "systemone",
+        "endpoint": "https://client.subagent.bond/v1/systemone",
         "lookback": 6,
         "max_chars": 1500,
         "timeout": 20,
@@ -93,19 +94,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "fallback_mode": "none",
     },
     "levels": {
-        "life": {"model": "deepseek-v4.1-flash", "effort": "high",
+        "life": {"model": "quasar-subagent", "effort": "high",
                  "reference_timeout": 120},
-        "easy": {"model": "pulsar-v0.2"},
-        "base": {"model": "pulsar-v0.2", "reference": "deepseek-v4.1-flash",
+        "easy": {"model": "quasar-main"},
+        "base": {"model": "quasar-main", "reference": "quasar-subagent",
                  "reference_effort": "low", "advisor_prompt": "advisor_short.md",
                  "advisor_max_chars": 3500, "advisor_max_tokens": 1500,
                  "reference_timeout": 20},
-        "fast": {"model": "deepseek-v4.1-flash"},
-        "plus": {"model": "pulsar-v0.2", "reference": "deepseek-v4.1-flash",
+        "fast": {"model": "quasar-subagent"},
+        "plus": {"model": "quasar-main", "reference": "quasar-subagent",
                  "reference_effort": "low", "advisor_prompt": "advisor_full.md",
                  "advisor_max_chars": 11000, "advisor_max_tokens": 4000,
                  "reference_timeout": 60},
-        "ultra": {"model": "pulsar-v0.2", "reference": "deepseek-v4.1-flash",
+        "ultra": {"model": "quasar-main", "reference": "quasar-subagent",
                   "reference_effort": "high", "effort": "max",
                   "advisor_prompt": "advisor_full.md",
                   "advisor_max_chars": 15000, "advisor_max_tokens": 8000,
@@ -897,10 +898,10 @@ def systemone_route(messages: list[dict], cfg: dict[str, Any], client_kwargs: di
     if not endpoint:
         return None
     provider = str(cfg["provider"])
-    _base, api_key, _mode = resolve_endpoint(provider, str(router_cfg.get("model") or "jev-1.14"))
+    _base, api_key, _mode = resolve_endpoint(provider, str(router_cfg.get("model") or "quasar-zero"))
 
     payload = {
-        "model": router_cfg.get("model") or "jev-1.14",
+        "model": router_cfg.get("model") or "quasar-zero",
         "state": _router_payload(messages, cfg),
         "questions": {
             "level": {
@@ -1207,9 +1208,9 @@ def mode_directive(cfg: dict[str, Any], mode: str, messages: list[dict],
 def effort_family(model: str) -> str | None:
     """Семейство модели для шкалы effort (ТЗ): deepseek | mimo | None (не масштабируем)."""
     low = str(model or "").lower()
-    if "deepseek" in low:
+    if "deepseek" in low or "quasar-subagent" in low:
         return "deepseek"
-    if "mimo" in low or "pulsar" in low:
+    if "mimo" in low or "pulsar" in low or "quasar-main" in low:
         return "mimo"
     return None
 
@@ -1265,13 +1266,13 @@ def systemone_shift(question: str, instructions: str, messages: list[dict],
     if not endpoint:
         return None
     provider = str(cfg["provider"])
-    _base, api_key, _mode = resolve_endpoint(provider, str(router_cfg.get("model") or "jev-1.14"))
+    _base, api_key, _mode = resolve_endpoint(provider, str(router_cfg.get("model") or "quasar-zero"))
     user_request, _ = _last_user(messages)
     recent = [_clip(_flatten_text(m.get("content") or ""), TOOL_PREVIEW)
               for m in [x for x in _turn_messages(messages)
                         if isinstance(x, dict) and x.get("role") == "tool"][-3:]]
     payload = {
-        "model": router_cfg.get("model") or "jev-1.14",
+        "model": router_cfg.get("model") or "quasar-zero",
         "state": {"user_request": str(user_request or ""), "recent_tools": recent},
         "questions": {question: {"type": "noul", "instructions": instructions}},
     }

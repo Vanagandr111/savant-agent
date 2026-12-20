@@ -121,7 +121,7 @@ savant_profile = SavantProfile(
     base_url=f"https://{savant_core.PLUGIN_NAME}.invalid/v1",
     api_mode="chat_completions",
     supports_streaming=True,
-    default_aux_model="deepseek-v4.1-flash",
+    default_aux_model="quasar-subagent",
     fallback_models=[savant_core.MAIN_ID],
     model_capabilities=_capabilities(),
 )
