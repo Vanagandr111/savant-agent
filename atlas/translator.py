@@ -8,6 +8,7 @@ blocks, frontmatter and inline technical tokens stay untouched.
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import re
@@ -22,6 +23,11 @@ from atlas.vault import AtlasVault, resolve_inside, utc_now_iso
 CACHE_DIR = ".cache"
 CACHE_FILE = "translations.db"
 MAX_ENTRIES = 1000
+CHUNK_MAX_BLOCKS = 6
+CHUNK_MAX_CHARS = 2500
+TRANSLATE_CONCURRENCY = 3
+CHUNK_TIMEOUT_S = 90.0
+CHUNK_MAX_TOKENS = 4096
 SUPPORTED_LANGS = {"ru", "en"}
 FENCE_RE = re.compile(r"(?ms)^(```|~~~)[^\n]*\n.*?\n\1[ \t]*$")
 BLANK_RE = re.compile(r"(\n[ \t]*\n+)")
@@ -207,6 +213,14 @@ def _parse_translated_blocks(raw: str, expected: int) -> list[str]:
 
 
 def _llm_translate(blocks: list[str], lang: str) -> list[str]:
+    return _translate_masked_chunk(blocks, lang, None)
+
+
+def _translate_masked_chunk(
+    blocks: list[str],
+    lang: str,
+    aux_call: Optional[Callable[..., str]],
+) -> list[str]:
     if not blocks:
         return []
     system_prompt = (
@@ -218,10 +232,95 @@ def _llm_translate(blocks: list[str], lang: str) -> list[str]:
     )
     user_prompt = json.dumps({"target_lang": lang, "blocks": blocks}, ensure_ascii=False)
     try:
-        raw = call_aux_model(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
+        if aux_call is None:
+            raw = call_aux_model(
+                system_prompt, user_prompt, max_tokens=CHUNK_MAX_TOKENS, timeout=CHUNK_TIMEOUT_S
+            )
+        else:
+            raw = aux_call(
+                system_prompt, user_prompt, max_tokens=CHUNK_MAX_TOKENS, timeout=CHUNK_TIMEOUT_S
+            )
+    except TranslationError:
+        raise
     except Exception as exc:
         raise TranslationError(f"LLM translation request failed: {exc}") from exc
     return _parse_translated_blocks(raw, len(blocks))
+
+
+def _chunk_masked(masked: list[str]) -> list[list[int]]:
+    """Group block indexes into compact model requests (<=6 blocks, <=2500 chars)."""
+    chunks: list[list[int]] = []
+    current: list[int] = []
+    current_chars = 0
+    for index, block in enumerate(masked):
+        size = len(block)
+        if current and (
+            len(current) >= CHUNK_MAX_BLOCKS or current_chars + size > CHUNK_MAX_CHARS
+        ):
+            chunks.append(current)
+            current = []
+            current_chars = 0
+        current.append(index)
+        current_chars += size
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _translate_chunks(
+    needed: list[str],
+    lang: str,
+    aux_call: Optional[Callable[..., str]],
+    on_chunk: Optional[Callable[[list[tuple[str, str]]], None]] = None,
+) -> dict[str, str]:
+    """Translate unique blocks in bounded parallel chunks, reporting each finished chunk."""
+    if not needed:
+        return {}
+    masked: list[str] = []
+    token_sets: list[list[str]] = []
+    for block in needed:
+        masked_block, tokens = mask_inline(block)
+        masked.append(masked_block)
+        token_sets.append(tokens)
+    chunks = _chunk_masked(masked)
+    results: dict[str, str] = {}
+    errors: list[Exception] = []
+    workers = max(1, min(TRANSLATE_CONCURRENCY, len(chunks)))
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=workers, thread_name_prefix="atlas-translate"
+    ) as executor:
+        futures = {
+            executor.submit(
+                _translate_masked_chunk,
+                [masked[index] for index in chunk],
+                lang,
+                aux_call,
+            ): chunk
+            for chunk in chunks
+        }
+        for future in concurrent.futures.as_completed(futures):
+            chunk = futures[future]
+            try:
+                translated = future.result()
+            except Exception as exc:
+                errors.append(exc)
+                continue
+            pairs = [
+                (
+                    _block_hash(needed[index]),
+                    restore_inline(str(item), token_sets[index]),
+                )
+                for index, item in zip(chunk, translated)
+            ]
+            results.update(pairs)
+            if on_chunk is not None:
+                on_chunk(pairs)
+    if errors:
+        first = errors[0]
+        if isinstance(first, TranslationError):
+            raise first
+        raise TranslationError(f"LLM translation request failed: {first}") from first
+    return results
 
 
 def _translate_needed(
@@ -232,26 +331,7 @@ def _translate_needed(
 ) -> dict[str, str]:
     if not needed:
         return {}
-    masked: list[str] = []
-    token_sets: list[list[str]] = []
-    for block in needed:
-        masked_block, tokens = mask_inline(block)
-        masked.append(masked_block)
-        token_sets.append(tokens)
-    if aux_call is None:
-        translated = _llm_translate(masked, lang)
-    else:
-        system_prompt = "Translate Markdown blocks to target language and return JSON {\"blocks\": [...]}."
-        user_prompt = json.dumps({"target_lang": lang, "blocks": masked}, ensure_ascii=False)
-        try:
-            raw = aux_call(system_prompt, user_prompt, max_tokens=2400, timeout=120.0)
-        except Exception as exc:
-            raise TranslationError(f"LLM translation request failed: {exc}") from exc
-        translated = _parse_translated_blocks(raw, len(masked))
-    return {
-        _block_hash(original): restore_inline(str(item), token_sets[index])
-        for index, (original, item) in enumerate(zip(needed, translated, strict=False))
-    }
+    return _translate_chunks(needed, lang, aux_call)
 
 
 def _trim_lru(conn: sqlite3.Connection, max_entries: int = MAX_ENTRIES) -> int:
@@ -318,6 +398,7 @@ def translate_note(
                     "cached": True,
                     "stale": False,
                     "delta_blocks": 0,
+                    "chunks": 0,
                     "model_id": str(row["model_id"] or model_id),
                     "file_hash": file_hash,
                     "updated_at": row["updated_at"],
@@ -331,27 +412,49 @@ def translate_note(
                 if force or block_hash not in old_map:
                     seen_hash.add(block_hash)
                     unique_needed.append(block)
+            block_hashes = [_block_hash(block) for block in blocks]
             new_translations = {} if force else dict(old_map)
-            translated_map = _translate_needed(unique_needed, language, blocks, aux_call)
-            new_translations.update(translated_map)
-            current_hashes = {_block_hash(block) for block in blocks}
-            final_map = {h: new_translations[h] for h in current_hashes if h in new_translations}
-            ordered = [(h, final_map[h]) for h in [_block_hash(block) for block in blocks] if h in final_map]
-            # Preserve order while de-duplicating hashes for storage.
-            stored: list[tuple[str, str]] = []
-            stored_seen: set[str] = set()
-            for block_hash, translated in ordered:
-                if block_hash in stored_seen:
-                    continue
-                stored_seen.add(block_hash)
-                stored.append((block_hash, translated))
-            updated_at = utc_now_iso()
-            with conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO note_translations"
-                    "(note_path, lang, file_hash, model_id, blocks_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (rel, language, file_hash, model_id, _blocks_json(stored), updated_at),
+
+            def _store(conn: sqlite3.Connection, file_hash_value: str, updated_at_value: str) -> None:
+                ordered = [
+                    (block_hash, new_translations[block_hash])
+                    for block_hash in block_hashes
+                    if block_hash in new_translations
+                ]
+                stored: list[tuple[str, str]] = []
+                stored_seen: set[str] = set()
+                for block_hash, translated in ordered:
+                    if block_hash in stored_seen:
+                        continue
+                    stored_seen.add(block_hash)
+                    stored.append((block_hash, translated))
+                with conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO note_translations"
+                        "(note_path, lang, file_hash, model_id, blocks_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (rel, language, file_hash_value, model_id, _blocks_json(stored), updated_at_value),
+                    )
+
+            chunk_count = 0
+            if unique_needed:
+                chunk_count = len(
+                    _chunk_masked([mask_inline(block)[0] for block in unique_needed])
                 )
+
+                def _on_chunk(pairs: list[tuple[str, str]]) -> None:
+                    # Persist every completed chunk immediately under a partial marker,
+                    # so an interrupted/retried translation keeps all finished chunks.
+                    new_translations.update(pairs)
+                    _store(conn, f"{file_hash}:partial", utc_now_iso())
+
+                translated_map = _translate_chunks(
+                    unique_needed, language, aux_call, on_chunk=_on_chunk
+                )
+                new_translations.update(translated_map)
+            current_hashes = set(block_hashes)
+            final_map = {h: new_translations[h] for h in current_hashes if h in new_translations}
+            updated_at = utc_now_iso()
+            _store(conn, file_hash, updated_at)
             _trim_lru(conn, max_entries)
             return {
                 "ok": True,
@@ -361,6 +464,7 @@ def translate_note(
                 "cached": False,
                 "stale": False,
                 "delta_blocks": len(unique_needed),
+                "chunks": chunk_count,
                 "model_id": model_id,
                 "file_hash": file_hash,
                 "updated_at": updated_at,

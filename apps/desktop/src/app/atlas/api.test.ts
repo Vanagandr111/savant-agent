@@ -99,20 +99,23 @@ describe('atlas API client', () => {
     expect(guideCall.body.active_core).toBe('getting-started')
 
     await getAtlasTranslation('cores/demo/wiki/concepts/a.md', 'ru')
-    const getTranslation = mockHermes.mock.calls.at(-1)?.[0] as { path: string }
+    const getTranslation = mockHermes.mock.calls.at(-1)?.[0] as { path: string; timeoutMs?: number }
     expect(getTranslation.path).toContain('/api/atlas/note/translate?')
     expect(getTranslation.path).toContain('lang=ru')
     expect(getTranslation.path).toContain('path=cores%2Fdemo')
+    expect(getTranslation.timeoutMs).toBe(180_000)
 
     await postAtlasNoteTranslate({ path: 'cores/demo/wiki/concepts/a.md', lang: 'ru', force: true })
     const postTranslation = mockHermes.mock.calls.at(-1)?.[0] as {
       path: string
       method: string
       body: Record<string, unknown>
+      timeoutMs?: number
     }
     expect(postTranslation.path).toBe('/api/atlas/note/translate')
     expect(postTranslation.method).toBe('POST')
     expect(postTranslation.body.force).toBe(true)
+    expect(postTranslation.timeoutMs).toBe(180_000)
 
     await getAtlasUnseen()
     expect((mockHermes.mock.calls.at(-1)?.[0] as { path: string }).path).toBe('/api/atlas/unseen')

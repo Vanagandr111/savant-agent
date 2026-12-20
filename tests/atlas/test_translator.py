@@ -138,6 +138,80 @@ def test_translation_error_is_reported_not_faked(tmp_path, monkeypatch):
     assert stored["cached"] is False
 
 
+def test_large_note_is_chunked_and_each_chunk_is_compact(tmp_path):
+    vault = _vault(tmp_path)
+    rel = "cores/demo/wiki/concepts/large.md"
+    paragraphs = [f"Paragraph number {index} describes Savant Atlas chunking behavior in detail.\n" for index in range(18)]
+    body = "---\nid: demo/large\ntitle: Large\ntype: concept\ncore: demo\ntags: [large]\n---\n\n# Large Note\n\n" + "\n".join(paragraphs)
+    vault.write_note(rel, body)
+    calls: list[tuple[int, int]] = []
+
+    def aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        payload = json.loads(user_prompt)
+        blocks = payload["blocks"]
+        calls.append((len(blocks), sum(len(block) for block in blocks)))
+        return json.dumps({"blocks": [f"RU {block}" for block in blocks]})
+
+    result = translator.translate_note(vault, rel, "ru", aux_call=aux)
+    assert result["cached"] is False
+    assert result["chunks"] == len(calls) >= 3
+    assert all(count <= translator.CHUNK_MAX_BLOCKS for count, _ in calls)
+    assert all(chars <= translator.CHUNK_MAX_CHARS for _, chars in calls)
+    assert sum(count for count, _ in calls) >= 18
+    assert result["translated"].count("RU Paragraph number") == 18
+
+
+def test_completed_chunks_survive_failed_chunk_and_resume_from_cache(tmp_path):
+    vault = _vault(tmp_path)
+    rel = "cores/demo/wiki/concepts/partial.md"
+    paragraphs = [f"Unique block {index} for partial translation recovery.\n" for index in range(14)]
+    body = "---\nid: demo/partial\ntitle: Partial\ntype: concept\ncore: demo\ntags: [partial]\n---\n\n# Partial Note\n\n" + "\n".join(paragraphs)
+    vault.write_note(rel, body)
+    first_calls: list[int] = []
+
+    def flaky(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        payload = json.loads(user_prompt)
+        blocks = payload["blocks"]
+        first_calls.append(len(blocks))
+        if any("Unique block 13 " in block for block in blocks):
+            raise RuntimeError("chunk timeout")
+        return json.dumps({"blocks": [f"RU {block}" for block in blocks]})
+
+    with pytest.raises(translator.TranslationError):
+        translator.translate_note(vault, rel, "ru", aux_call=flaky)
+    conn = translator._open_existing(vault)
+    assert conn is not None
+    row = conn.execute(
+        "SELECT file_hash, blocks_json FROM note_translations WHERE note_path = ? AND lang = ?",
+        (rel, "ru"),
+    ).fetchone()
+    conn.close()
+    assert row is not None and str(row["file_hash"]).endswith(":partial")
+    saved_hashes = {item["hash"] for item in translator._parse_blocks(str(row["blocks_json"]))}
+    # All blocks except the failing last chunk are already persisted.
+    failed_hashes = {
+        translator._block_hash(f"Unique block {index} for partial translation recovery.")
+        for index in range(14)
+        if index >= 12
+    }
+    assert saved_hashes and not (saved_hashes & failed_hashes)
+    retry_calls: list[int] = []
+
+    def healthy(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        payload = json.loads(user_prompt)
+        blocks = payload["blocks"]
+        retry_calls.append(len(blocks))
+        return json.dumps({"blocks": [f"RU {block}" for block in blocks]})
+
+    retried = translator.translate_note(vault, rel, "ru", aux_call=healthy)
+    assert retried["cached"] is False
+    assert retried["delta_blocks"] < 14
+    assert sum(retry_calls) == retried["delta_blocks"]
+    assert retried["translated"].count("RU Unique block") == 14
+    stored = translator.get_cached_translation(vault, rel, "ru")
+    assert stored["cached"] is True and stored["stale"] is False
+
+
 def test_aux_route_follows_smart_mode_when_slot_empty(monkeypatch):
     from atlas import aux_route
 

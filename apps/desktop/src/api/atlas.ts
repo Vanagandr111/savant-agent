@@ -662,10 +662,14 @@ export interface AtlasTranslationResponse {
   cached: boolean
   stale: boolean
   delta_blocks?: number
+  chunks?: number
   model_id?: string
   file_hash?: string
   updated_at?: string
 }
+
+/** Chunked translation can legitimately take minutes on large notes. */
+export const ATLAS_TRANSLATE_TIMEOUT_MS = 180_000
 
 export interface AtlasUnseen {
   ok: boolean
@@ -684,7 +688,11 @@ export function postAtlasGuide(body: {
 }
 
 export function getAtlasTranslation(path: string, lang: 'ru' | 'en'): Promise<AtlasTranslationResponse> {
-  return hermesApi<AtlasTranslationResponse>({ ...scope(), path: `/api/atlas/note/translate${query({ path, lang })}` })
+  return hermesApi<AtlasTranslationResponse>({
+    ...scope(),
+    path: `/api/atlas/note/translate${query({ path, lang })}`,
+    timeoutMs: ATLAS_TRANSLATE_TIMEOUT_MS
+  })
 }
 
 export function postAtlasNoteTranslate(body: {
@@ -696,7 +704,8 @@ export function postAtlasNoteTranslate(body: {
     ...scope(),
     path: '/api/atlas/note/translate',
     method: 'POST',
-    body
+    body,
+    timeoutMs: ATLAS_TRANSLATE_TIMEOUT_MS
   })
 }
 
