@@ -286,11 +286,14 @@ export function formatNoteCount(count: number): string {
   return `${n} ${word}`
 }
 
-export function solarTooltip(system: Pick<GalaxySystem, 'isMain' | 'spectral' | 'nodeCount'>): string {
-  if (system.isMain) {
-    return `Ядро галактики · ${formatNoteCount(system.nodeCount)}`
-  }
-  return `${system.spectral.className} (${system.spectral.code}) · ${formatNoteCount(system.nodeCount)}`
+export function solarTooltip(
+  system: Pick<GalaxySystem, 'name' | 'isMain' | 'spectral' | 'nodeCount'>
+): string {
+  const title = system.isMain ? 'MAIN CORE' : system.name.toUpperCase()
+  const detail = system.isMain
+    ? `Ядро галактики · ${formatNoteCount(system.nodeCount)}`
+    : `${system.spectral.className} (${system.spectral.code}) · ${formatNoteCount(system.nodeCount)}`
+  return `${title}\n${detail}`
 }
 
 export interface GalaxySystem {
@@ -1126,9 +1129,9 @@ export function buildGalaxy(
         continue
       }
       const perRing = ring.secondBelt
-        ? clamp(Math.round(ring.count * 90 + 260), 300, 900)
-        : clamp(Math.round(ring.count * 55 + 240), 260, 900)
-      const budget = Math.min(perRing, 4200 - systemBudget)
+        ? clamp(Math.round(ring.count * 55 + 180), 220, 600)
+        : clamp(Math.round(ring.count * 36 + 160), 170, 600)
+      const budget = Math.min(perRing, 3000 - systemBudget)
       systemBudget += budget
       if (budget <= 0) {
         continue

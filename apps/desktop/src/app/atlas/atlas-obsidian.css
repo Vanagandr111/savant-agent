@@ -2122,7 +2122,7 @@ button.atlas-chip {
   position: absolute;
   z-index: 6;
   transform: translate(-50%, calc(-100% - 14px));
-  padding: 4px 8px;
+  padding: 5px 9px;
   border: 1px solid rgba(239, 224, 176, 0.2);
   border-radius: 5px;
   background: rgba(9, 11, 15, 0.88);
@@ -2133,8 +2133,23 @@ button.atlas-chip {
   letter-spacing: 0.02em;
   line-height: 1.35;
   white-space: nowrap;
+  text-align: center;
   pointer-events: none;
   backdrop-filter: blur(8px);
+}
+
+.atlas-sun-tip-title {
+  display: block;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.atlas-sun-tip-detail {
+  display: block;
+  margin-top: 1px;
+  color: rgba(232, 228, 218, 0.68);
+  font-size: 9px;
+  letter-spacing: 0.03em;
 }
 
 .atlas-cosmos-settings {

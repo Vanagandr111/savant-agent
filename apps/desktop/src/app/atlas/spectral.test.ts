@@ -122,11 +122,11 @@ describe('spectral classification', () => {
     expect(blueRing.radius).toBeGreaterThan(redRing.radius)
     expect(blueRing.radius / redRing.radius).toBeCloseTo(1.3 / 0.72, 2)
     expect(white.rings[0]!.radius / yellow.rings[0]!.radius).toBeCloseTo(1.15, 2)
-    expect(solarTooltip(blue)).toBe('Голубой гигант (B) · 186 заметок')
-    expect(solarTooltip(white)).toBe('Белый гигант (F/A) · 80 заметок')
-    expect(solarTooltip(orange)).toBe('Оранжевый карлик (K) · 12 заметок')
-    expect(solarTooltip(red)).toBe('Красный карлик (M) · 3 заметки')
-    expect(solarTooltip(bySlug.get('_core')!)).toBe('Ядро галактики · 6 заметок')
+    expect(solarTooltip(blue)).toBe('BLUE\nГолубой гигант (B) · 186 заметок')
+    expect(solarTooltip(white)).toBe('WHITE\nБелый гигант (F/A) · 80 заметок')
+    expect(solarTooltip(orange)).toBe('ORANGE\nОранжевый карлик (K) · 12 заметок')
+    expect(solarTooltip(red)).toBe('RED\nКрасный карлик (M) · 3 заметки')
+    expect(solarTooltip(bySlug.get('_core')!)).toBe('MAIN CORE\nЯдро галактики · 6 заметок')
   })
 
   it('keeps each local system compact inside the expanded disk', () => {

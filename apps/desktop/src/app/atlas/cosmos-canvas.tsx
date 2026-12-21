@@ -2147,7 +2147,17 @@ export function AtlasCosmosCanvas({
             role='tooltip'
             style={{ left: `${sunTip.x}px`, top: `${sunTip.y}px` }}
           >
-            {sunTip.title}
+            {sunTip.title.split('\n').map((line, index) =>
+              index === 0 ? (
+                <span className='atlas-sun-tip-title' key='title'>
+                  {line}
+                </span>
+              ) : (
+                <span className='atlas-sun-tip-detail' key={`detail-${index}`}>
+                  {line}
+                </span>
+              )
+            )}
           </div>
         ) : null}
       </div>
