@@ -291,27 +291,28 @@ void main() {
     vec2 q = p.xz / max(1.0, R);
     float f1 = fbm(q * 3.2 + vec2(3.1, 1.7) + drift);
     float f2 = fbm(q * 7.4 + vec2(f1 * 2.4, -f1 * 1.8) + vec2(-2.3, 5.9));
-    float warp = (f1 - 0.5) * 2.6;
+    float warp = (f1 - 0.5) * 3.3;
     float theta = atan(p.z, p.x);
     float spin = twist * log(rr + 0.085);
     float armField = 0.0;
-    // Five main log-spiral arms with per-arm density asymmetry and broad, feathered edges.
+    // Five main log-spiral arms with per-arm density asymmetry; edges feathered
+    // into the inter-arm haze over a wide angular transition.
     for (int k = 0; k < 5; k++) {
       float ak = float(k);
       float weight = 0.68 + 0.32 * (0.5 + 0.5 * cos(ak * 2.4 + 0.6));
       float phaseK = 5.0 * theta - spin + warp - ak * 6.28318530718;
       float waveK = 0.5 + 0.5 * cos(phaseK);
-      float armK = smoothstep(0.46, 0.97, waveK + (f2 - 0.5) * 0.56) * weight;
+      float armK = smoothstep(0.34, 0.99, waveK + (f2 - 0.5) * 0.72) * weight;
       armField = max(armField, armK);
     }
     // Dark dust lane on the inner edge of the dominant spiral, softened at the edges.
-    float dustWave = smoothstep(0.6, 0.94, 0.5 + 0.5 * cos(5.0 * theta - spin + warp + 1.25));
+    float dustWave = smoothstep(0.64, 0.97, 0.5 + 0.5 * cos(5.0 * theta - spin + warp + 1.25));
     // Fainter secondary spurs/branches between the main arms.
-    float spurPhase = 6.0 * theta - spurTwist * log(rr + 0.085) + warp * 1.5 + 1.7;
-    float spurWave = smoothstep(0.82, 0.99, 0.5 + 0.5 * cos(spurPhase))
-      * smoothstep(0.16, 0.5, rr) * (1.0 - smoothstep(0.74, 0.96, rr)) * 0.3;
+    float spurPhase = 6.0 * theta - spurTwist * log(rr + 0.085) + warp * 1.6 + 1.7;
+    float spurWave = smoothstep(0.78, 0.99, 0.5 + 0.5 * cos(spurPhase))
+      * smoothstep(0.14, 0.52, rr) * (1.0 - smoothstep(0.72, 0.98, rr)) * 0.26;
     float arm = clamp(armField + spurWave, 0.0, 1.0);
-    float filaments = smoothstep(0.3, 0.8, f2 + arm * 0.3 + spurWave * 0.25);
+    float filaments = smoothstep(0.24, 0.86, f2 + arm * 0.26 + spurWave * 0.2);
     float dustLane = dustWave * smoothstep(0.18, 0.55, rr);
     float center = smoothstep(0.3, 0.0, rr);
     float bulge = exp(-(rr * rr) / 0.06);
@@ -322,9 +323,9 @@ void main() {
     float diskVert = exp(-0.5 * (p.y * p.y) / (sigma * sigma)) * edgeFade;
     float bulgeVert = exp(-0.5 * (p.y * p.y) / (H * H * 0.95 * 0.95)) * edgeFade;
     // Wide feathered arms dissolve into a faint inter-arm disk haze (no hard void edge).
-    float clouds = filaments * arm * (0.66 + 0.36 * (1.0 - rr))
-      + 0.052 * (0.65 + 0.35 * f2)
-      + 0.026 * (1.0 - rr) * smoothstep(0.14, 0.6, f1);
+    float clouds = filaments * arm * (0.62 + 0.34 * (1.0 - rr))
+      + 0.064 * (0.65 + 0.35 * f2)
+      + 0.034 * (1.0 - rr) * smoothstep(0.12, 0.6, f1);
     float dustCut = 1.0 - 0.93 * dustLane;
     float density = radial * (
       diskVert * clouds * dustCut
