@@ -45,6 +45,37 @@ describe('sessionInfoStatePatch / hasSessionInfoStatePatch', () => {
     expect(hasSessionInfoStatePatch(patch)).toBe(true)
     expect(hasSessionInfoStatePatch(sessionInfoStatePatch(payload({})))).toBe(false)
   })
+
+  it('normalizes generation overrides and vision_mode from session.info', () => {
+    const patch = sessionInfoStatePatch(
+      payload({
+        generation: { temperature: 0, top_p: 0.8, frequency_penalty: null, max_tokens: 512 },
+        vision_mode: 'aux_detailed'
+      })
+    )
+    expect(patch.generation).toEqual({
+      temperature: 0,
+      top_p: 0.8,
+      frequency_penalty: null,
+      presence_penalty: null,
+      max_tokens: 512
+    })
+    expect(patch.visionMode).toBe('aux_detailed')
+  })
+
+  it('ignores unknown vision modes and malformed generation values', () => {
+    const patch = sessionInfoStatePatch(
+      payload({ generation: { temperature: 'hot', max_tokens: 0 }, vision_mode: 'legacy' })
+    )
+    expect(patch.generation).toEqual({
+      temperature: null,
+      top_p: null,
+      frequency_penalty: null,
+      presence_penalty: null,
+      max_tokens: null
+    })
+    expect(patch.visionMode).toBeUndefined()
+  })
 })
 
 describe('delegateTaskPayloads', () => {

@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { $interfaceMode } from '@/store/interface-mode'
 
 import { AttachmentList } from '../attachments'
+import { BrainEyeMenu } from '../brain-eye-menu'
 import { COMPOSER_AREAS } from '../contrib'
 import { ModelPill } from '../model-pill'
 import { ReasoningPill } from '../reasoning-pill'
@@ -203,6 +204,7 @@ export function PortalComposer(props: PortalComposerProps) {
             <div className="portal-composer-model" data-slot="portal-composer-model-slot">
               <ModelPill disabled={disabled} model={model} />
               <ReasoningPill disabled={disabled} model={model} />
+              <BrainEyeMenu disabled={disabled} />
             </div>
           )}
           {/* Mic · `…` · primary move as one unit: when the lane wraps, the model pill keeps a line

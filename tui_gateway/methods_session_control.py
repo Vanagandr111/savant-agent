@@ -252,6 +252,24 @@ def _publish_session_control_snapshot(sid: str, session: dict | None, *, only_if
         logger.debug("session.control.update publish failed for %s", sid, exc_info=True)
 
 
+def _estop_snapshot() -> dict:
+    """The global emergency stop (``/pause`` sentinel) as a read-only projection.
+
+    The sentinel is a file in the profile/fleet home; an unreadable module or a
+    corrupt body fails safe to "engaged" only when ``agent.estop`` says so.
+    """
+    try:
+        from agent.estop import get_state
+        state = get_state()
+    except Exception:
+        logger.debug("estop state unavailable", exc_info=True)
+        state = None
+    if state is None:
+        return {"engaged": False, "reason": None}
+    reason = state.get("reason")
+    return {"engaged": True, "reason": reason if isinstance(reason, str) and reason.strip() else None}
+
+
 @method("session.control.read")
 @_profile_scoped
 def _(rid, params: dict) -> dict:
@@ -263,7 +281,7 @@ def _(rid, params: dict) -> dict:
     if not session_key:
         return _err(rid, 4001, "session has no stored key")
     try:
-        return _ok(rid, {"control": _snapshot_control(session_key)})
+        return _ok(rid, {"control": _snapshot_control(session_key), "estop": _estop_snapshot()})
     except Exception as exc:
         logger.debug("session.control.read failed: %s", exc, exc_info=True)
         return _err(rid, 5031, f"session.control.read failed: {exc}")

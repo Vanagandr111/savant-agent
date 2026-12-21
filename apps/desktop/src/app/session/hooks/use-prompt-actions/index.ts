@@ -5,6 +5,7 @@ import { useStore } from '@nanostores/react'
 import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
 
 import { type ResolvedOwner, transcribeAudio } from '@/hermes'
+import { setSessionArchived } from '@/api/sessions'
 import { useI18n } from '@/i18n'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { type ChatMessage, textPart } from '@/lib/chat-messages'
@@ -33,7 +34,9 @@ import {
   $busy,
   $currentCwd,
   $messages,
+  $sessions,
   $terminalBackend,
+  sessionMatchesStoredId,
   setActiveSessionId,
   setAwaitingResponse,
   setBusy,
@@ -41,6 +44,7 @@ import {
   setTurnStartedAt
 } from '@/store/session'
 import { $sessionStates, isLiveTurnAwaitingEvents, isSessionRemote } from '@/store/session-states'
+import { $archivedSessions } from '@/store/sidebar-archive'
 import { flushStreamDeltas } from '@/store/stream-delta-flush'
 import { runGatewayRestart } from '@/store/system-actions'
 import { clearSessionTodos } from '@/store/todos'
@@ -740,6 +744,26 @@ export function usePromptActions({
         // Forward the explicit target (background queue drain, tile) — dropping
         // it ran the command against whatever chat happened to be in front.
         return await executeSlashCommand(visibleText, options)
+      }
+
+      // A message sent to an archived chat brings it back out of the archive:
+      // the flag clears server-side and the row returns to the live list.
+      const sendTargetId = options?.storedSessionId ?? selectedStoredSessionIdRef.current
+      const archivedRow = sendTargetId
+        ? $archivedSessions.get().find(row => sessionMatchesStoredId(row, sendTargetId))
+        : undefined
+
+      if (sendTargetId && archivedRow) {
+        try {
+          await setSessionArchived(sendTargetId, false, archivedRow.profile || undefined)
+          $archivedSessions.set($archivedSessions.get().filter(row => row !== archivedRow))
+          $sessions.set([
+            { ...archivedRow, archived: false },
+            ...$sessions.get().filter(row => row.id !== sendTargetId)
+          ])
+        } catch (error) {
+          notifyError(error, copy.unarchiveFailed)
+        }
       }
 
       return await submitPromptText(rawText, options)

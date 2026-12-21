@@ -291,6 +291,16 @@ SESSION_SEARCH_GUIDANCE = (
     "context exists, use session_search to recall it before asking them to repeat themselves."
 )
 
+ATLAS_GUIDANCE = (
+    "## Atlas knowledge base\n"
+    "The local Atlas vault is your first source for knowledge about Savant Agent itself, its commands, "
+    "configuration, architecture, bundled docs, projects and saved memory (cores: _core, user-guide, "
+    "developer-guide, skills, reference, getting-started). When the user asks how Savant works, or asks to "
+    "find, check or save knowledge in Atlas, call atlas_search (hybrid) or atlas_map before grepping the repo "
+    "or guessing. Use atlas_read on returned paths; use atlas_core_digest for a compact audit of a whole core; "
+    "use atlas_upsert_note/atlas_file_back only when the user explicitly asks to save or change a note."
+)
+
 # The opening sentence is worded deliberately: Anthropic's server-side filter rejected the previous phrasing
 # ("After completing a complex task (5+ tool calls)... save the approach as a skill...") on subscription OAuth
 # credentials, surfacing as a billing-shaped HTTP 400. If you rewrite it, re-verify with a subscription OAuth

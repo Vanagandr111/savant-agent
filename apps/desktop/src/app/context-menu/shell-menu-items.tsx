@@ -18,10 +18,10 @@ import {
 } from '@/components/pane-shell/tree/store'
 import { $routeCollapsedPanes } from '@/components/pane-shell/tree/store-route-collapse'
 import { $workspaceMode, $workspaceOwnerKey, workspaceScopeKey } from '@/components/pane-shell/workspace-scope'
-import { Codicon } from '@/components/ui/codicon'
 import { type MenuKit, renderActionItem } from '@/components/ui/actions-menu'
 import { $registryVersion, registry } from '@/contrib/registry'
 import { type Translations, useI18n } from '@/i18n'
+import { togglePortalStatusBarOpen } from '@/store/portal-status-bar'
 import { cloudOwnsUpdates } from '@/store/cloud-updates'
 import { openCommandPalette } from '@/store/command-palette'
 import { toggleProfileRailVisible } from '@/store/profile-rail-prefs'
@@ -119,7 +119,7 @@ function shellSections(
   navigate: ReturnType<typeof useNavigate>,
   t: Translations,
   primaryOnly: boolean,
-  statusbarStrip: boolean,
+  statusbarToggle: (() => void) | null,
   profileRail: boolean,
   onToggleTabStrip: (() => void) | null
 ): ReactNode[][] {
@@ -130,44 +130,12 @@ function shellSections(
     onSelect: () => navigateToWorkspacePage(navigate, NEW_CHAT_ROUTE)
   })
 
-  // Right-clicking Настройки opens the sections directly: the window is one row
-  // away at the top, not the only destination.
-  const settingsSections: Array<[string, string]> = [
-    ['vault', t.settings.nav.vault],
-    ['notifications', t.settings.nav.notifications],
-    ['billing', t.settings.nav.billing],
-    ['providers', t.settings.nav.providers],
-    ['gateway', t.settings.nav.gateway],
-    ['keybinds', t.settings.nav.keybinds],
-    ['keys', t.settings.nav.apiKeys],
-    ['sessions', t.settings.nav.sessions],
-    ['backup', t.settings.nav.backup],
-    ['plugins', t.settings.nav.plugins],
-    ['about', t.settings.nav.about]
-  ]
-
-  const settings = (
-    <kit.Sub>
-      <kit.SubTrigger key="shell-settings">
-        <Codicon name="settings-gear" size="0.875rem" />
-        {t.commandCenter.settings}
-      </kit.SubTrigger>
-      <kit.SubContent>
-        <kit.Item onSelect={() => navigateToWorkspacePage(navigate, SETTINGS_ROUTE)}>
-          {t.titlebar.openSettings}
-        </kit.Item>
-        <kit.Separator />
-        {settingsSections.map(([tab, label]) => (
-          <kit.Item
-            key={tab}
-            onSelect={() => navigateToWorkspacePage(navigate, `${SETTINGS_ROUTE}?tab=${tab}`)}
-          >
-            {label}
-          </kit.Item>
-        ))}
-      </kit.SubContent>
-    </kit.Sub>
-  )
+  const settings = renderActionItem(kit, {
+    icon: 'settings-gear',
+    key: 'shell-settings',
+    label: t.commandCenter.settings,
+    onSelect: () => navigateToWorkspacePage(navigate, SETTINGS_ROUTE)
+  })
 
   // A Webapp served by Savant Cloud has nothing to update. Desktop connected to Cloud keeps
   // the row: it updates this machine's app and skips the agent.
@@ -205,12 +173,12 @@ function shellSections(
       })
     ].filter(Boolean),
     [
-      statusbarStrip
+      statusbarToggle
         ? renderActionItem(kit, {
             icon: 'layout-statusbar',
             key: 'shell-statusbar',
             label: t.keybinds.actions['view.toggleStatusbar'],
-            onSelect: toggleStatusbarVisible
+            onSelect: statusbarToggle
           })
         : null,
       profileRail
@@ -243,10 +211,14 @@ export function ShellMenuItems({ kit, primaryOnly = false }: { kit: MenuKit; pri
   const navigate = useNavigate()
   const { t } = useI18n()
   const statusbarStrip = useStore($statusbarStripAvailable)
+  const portalShell = usePortalShell()
+  // Classic owns the strip; the redesign's bar is a different store, so the same
+  // menu row toggles whichever bar this shell actually renders.
+  const statusbarToggle = statusbarStrip ? toggleStatusbarVisible : portalShell ? togglePortalStatusBarOpen : null
   const profileRail = useStore($profileRailAvailable)
   const onToggleTabStrip = useTabStripToggleAction(primaryOnly)
 
-  return shellSections(kit, navigate, t, primaryOnly, statusbarStrip, profileRail, onToggleTabStrip).map(
+  return shellSections(kit, navigate, t, primaryOnly, statusbarToggle, profileRail, onToggleTabStrip).map(
     (section, index) => (
       <div className="contents" key={index}>
         {index > 0 && <kit.Separator />}

@@ -160,6 +160,21 @@ def _supports_vision_override(
     if top is not None:
         return top
 
+    # Canonical explicit per-model override (model_overrides.<provider>.<model>).
+    with suppress(Exception):
+        from agent.models_dev import _explicit_model_override
+
+        override = _explicit_model_override(
+            provider,
+            model,
+            config=cfg,
+            override_provider=requested_provider or None,
+        )
+        if isinstance(override, dict):
+            override_vision = _coerce_capability_bool(override.get("supports_vision"))
+            if override_vision is not None:
+                return override_vision
+
     candidates: list[str] = []
     for candidate in filter(None, (requested_provider, provider, _clean_str(model_cfg.get("provider")))):
         candidates.append(candidate)
@@ -455,8 +470,14 @@ def decide_image_input_mode(
     *,
     requested_provider: str = "",
 ) -> str:
-    """Return ``"native"`` or ``"text"`` for the given turn (``cfg`` None behaves as
-    auto; ``requested_provider`` is the identity before runtime canonicalization)."""
+    """Return ``"native"``, ``"text"`` or ``"off"`` for the given turn (``cfg`` None behaves
+    as auto; ``requested_provider`` is the identity before runtime canonicalization).
+    ``off`` means the profile's eyes master switch (``vision.enabled``) is false: no lane may
+    attach or analyze images."""
+    if cfg is not None:
+        from hermes_cli.vision_config import vision_enabled
+        if not vision_enabled(cfg):
+            return "off"
     mode_cfg = _coerce_mode(_dict_or_empty(_dict_or_empty(cfg).get("agent")).get("image_input_mode"))
     if mode_cfg != "auto":
         return mode_cfg
@@ -621,6 +642,13 @@ def build_native_content_parts(
     ``skipped`` holds unreadable local paths (URLs are never skipped).
     """
     skipped: list[str] = []
+    try:
+        from hermes_cli.vision_config import vision_enabled
+        if not vision_enabled():
+            text = (user_text or "").strip()
+            return ([{"type": "text", "text": text}] if text else []), []
+    except Exception:
+        pass
     attached: list[tuple[str, str]] = []  # (url, hint)
     for raw_path in image_paths:
         p = Path(raw_path)

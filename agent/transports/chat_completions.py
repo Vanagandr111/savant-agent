@@ -331,6 +331,39 @@ def _base_kwargs(model: str, sanitized: list, tools: Any, params: dict, profile:
     return api_kwargs
 
 
+def _prepare_request_overrides(params: dict[str, Any], profile: Any, compat: Any) -> dict[str, Any]:
+    """Keep generation/request overrides compatible with the provider route.
+
+    - A profile that forbids temperature (``OMIT_TEMPERATURE``) or pins its own
+      ``fixed_temperature`` must not have that forced back by ``request_overrides``.
+    - A ``max_tokens`` override goes through ``_apply_max_tokens`` (``max_tokens`` vs
+      ``max_completion_tokens`` / profile ``max_tokens_fn`` / Gemini thinking cap). It is
+      removed from the overrides and set on ``params["max_tokens"]`` so the shared helper picks
+      the right wire key. Without a max-token wire hook the old top-level behavior is kept.
+    """
+    raw = params.get("request_overrides")
+    if not isinstance(raw, dict) or not raw:
+        return params
+    overrides = dict(raw)
+    changed = False
+    if "temperature" in overrides and profile is not None:
+        from providers.base import OMIT_TEMPERATURE
+        fixed = getattr(profile, "fixed_temperature", None)
+        if fixed is OMIT_TEMPERATURE or fixed is not None:
+            overrides.pop("temperature", None)
+            changed = True
+    if "max_tokens" in overrides and overrides.get("max_tokens") is not None:
+        if compat.max_tokens_param or callable(params.get("max_tokens_param_fn")):
+            new_params = dict(params)
+            new_params["max_tokens"] = overrides.pop("max_tokens")
+            new_params["request_overrides"] = overrides
+            return new_params
+    if changed:
+        params = dict(params)
+        params["request_overrides"] = overrides
+    return params
+
+
 def _finish_kwargs(api_kwargs: dict[str, Any], sanitized: list, params: dict, compat) -> dict[str, Any]:
     """Tail shared by both build paths: content-addressed prompt_cache_key, then return."""
     _add_prompt_cache_key(
@@ -506,6 +539,7 @@ class ChatCompletionsTransport(ProviderTransport):
             messages, model=model, base_url=params.get("base_url"), provider_profile=_profile,
             provider=params.get("provider_name"),
         )
+        params = _prepare_request_overrides(params, _profile, compat)
         if _profile:
             return self._build_kwargs_from_profile(_profile, model, sanitized, tools, params, compat)
 

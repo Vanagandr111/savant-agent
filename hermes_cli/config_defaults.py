@@ -282,6 +282,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
     },
 
+    # Dynamic LLM generation overrides for the main chat (Brain sliders). `null` = provider
+    # default: the key is omitted from the API request entirely. Read per request by
+    # agent/fast_mode.py:effective_request_overrides (never baked into the cached agent).
+    "generation": {
+        "temperature": None,        # 0.0 .. 2.0
+        "top_p": None,              # 0.0 .. 1.0
+        "frequency_penalty": None,  # -2.0 .. 2.0
+        "presence_penalty": None,   # -2.0 .. 2.0
+        "max_tokens": None,         # int > 0
+    },
+
     "terminal": {
         "backend": "local",
         "modal_mode": "auto",
@@ -710,6 +721,25 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "trace": "disabled",         # "enabled" | "disabled" | "enabled_full"
         },
     },
+    # Native Atlas Librarian (Stage 4): background LLM-Wiki ingest/lint.
+    "atlas": {
+        "librarian": {
+            "enabled": True,
+            "review_every_turns": 6,
+            "ingest_min_user_turns": 3,
+            "ingest_min_tool_calls": 2,
+            "max_cards_per_ingest": 8,
+            "llm_lint_budget": 8,
+            "max_retries": 2,
+            "retry_delay_seconds": 0.25,
+            "aux_timeout_seconds": 120,
+            "lint_after_idle_minutes": 60,
+            "lint_min_interval_hours": 24,
+            "oversized_notes": 60,
+            "unused_auto_days": 7,
+            "raw_max_bytes": 64000,
+        },
+    },
     # Auxiliary model config — provider/model per side task. provider "auto" = auto-detect;
     # empty model = provider's default aux model; all tasks fall back to
     # openrouter:google/gemini-3-flash-preview when the configured provider is unavailable.
@@ -742,8 +772,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Per-task blocks share one shape (_aux): provider "auto" = inherit the main model; base_url
         # overrides provider; api_key falls back to OPENAI_API_KEY (OpenAI hosts only); reasoning_effort:
         # none|minimal|low|medium|high|xhigh|max|ultra ("" = provider default); extra_body =
-        # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s).
-        "vision": _aux(120, download_timeout=30),
+        # OpenAI-compatible request fields. Vision: download_timeout = image HTTP download (s);
+        # prompt_mode "fast" = concise answer to the question only, "detailed" = full structured
+        # image description then the answer (default, backward compatible); system_prompt replaces
+        # the default analyst system message when set.
+        "vision": _aux(120, download_timeout=30, prompt_mode="detailed", system_prompt=None),
         # web_extract, session_search, skills_hub: no aux LLM any more, leftover blocks are ignored.
         # Compression: raise timeout for local models. no_progress_timeout: seconds a streamed call
         # goes without a substantive chunk before it fails fast into retry/fallback; None = built-in
@@ -783,6 +816,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # of skills); route cheaper via `hermes model` → auxiliary → Curator.
         "curator": _aux(600),
         "monitor": _aux(60),   # important-mail 0-10 scorer; high-volume, small model fine
+        "atlas_librarian": _aux(120),  # Atlas ingest/file-back/lint aux wiki compiler
+        "atlas_translator": _aux(120),  # Atlas EN/RU note translation with delta cache
         # Post-turn self-improvement fork (save memory / patch skill). "auto" = main model replaying
         # the full conversation (warm cache); other models replay a compact digest (~3-5x cheaper).
         # enabled=false skips auto spawns (/refine still works). An explicit max_input_tokens caps
@@ -1196,6 +1231,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "voice": VOICE_DEFAULTS,
     # Native images (vision_analyze, browser screenshots, replayed user images) are re-sent on every later call.
     "vision": {
+        # Master eyes switch. false = no image viewing anywhere (attachments, tools, CU, MCP).
+        "enabled": True,
         # Byte budget for one embedded image (clamped 64 KiB..4 MiB). Raise it for dense phone
         # screenshots of tables the model calls "unreadable" at 256 KB.
         "embed_target_bytes": 256 * 1024,

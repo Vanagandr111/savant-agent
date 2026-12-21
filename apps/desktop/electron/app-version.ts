@@ -68,12 +68,15 @@ function firstRealVersion(candidates: Array<string | null | undefined>): string 
  *  on local builds), so unknown must become an explicit label. Commit
  *  spelling matches the backend's untagged-checkout display_version
  *  (`git.<short>[.dirty]`).
+ *  The `Dev` suffix rides the same rule as the renderer label: this panel
+ *  prints the build's name, so a dev-branch or dev-channel build keeps it.
  *  ponytail: English-only fallback; localize if the native panel ever needs it. */
 export function nativeAboutVersion(info: AppVersionInfo): string {
   const version = firstRealVersion([info.appVersion, info.baseVersion])
+  const devSuffix = info.branch === 'dev' || info.channel === 'dev' ? ' Dev' : ''
 
   if (version) {
-    return version
+    return `${version}${devSuffix}`
   }
 
   if (info.commit && !/^0+$/.test(info.commit)) {

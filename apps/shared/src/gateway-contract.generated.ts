@@ -528,7 +528,7 @@ export interface ConfigSetParams {
 /** ``{key, value}`` plus the setter's extras: model switches add ``warning`` / ``confirm_required`` / ``confirm_message`` / ``scope`` / ``deferred``; ``focus`` adds ``tool_progress``; ``cwd`` adds ``cwd`` / ``branch``; ``personality`` adds ``history_reset`` / ``info``; ``yolo`` reports its ``scope``. ``value`` is a bool only for the display toggles. */
 export interface ConfigSetResult {
   key: string
-  value?: string | boolean | null
+  value?: string | boolean | Record<string, unknown> | null
   warning?: string | null
   confirm_required?: boolean | null
   confirm_message?: string | null
@@ -548,6 +548,8 @@ export interface SessionLiveInfo {
   reasoning_effort_wire?: string
   service_tier?: string
   fast?: boolean
+  generation?: Record<string, unknown>
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -905,6 +907,7 @@ export interface ModelCapabilities {
   daybreak?: boolean
   context_window?: number | null
   reasoning: boolean
+  supports_vision?: boolean | null
   can_disable_reasoning?: boolean | null
   reasoning_efforts?: string[] | null
 }
@@ -981,6 +984,7 @@ export interface SessionControlReadParams {
 }
 export interface SessionControlReadResult {
   control: SessionControlSnapshot
+  estop?: EstopSnapshot | null
 }
 /** ``_snapshot_control`` — ``revision`` is a hash of the visible state (``""`` when empty); ``updated_at`` is the newest persisted timestamp (``0`` when none). */
 export interface SessionControlSnapshot {
@@ -1057,6 +1061,11 @@ export interface HeartbeatSnapshot {
   created_at: number
   last_fired_at: number
   fire_count: number
+}
+/** The global emergency stop (``/pause`` sentinel): ``engaged`` with an optional reason. */
+export interface EstopSnapshot {
+  engaged: boolean
+  reason?: string | null
 }
 /** ``action`` is validated by the handler (unknown / gate actions answer ``4004``), so it stays a string on the wire; ``SessionControlAction`` lists the accepted set. */
 export interface SessionControlParams {
@@ -2425,13 +2434,13 @@ export interface ProfilesGetAssetResult {
   size?: number | null
   data?: string | null
 }
-/** ``assume_fresh``: the unpackaged desktop's ``--fresh-install`` launch; the backend treats this machine as one that never used Savant. Packaged builds never send it. */
+/** ``assume_fresh``: the unpackaged desktop's ``--fresh-install`` launch; the backend treats this machine as one that never used Hermes. Packaged builds never send it. */
 export interface OnboardingStateParams {
   profile?: string | null
   assume_fresh?: boolean
   sessionless?: boolean
 }
-/** ``run``: onboarding opens on this launch (root config ``onboarding.run``, else a machine that never used Savant). ``eligible``: this is the desktop's local backend and the welcome trial or a configured provider can carry the first chat. ``session_id``: the stored id of the onboarding chat still in progress, so a relaunch reopens it; ``run_id``: that run's id, which ``onboarding.ended`` names. */
+/** ``run``: onboarding opens on this launch (root config ``onboarding.run``, else a machine that never used Hermes). ``eligible``: this is the desktop's local backend and the welcome trial or a configured provider can carry the first chat. ``session_id``: the stored id of the onboarding chat still in progress, so a relaunch reopens it; ``run_id``: that run's id, which ``onboarding.ended`` names. */
 export interface OnboardingRunStateResult {
   run: boolean
   eligible: boolean
@@ -3663,6 +3672,8 @@ export interface SessionCwdSetResult {
   reasoning_effort_wire?: string
   service_tier?: string
   fast?: boolean
+  generation?: Record<string, unknown>
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -3895,6 +3906,18 @@ export interface SessionInterruptResult {
   turn_isolation?: boolean | null
 }
 export type InterruptStatus = 'interrupted' | 'not_interrupted'
+export interface SessionCancelToolParams {
+  session_id: string
+  profile?: string | null
+  tool_call_id: string
+  reason?: string | null
+}
+export interface SessionCancelToolResult {
+  tool_call_id: string
+  status: CancelToolStatus
+  applied: boolean
+}
+export type CancelToolStatus = 'cancelled' | 'not_running'
 export interface SessionCorrectionParams {
   session_id: string
   profile?: string | null
@@ -5097,6 +5120,8 @@ export interface CanonicalSessionInfo {
   reasoning_effort_wire?: string | null
   service_tier?: string | null
   fast?: boolean | null
+  generation?: Record<string, unknown> | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   title?: string | null
   archived?: boolean | null
   started_at?: number | null
@@ -5238,7 +5263,7 @@ export interface SessionCreateDescriptor {
   sources: string[]
   parameters: string[]
 }
-/** ``tui_gateway/change_watcher.py::resolve_skin`` — the resolved active skin (``SavantSkin``). ``{}`` when the skin engine failed to load. Colour maps are token → colour string. */
+/** ``tui_gateway/change_watcher.py::resolve_skin`` — the resolved active skin (``HermesSkin``). ``{}`` when the skin engine failed to load. Colour maps are token → colour string. */
 export interface SkinPayload {
   name?: string
   description?: string
@@ -6484,6 +6509,12 @@ export interface ToolProgressPayload {
   percent?: number | null
   message?: string | null
 }
+/** ``tui_gateway.tool_progress._progress_tool_output`` — a chunk of a running terminal / execute_code call's live stdout+stderr (coalesced to ~200 ms, capped at 500 lines / 64 KiB by the relay), for the expandable mini-console under the tool row. Never carries the progress text (that stays on ``tool.progress``), so platforms without a console are unaffected. */
+export interface ToolOutputPayload {
+  tool_id: string
+  name: string
+  chunk: string
+}
 /** ``tool_progress._normalize_todo_state`` — full task snapshot. */
 export interface TodoUpdatedPayload {
   todos: unknown[]
@@ -7092,6 +7123,8 @@ export interface RpcMethods {
   'session.branch_stored': { params: SessionBranchStoredParams; result: SessionBranchStoredResult }
   /** session.branch of the whole history without echoing the copied transcript back. */
   'session.branch_whole': { params: SessionBranchWholeParams; result: SessionBranchWholeResult }
+  /** Stop ONE running tool call (terminal / execute_code): the call's wait loop kills its process tree, the tool returns a cancelled_by_user result (output tail + time) and the turn keeps going. Unlike session.interrupt this never touches the turn itself. */
+  'session.cancel_tool': { params: SessionCancelToolParams; result: SessionCancelToolResult }
   /** Tear down a live session (its stored row stays resumable). */
   'session.close': { params: SessionCloseParams; result: SessionCloseResult }
   /** Manual /compress of an idle session, optionally focused on a topic. */
@@ -7447,6 +7480,7 @@ export const RPC_METHODS = [
   'session.branch',
   'session.branch_stored',
   'session.branch_whole',
+  'session.cancel_tool',
   'session.close',
   'session.compress',
   'session.context_breakdown',
@@ -7918,6 +7952,8 @@ export interface BackendGatewayEventMap {
   'tool.complete': ToolCompletePayload
   /** The model is emitting a tool call's arguments. */
   'tool.generating': ToolGeneratingPayload
+  /** Live stdout/stderr chunk of a running terminal / execute_code call. */
+  'tool.output': ToolOutputPayload
   /** Tool output was classified as risky (prompt-injection / secret findings). */
   'tool.output_risk': ToolOutputRiskPayload
   /** Live progress of a running tool call (MCP notifications/progress). */
@@ -8009,6 +8045,7 @@ export const GATEWAY_EVENT_TYPES = [
   'todo.updated',
   'tool.complete',
   'tool.generating',
+  'tool.output',
   'tool.output_risk',
   'tool.progress',
   'tool.start',

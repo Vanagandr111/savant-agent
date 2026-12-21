@@ -1553,6 +1553,12 @@ class GatewayInboundMixin(
         _img_mode = await asyncio.to_thread(
             self._decide_image_input_mode, source=source, session_key=session_key,
         )
+        if _img_mode == "off":
+            logger.info(
+                "Image routing: off (eyes disabled). %d image(s) will not be viewed or attached.",
+                len(image_paths),
+            )
+            return message_text
         if _img_mode == "native":
             self._session_state(session_key).persistent.native_image_paths = list(image_paths)
             logger.info(
@@ -1939,6 +1945,10 @@ class GatewayInboundMixin(
         """Auto-analyze user-attached images with the vision tool and prepend the descriptions.
         Description *and* local cache path are injected so the model understands the image without
         a tool call and can re-examine it with vision_analyze."""
+        from hermes_cli.vision_config import vision_enabled
+        if not vision_enabled():
+            logger.info("Image enrichment skipped: eyes are disabled")
+            return user_text
         from tools.vision_tools import vision_analyze_tool
         from session_rules.turns import sanitize_context
 

@@ -220,12 +220,42 @@ export function buildApplyScript(args: ApplyScriptArgs): string {
     // through must not leave the installed asar truncated.
     `$staged = ${psString(args.stagedDir)}`,
     `$res = ${psString(args.resourcesDir)}`,
+    '$oldUnpacked = Join-Path $res \'app.asar.unpacked\'',
+    '$newUnpacked = Join-Path $staged \'app.asar.unpacked\'',
+    // Unpacked first, and the old tree is kept as `.old` until the new copy
+    // landed: deleting it up front left an asar with no chunks whenever a copy
+    // died mid-way, and the app then refused to start.
+    `$retired = $oldUnpacked + '.old'`,
+    `if (Test-Path $newUnpacked) {`,
+    `  if (Test-Path $retired) { Remove-Item -LiteralPath $retired -Recurse -Force -ErrorAction SilentlyContinue }`,
+    `  if (Test-Path $oldUnpacked) { Move-Item -LiteralPath $oldUnpacked -Destination $retired -Force }`,
+    `  try {`,
+    `    Copy-Checked -Src $newUnpacked -Dst $res -Recurse`,
+    `  } catch {`,
+    `    if (Test-Path $retired) {`,
+    `      if (Test-Path $oldUnpacked) { Remove-Item -LiteralPath $oldUnpacked -Recurse -Force -ErrorAction SilentlyContinue }`,
+    `      Move-Item -LiteralPath $retired -Destination $oldUnpacked -Force`,
+    `    }`,
+    `    throw $_`,
+    `  }`,
+    `  if (Test-Path $retired) { Remove-Item -LiteralPath $retired -Recurse -Force -ErrorAction SilentlyContinue }`,
+    `}`,
+    // The asar names the chunks in unpacked, so it goes after them; the stamp
+    // is last because the boot swap guard trusts it as the "new bundle" mark.
     `Copy-Checked -Src (Join-Path $staged 'app.asar') -Dst $target`,
     `Copy-Checked -Src (Join-Path $staged 'install-stamp.json') -Dst (Join-Path $res 'install-stamp.json')`,
-    '$oldUnpacked = Join-Path $res \'app.asar.unpacked\'',
-    'if (Test-Path $oldUnpacked) { Remove-Item -LiteralPath $oldUnpacked -Recurse -Force -ErrorAction SilentlyContinue }',
-    '$newUnpacked = Join-Path $staged \'app.asar.unpacked\'',
-    `if (Test-Path $newUnpacked) { Copy-Checked -Src $newUnpacked -Dst $res -Recurse }`,
+    // Prove the swap landed: the installed stamp must name the staged commit,
+    // and the installed asar must be the staged size. A silent mismatch is the
+    // "updated but still on the old build" report this script used to leave.
+    `$expected = ''`,
+    `try { $expected = (Get-Content -Raw -LiteralPath (Join-Path $staged 'install-stamp.json') | ConvertFrom-Json).commit } catch {}`,
+    `$actual = ''`,
+    `try { $actual = (Get-Content -Raw -LiteralPath (Join-Path $res 'install-stamp.json') | ConvertFrom-Json).commit } catch {}`,
+    `if ($expected -and ($actual -ne $expected)) { throw ("stamp mismatch after swap: " + $actual + " != " + $expected) }`,
+    `$srcSize = (Get-Item -LiteralPath (Join-Path $staged 'app.asar')).Length`,
+    `$dstSize = (Get-Item -LiteralPath $target).Length`,
+    `if ($srcSize -ne $dstSize) { throw ("asar size mismatch after swap: " + $dstSize + " != " + $srcSize) }`,
+    'Log ("files swapped; verified commit " + $actual)',
     'Log "files swapped"',
     // Hand back to the launcher; the boot bundle-swap guard notices the new
     // stamp and relaunches into it if this start races anything.

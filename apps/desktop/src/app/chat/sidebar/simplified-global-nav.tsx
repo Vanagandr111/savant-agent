@@ -50,6 +50,7 @@ import { PortalSettingsMenu } from '../../redesign/portal-settings-menu'
 import {
   appViewForPath,
   ARTIFACTS_ROUTE,
+  ATLAS_ROUTE,
   BROWSER_ROUTE,
   CAPABILITIES_ROUTE,
   CONNECTIONS_ROUTE,
@@ -63,6 +64,7 @@ import { routineNeedsAttention } from '../../routines/routine-model'
 import { useRoutinesCopy } from '../../routines/routines-copy'
 import { $openSheet } from '../../shell/shell-sheet'
 import type { SidebarNavItem } from '../../types'
+import { useAtlasUnseen } from './use-atlas-unseen'
 
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
 import { useIaNavigationMetrics } from './use-ia-navigation-metrics'
@@ -132,6 +134,7 @@ interface RailButtonProps {
   /** Something here needs the user (Routines: a failed or overdue routine), as a dot or count. */
   alert?: string
   count?: number
+  countMuted?: boolean
   label: string
   metric: IaAction
   onNavigate: () => void
@@ -149,6 +152,7 @@ function RailButton({
   children,
   collapsed,
   count,
+  countMuted,
   label,
   metric,
   onNavigate,
@@ -214,7 +218,11 @@ function RailButton({
       {alert ? (
         <span aria-hidden className="portal-nav-row-dot" data-slot="rail-alert" />
       ) : typeof count === 'number' && count > 0 ? (
-        <span aria-hidden className="portal-nav-row-count">
+        <span
+          aria-hidden
+          className={cn('portal-nav-row-count', countMuted && 'font-mono text-[10.5px] opacity-70')}
+          style={countMuted ? { background: 'transparent', color: 'var(--portal-text-tertiary)', borderRadius: 0 } : undefined}
+        >
           {count}
         </span>
       ) : null}
@@ -456,6 +464,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
   const pluginPages = useSimplifiedPluginPages()
   const navPrefs = useContributions(SIDEBAR_NAV_PREFS_AREA)
   const routinesAlert = useRoutinesAlert()
+  const atlasUnseen = useAtlasUnseen()
   useIaNavigationMetrics(view)
   // (the session list, the profile switcher), so a nav preference never moves or hides them, just as
   // Settings stays at the foot. The rest are classic's nav rows by the same ids, and plugin pages.
@@ -514,6 +523,16 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
       route: ARTIFACTS_ROUTE,
       active: view === 'artifacts',
       metric: 'ia.rail.artifacts',
+      spot: undefined
+    },
+    {
+      id: 'atlas',
+      label: t.sidebar.nav.atlas,
+      icon: 'book',
+      area: 'atlas',
+      route: ATLAS_ROUTE,
+      active: view === 'atlas',
+      metric: 'ia.rail.atlas' as IaAction,
       spot: undefined
     },
     // Figma's Routines glyph is a clock (16292:15264).
@@ -582,6 +601,24 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
 
   const primaryItems = items.slice(0, pluginSplit)
   const pluginItems = items.slice(pluginSplit)
+  // Keep the knowledge destinations together: Library, Atlas and Memory Wiki
+  // share one block instead of orphaning Memory Wiki below the divider.
+  const memoryWikiItems = pluginItems.filter(
+    item =>
+      item.route === '/memory-wiki' ||
+      item.id.includes('memory-wiki') ||
+      item.label === 'Memory Wiki'
+  )
+  const tailPluginItems = pluginItems.filter(item => !memoryWikiItems.includes(item))
+  const primaryWithWiki = [...primaryItems]
+  if (memoryWikiItems.length > 0) {
+    const atlasIndex = primaryWithWiki.findIndex(item => item.id === 'atlas')
+    if (atlasIndex >= 0) {
+      primaryWithWiki.splice(atlasIndex + 1, 0, ...memoryWikiItems)
+    } else {
+      primaryWithWiki.push(...memoryWikiItems)
+    }
+  }
 
   const renderRailItem = (item: (typeof items)[number]) => {
     const button = (
@@ -590,6 +627,8 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
         alert={item.area === 'cron' ? routinesAlert : undefined}
         area={item.area}
         collapsed={collapsed}
+        count={item.area === 'atlas' ? atlasUnseen : undefined}
+        countMuted={item.area === 'atlas'}
         key={item.id}
         label={item.label}
         metric={item.metric}
@@ -659,17 +698,17 @@ export function SimplifiedGlobalNav({ onNavigate, footer, renderStatus }: Simpli
       <div
         className={cn(
           'portal-rail-group',
-          pluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'
+          tailPluginItems.length > 0 ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto'
         )}
         data-slot="rail-core"
       >
-        {primaryItems.map(renderRailItem)}
+        {primaryWithWiki.map(renderRailItem)}
       </div>
-      {pluginItems.length > 0 && (
+      {tailPluginItems.length > 0 && (
         <>
           <div className="portal-rail-divider" data-slot="rail-divider" role="separator" />
           <div className="portal-rail-group portal-rail-plugins scroll-fade-y" data-slot="rail-plugins">
-            {pluginItems.map(renderRailItem)}
+            {tailPluginItems.map(renderRailItem)}
           </div>
         </>
       )}

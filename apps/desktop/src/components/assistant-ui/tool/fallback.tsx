@@ -35,6 +35,7 @@ import {
   SCAFFOLD_META_CLASS,
   ScaffoldRow
 } from '@/components/chat/scaffold-row'
+import { ToolLiveConsole } from '@/components/assistant-ui/tool/tool-live-console'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -245,6 +246,12 @@ function statusGlyph(status: ToolStatus, copy: ToolStatusCopy): ReactNode {
     )
   }
 
+  if (status === 'cancelled') {
+    // A call the user stopped (mini-console Stop): a neutral warning accent, never the green
+    // success check and never the destructive error red.
+    return <AlertCircle aria-label="Остановлено пользователем" className="size-3.5 shrink-0 text-ds-warning" />
+  }
+
   return (
     <CheckCircle2
       aria-label={copy.statusDone}
@@ -356,6 +363,7 @@ function ToolTitle({
           isPending && 'text-(--conversation-scaffold-meta)',
           status === 'error' && 'text-destructive',
           status === 'warning' && 'text-ds-warning',
+          status === 'cancelled' && 'text-ds-warning',
           legendary && !isPending && 'tool-memory-legendary-title text-transparent'
         )}
       >
@@ -552,6 +560,16 @@ function ToolEntry({ part }: ToolEntryProps) {
   )
 
   const isPending = messageRunning && effectiveResult === undefined && completedAt === undefined
+  // terminal / execute_code: the live mini-console under the row (streamed by `tool.output`) and
+  // the user-stop status of the settled result (`status: "cancelled_by_user"`).
+  const showLiveConsole = toolName === 'terminal' || toolName === 'execute_code'
+  const sessionIdValue = useStore($sessionRuntimeId)
+  const consoleSessionId = typeof sessionIdValue === 'string' ? sessionIdValue : ''
+  const cancelledByUser = useMemo(() => {
+    const record = toolResultRecord(stablePart) as { status?: unknown } | null
+
+    return record?.status === 'cancelled_by_user'
+  }, [stablePart])
   const inlineDiff = inlineDiffFromResult(toolResultRecord(stablePart))
   const isFileEdit = useIsDrawnFileEdit(toolName)
   // A file edit showing its inline diff is the deliverable, not activity: it
@@ -570,7 +588,16 @@ function ToolEntry({ part }: ToolEntryProps) {
   // so they paint statically without a settle cascade. The wrapping group
   // handles its own enter animation, so embedded children skip it.
   const enterRef = useEnterAnimation(messageRunning && !embedded, `tool-entry:${disclosureId}`)
-  const elapsed = useElapsedSeconds(isPending, `tool:${disclosureId}`)
+  // Timer: anchored on the call's own start stamp (`timestamp`, epoch seconds) and ticking
+  // even when the window is unfocused while the call runs; after the call settles the total
+  // comes from start → completion, so finished / cancelled rows keep their final duration.
+  const startedMs = typeof timestamp === 'number' && timestamp > 0 ? timestamp * 1000 : undefined
+  const completedMs = typeof completedAt === 'number' && completedAt > 0 ? completedAt * 1000 : undefined
+  const elapsed = useElapsedSeconds(isPending, `tool:${disclosureId}`, startedMs, { alwaysTick: true })
+  const finalElapsedSeconds =
+    startedMs !== undefined && completedMs !== undefined && completedMs >= startedMs
+      ? Math.round((completedMs - startedMs) / 1000)
+      : null
 
   // A stopped turn is not evidence that an unobserved tool succeeded. Use a
   // presentation-only completion marker, never manufacture a result.
@@ -695,7 +722,14 @@ function ToolEntry({ part }: ToolEntryProps) {
   const trailing = !embedded ? (
     <span className="flex shrink-0 items-center gap-1.5">
       <TimelineTimestamp className={SCAFFOLD_META_CLASS} completedAt={completedAt} timestamp={timestamp} />
-      {isPending && <ToolRunningMeta seconds={elapsed} toolCallId={toolCallId} />}
+      {isPending ? (
+        <ToolRunningMeta seconds={elapsed} toolCallId={toolCallId} />
+      ) : (
+        finalElapsedSeconds !== null &&
+        finalElapsedSeconds >= 1 && (
+          <ActivityTimerText className={SCAFFOLD_META_CLASS} seconds={finalElapsedSeconds} />
+        )
+      )}
     </span>
   ) : undefined
 
@@ -795,6 +829,14 @@ function ToolEntry({ part }: ToolEntryProps) {
           </span>
         </DisclosureRow>
       </div>
+      {showLiveConsole && (
+        <ToolLiveConsole
+          running={isPending}
+          sessionId={consoleSessionId}
+          stopped={cancelledByUser}
+          toolCallId={toolCallId ?? ''}
+        />
+      )}
       <ToolDrawerBody focusRef={toggleRef} open={open}>
         <ToolEntryBody
           copy={copy}

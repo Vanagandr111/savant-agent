@@ -1,0 +1,15 @@
+{
+  "name": "any_txt_parser",
+  "version": "1.5.0",
+  "license": "MIT",
+  "source": "https://github.com/UserPC-SPB/Opterium/tree/v3.1-clean/software/parsers_for_AI",
+  "upstream_branch": "v3.1-clean",
+  "upstream_git_blob_sha": "f4a37d4c5472e29187fa353cdc31a08841b8a57b",
+  "exe": "any_txt_parser.exe",
+  "sha256": "1215d425983fa89fef5d8e4823492afbc4214b8930646b6d4738da5b74e03518",
+  "size_bytes": 6443008,
+  "license_file": "LICENSE",
+  "license_sha256": "f27fb9fa029d9c0fbd38b89a77ddc2c0e6ce4fb9aae11ade86226673164194d7",
+  "platform": "windows-x64",
+  "usage": "atlas.arch_tool runs map --json and symbols --json only; never nav --oneshot or changes --persist"
+}

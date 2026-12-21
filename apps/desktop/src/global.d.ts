@@ -812,6 +812,8 @@ declare global {
       updates: {
         check: (opts?: { force?: boolean }) => Promise<DesktopUpdateStatus>
         apply: (opts?: DesktopUpdateApplyOptions) => Promise<DesktopUpdateApplyResult>
+        /** Plain-text update diagnostics: version stamp, last swap log, receipts. */
+        report?: () => Promise<string>
         /** Persist this source install's update channel and return the fresh check. */
         setChannel?: (name: 'main' | 'stable') => Promise<DesktopUpdateStatus>
         getPrestage?: () => Promise<DesktopUpdatePrestagePreference>

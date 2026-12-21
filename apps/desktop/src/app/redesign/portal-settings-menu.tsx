@@ -1,12 +1,26 @@
 import { useStore } from '@nanostores/react'
 import { useLocation, useNavigate } from 'react-router'
 
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
+import { DOCS_URL } from '@/lib/docs'
+import { openExternalLink } from '@/lib/external-link'
+import { $activeConnectionId } from '@/store/connections'
 import { $globalNavEffectiveWidth, globalNavProgress } from '@/store/global-nav'
+import { $activeGatewayProfile } from '@/store/profile'
 
+import { agentPageHref } from '../agent-settings/landing'
 import { SETTINGS_ROUTE } from '../routes'
+import { REDESIGN_SETTINGS_SECTIONS, redesignSettingsLabels } from '../settings/redesign-navigation'
+import { redesignNavigationCopy } from '../settings/redesign-navigation-copy'
 
 import { $widthClass } from './breakpoints'
 
@@ -21,12 +35,16 @@ interface PortalSettingsMenuProps {
  * the detail route the user came from, and its state stays exactly the rail row it always was.
  */
 export function PortalSettingsMenu({ active }: PortalSettingsMenuProps) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const navigate = useNavigate()
   const { pathname, search } = useLocation()
   const width = useStore($globalNavEffectiveWidth)
   const compact = useStore($widthClass) === 'compact'
   const collapsed = globalNavProgress(width) === 0 || compact
+  const activeConnectionId = useStore($activeConnectionId)
+  const activeProfile = useStore($activeGatewayProfile)
+  const navCopy = redesignNavigationCopy(locale)
+  const labels = redesignSettingsLabels(t, navCopy)
 
   const params = new URLSearchParams(search)
   const onSettingsHome = pathname === SETTINGS_ROUTE && !params.get('tab') && !params.get('agentProfile')
@@ -52,8 +70,28 @@ export function PortalSettingsMenu({ active }: PortalSettingsMenuProps) {
   )
 
   return (
-    <Tip disabled={!collapsed} label={t.commandCenter.settings} placement="left-rail">
-      {trigger}
-    </Tip>
+    <ContextMenu>
+      <Tip disabled={!collapsed} label={t.commandCenter.settings} placement="left-rail">
+        <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
+      </Tip>
+      <ContextMenuContent className="w-56" data-slot="portal-settings-context-menu">
+        {REDESIGN_SETTINGS_SECTIONS.map(section => (
+          <ContextMenuItem key={section} onSelect={() => void navigate(`${SETTINGS_ROUTE}?tab=${section}`)}>
+            {labels[section]}
+          </ContextMenuItem>
+        ))}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() =>
+            void navigate(
+              agentPageHref({ connectionId: activeConnectionId || 'local', profile: activeProfile || 'default' })
+            )
+          }
+        >
+          {navCopy.agentSettings}
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void openExternalLink(DOCS_URL)}>{t.catalog.documentation}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }

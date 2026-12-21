@@ -81,13 +81,48 @@ def _get_json(
 ) -> Any:
     """GET ``url`` and parse the JSON body. ``opener`` defaults to the catalog opener (resolved at
     call time so monkeypatching ``_urlopen_model_catalog_request`` still applies). Raises on failure."""
-    req = urllib.request.Request(url, headers=headers or {})
-    with (opener or _urlopen_model_catalog_request)(req, timeout=timeout, **open_kwargs) as resp:
-        body = resp.read()
-        if req.get_header("Accept-encoding") == "gzip" and resp.headers.get("Content-Encoding", "").lower() == "gzip":
-            body = gzip.decompress(body)
-        return json.loads(body.decode())
+    body, _headers, _status = _get_json_ex(url, timeout=timeout, headers=headers, opener=opener, **open_kwargs)
+    return body
 
+
+def _get_json_ex(
+    url: str, *, timeout: float, headers: Optional[dict[str, str]] = None, opener=None, **open_kwargs: Any
+) -> tuple[Any, dict[str, str], int]:
+    """Like :func:`_get_json`, but returns ``(body, response_headers, status)`` so a conditional
+    catalog probe can read the ``ETag`` and take a ``304 Not Modified`` (``body`` is None, status 304)
+    instead of an exception. Same opener seam as ``_get_json``."""
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with (opener or _urlopen_model_catalog_request)(req, timeout=timeout, **open_kwargs) as resp:
+            raw = resp.read()
+            raw_headers = getattr(resp, "headers", None)
+            # Test doubles and exotic openers may expose neither headers nor status: degrade to
+            # "no validator, plain 200" instead of failing the whole probe.
+            resp_headers = dict(raw_headers.items()) if raw_headers is not None else {}
+            if req.get_header("Accept-encoding") == "gzip" and \
+                    str((raw_headers or {}).get("Content-Encoding", "")).lower() == "gzip":
+                raw = gzip.decompress(raw)
+            try:
+                status = int(getattr(resp, "status", 0) or resp.getcode() or 200)
+            except Exception:
+                status = 200
+            if status == 304:
+                return None, resp_headers, 304
+            return json.loads(raw.decode()), resp_headers, status
+    except urllib.error.HTTPError as exc:
+        # urlopen's error processor turns 304 into HTTPError: that is a successful conditional
+        # answer, not a failure.
+        if getattr(exc, "code", None) == 304:
+            exc_headers = dict(exc.headers.items()) if getattr(exc, "headers", None) else {}
+            return None, exc_headers, 304
+        raise
+
+
+
+# Captured for the call-seam check in ``probe_api_models``: tests and integrations have long
+# patched ``_get_json`` as THE catalog request seam, so a conditional probe honours that override
+# (it then sees no response headers and simply cannot learn an ETag).
+_get_json_original = _get_json
 
 
 def _read_json_cache(path: Path, *, errors=Exception) -> Optional[dict]:
@@ -2298,10 +2333,15 @@ def _probe_result(
 def probe_api_models(
     api_key: Optional[str], base_url: Optional[str], timeout: float = 5.0,
     api_mode: Optional[str] = None, request_headers: Optional[dict[str, str]] = None,
+    if_none_match: Optional[str] = None,
 ) -> dict[str, Any]:
     """Probe a ``/models`` endpoint with light URL heuristics (``base`` then ``base±/v1``).
     ``anthropic_messages`` mode sends ``x-api-key`` + ``anthropic-version`` instead of a bearer; the
-    ``data[].id`` response shape is identical. ``models`` is None when no candidate answered."""
+    ``data[].id`` response shape is identical. ``models`` is None when no candidate answered.
+
+    ``if_none_match`` turns the probe into a conditional GET: the response's ``ETag`` is echoed back
+    in the result (``"etag"``) and an unchanged catalog answers ``"not_modified": True`` with no body
+    — a caller that keeps the ETag can revalidate a cached catalog in one tiny round trip."""
     normalized = (base_url or "").strip().rstrip("/")
     if not normalized:
         return _probe_result(None, None, "")
@@ -2338,6 +2378,9 @@ def probe_api_models(
         from hermes_cli.config import normalize_extra_headers
 
         headers.update(normalize_extra_headers(request_headers))
+    if if_none_match:
+        # Conditional GET: the caller keeps the catalog's ETag and pays for a body only when it moved.
+        headers["If-None-Match"] = if_none_match
 
     # Only thread ssl_context when a per-provider TLS override applies; public endpoints keep the
     # original 2-arg call so existing call-seam mocks stay valid.
@@ -2350,7 +2393,12 @@ def probe_api_models(
         url = candidate_base.rstrip("/") + "/models"
         tried.append(url)
         try:
-            data = _get_json(url, timeout=timeout, headers=headers, **_open_kwargs)
+            if _get_json is not _get_json_original:
+                # An overridden _get_json is the established request seam: honour it (no response
+                # headers, so no ETag — the conditional path degrades to a plain refresh).
+                data, resp_headers, status = _get_json(url, timeout=timeout, headers=headers, **_open_kwargs), {}, 200
+            else:
+                data, resp_headers, status = _get_json_ex(url, timeout=timeout, headers=headers, **_open_kwargs)
         except Exception as exc:
             # TLS, authentication and parsing failures must not hide corrected settings.
             cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
@@ -2358,6 +2406,14 @@ def probe_api_models(
             continue
         if _neg_key is not None:
             _probe_neg_cache.pop(_neg_key, None)
+        etag = str(resp_headers.get("ETag") or resp_headers.get("etag") or "")
+        if status == 304:
+            # Unchanged since the caller's ETag: no body to parse. Same result shape with the
+            # flag, so a conditional caller can restart its cache TTL and stop here.
+            return {
+                **_probe_result(None, url, candidate_base.rstrip("/"),
+                                alternate_base if alternate_base != candidate_base else normalized, is_fallback),
+                "not_modified": True, "etag": etag}
         from hermes_cli.chat_catalog import note_catalog_item
 
         probed = []
@@ -2365,9 +2421,10 @@ def probe_api_models(
             if isinstance(item, dict) and note_catalog_item(item):
                 continue
             probed.append(item.get("id", ""))
-        return _probe_result(
-            probed, url, candidate_base.rstrip("/"),
-            alternate_base if alternate_base != candidate_base else normalized, is_fallback)
+        return {
+            **_probe_result(probed, url, candidate_base.rstrip("/"),
+                            alternate_base if alternate_base != candidate_base else normalized, is_fallback),
+            "etag": etag}
 
     if _neg_key is not None and all_timed_out:
         _probe_neg_cache[_neg_key] = time.monotonic()
@@ -2643,3 +2700,93 @@ def cached_fetch_api_models(
     if _cache_entry_valid(entry, fp):
         return _catalog(entry)
     return _chat_catalog_rows(live)
+
+
+# --------------------------------------------------------------------------- #
+# Startup catalog sync — re-check every disk-cached provider catalog as soon as the app starts,
+# instead of waiting out the 1h TTL that made a freshly restarted launcher show an old model list.
+# Each row is revalidated with a conditional GET (If-None-Match on the stored ETag): unchanged
+# catalogs answer 304 in a tiny round trip and only restart the row's TTL; a changed catalog is
+# re-fetched through the normal merge path so curated/account-gated rows stay exactly as a picker
+# open would produce them. Rows without an ETag (or endpoints that do not send one) pay a single
+# normal refresh — never more than two round trips per provider, always off the request path.
+# --------------------------------------------------------------------------- #
+
+# Rows fresher than this are left alone: a restart loop must not hammer the provider.
+_MODELS_STARTUP_SYNC_MIN_AGE = 60.0
+# One sync run per process (the gateway restarts on app start; a duplicate run adds nothing).
+_models_startup_sync_started = False
+
+
+def _revalidate_provider_models_row(slug: str, entry: Any) -> None:
+    """Re-check one ``provider_models_cache.json`` row in place. Never raises: a failed probe or a
+    transient empty refresh keeps the existing row served (the reader's stale window covers it)."""
+    try:
+        if not isinstance(entry, dict) or not isinstance(entry.get("at"), (int, float)):
+            return
+        if isinstance(entry.get("at"), bool):
+            return
+        if time.time() - float(entry["at"]) < _MODELS_STARTUP_SYNC_MIN_AGE:
+            return  # just refreshed (restart loop): nothing to gain
+        fp = entry.get("fp")
+        if not isinstance(fp, str) or fp != _credential_fingerprint(slug):
+            return  # rotated credentials: readers already treat this row as a miss
+        api_key, base_url = _api_key_credentials(slug)
+        if not (api_key and base_url):
+            return  # not a plain api-key provider (ollama/codex/…): it refreshes on its own path
+        etag = str(entry.get("etag") or "")
+        probe = None
+        if not entry.get("no_etag"):
+            # Conditional GET when the row already carries an ETag (fast path: 304 restarts the
+            # TTL), plain GET the first time (learns the ETag the fast path then reuses).
+            probe = probe_api_models(api_key, base_url, timeout=5.0, if_none_match=etag or None)
+            if probe.get("not_modified"):
+                # Catalog unchanged: one small round trip and the TTL restarts, models untouched.
+                _store_cache_entry(slug, {**entry, "at": time.time()})
+                return
+        probe_succeeded = isinstance(probe, dict) and probe.get("models") is not None
+        # Changed (or never tagged): refresh through the canonical path so the stored list keeps
+        # the merge semantics the picker would apply; an empty/failed refresh keeps the old row.
+        live = provider_model_ids(slug, force_refresh=True)
+        if not live:
+            return
+        row = _live_result_entry(str(fp), live, entry, time.time())
+        if row is None:
+            row = {**entry, "at": time.time()}
+        else:
+            # _live_result_entry builds a fresh row: carry the conditional-GET state over, so a
+            # transient probe failure never clears a working ETag (the cheap 304 path survives it).
+            row = {**{k: entry[k] for k in ("etag", "no_etag") if k in entry}, **row}
+        new_etag = str((probe or {}).get("etag") or "")
+        if new_etag:
+            row["etag"] = new_etag
+        elif probe_succeeded:
+            # The endpoint answered but sent no ETag: stop probing it and rely on the plain
+            # refresh (one round trip per sync) instead of paying for a probe that adds nothing.
+            row["no_etag"] = True
+        _store_cache_entry(slug, row)
+    except Exception:
+        logger.debug("startup catalog revalidate failed for %s", slug, exc_info=True)
+
+
+def revalidate_provider_models_cache_async() -> None:
+    """Background startup sync of the disk model catalogs (gateway start ≈ app restart).
+
+    Idempotent per process, never raises, and never blocks a request: one daemon thread per cached
+    provider row re-checks it with a conditional GET. Unchanged catalogs restart their TTL in a
+    fraction of a second; changed ones reload through the normal merge path, so the picker opens on
+    a list that matches the provider right after a restart instead of after the cache TTL."""
+    global _models_startup_sync_started
+    try:
+        with _swr_refresh_lock:
+            if _models_startup_sync_started:
+                return
+            _models_startup_sync_started = True
+        rows = [(slug, row) for slug, row in _load_provider_models_cache().items()
+                if isinstance(slug, str) and not slug.startswith("custom:") and isinstance(row, dict)]
+    except Exception:
+        logger.debug("startup model catalog sync: no cache rows", exc_info=True)
+        return
+    for slug, row in rows:
+        threading.Thread(target=_revalidate_provider_models_row, args=(slug, row),
+                         daemon=True, name=f"model-catalog-sync-{slug}").start()

@@ -119,10 +119,52 @@ def _starting_directory():
         return ""
 
 
+class _StreamedCapture(io.StringIO):
+    """Cell stdout/stderr capture that also streams chunks to the host (live UI console)."""
+
+    def __init__(self, kind):
+        super().__init__()
+        self._kind = kind
+        self._pending = []
+        self._pending_chars = 0
+
+    def write(self, s):
+        written = super().write(s)
+        if s:
+            self._pending.append(str(s))
+            self._pending_chars += len(s)
+            if self._pending_chars >= 1024:
+                self._flush_stream()
+        return written
+
+    def flush(self):
+        super().flush()
+        self._flush_stream()
+
+    def _flush_stream(self):
+        text = "".join(self._pending)
+        self._pending = []
+        self._pending_chars = 0
+        if text:
+            try:
+                _stream_frame(self._kind, text)
+            except Exception:
+                pass
+
+
+def _stream_frame(kind, text):
+    """One live-output frame on the real stdout pipe (same sentinel framing as _reply)."""
+    body = json.dumps({"stream": kind, "chunk": text}, ensure_ascii=False).encode("utf-8")
+    nl = chr(10)
+    _real_stdout.buffer.write((nl + _SENTINEL + " " + str(len(body)) + nl).encode("utf-8"))
+    _real_stdout.buffer.write(body)
+    _real_stdout.buffer.flush()
+
+
 def run_cell(request, execution_count):
     """Exec one cell; returns (response payload, FULL stdout text)."""
     started_in = _starting_directory()
-    out, err = io.StringIO(), io.StringIO()
+    out, err = _StreamedCapture("stdout"), _StreamedCapture("stderr")
     status, trace = "ok", ""
     # An imported module keeps the code it was loaded with: name the ones edited on disk since
     # the last cell, so a fix that "still fails" is not mistaken for a wrong fix.
@@ -848,16 +890,30 @@ def _background_reaper() -> None:
 
 
 def _await_cell(kernel: SessionKernel, timeout: int, is_interrupted) -> tuple[str, dict[str, Any]]:
-    """Wait for the cell's reply; returns (host status, payload)."""
+    """Wait for the cell's reply; returns (host status, payload).
+
+    Live ``{"stream": ...}`` frames (the cell's stdout/stderr as it prints) are relayed to the
+    running call's tool.output console and skipped; a per-call user cancel (session.cancel_tool)
+    returns ``cancelled_by_user`` instead of the turn-wide ``interrupted``."""
     deadline = time.monotonic() + timeout if timeout else None
+    try:
+        from tools.context import is_call_cancelled, report_tool_output
+    except Exception:  # pragma: no cover
+        is_call_cancelled = report_tool_output = None
     while True:
         if is_interrupted():
             return "interrupted", {}
+        if is_call_cancelled is not None and is_call_cancelled():
+            return "cancelled_by_user", {}
         if deadline is not None and time.monotonic() > deadline:
             return "timeout", {}
         try:
             payload = kernel.response_q.get(timeout=0.05)
         except queue.Empty:
+            continue
+        if payload.get("stream"):
+            if report_tool_output is not None:
+                report_tool_output(str(payload.get("chunk") or ""))
             continue
         if payload.get("status") in ("kernel-eof", "protocol-error"):
             return "error", payload
@@ -955,7 +1011,7 @@ def _cell_result(kernel: SessionKernel, key: tuple, status: str, payload: dict[s
     )
     def clean(text: str) -> str:
         return _sanitize_output_text(text)
-    if status in ("timeout", "interrupted"):
+    if status in ("timeout", "interrupted", "cancelled_by_user"):
         # No safe way to interrupt one cell in place: kill the kernel, report the loss, respawn next call.
         _REGISTRY.discard(key, kernel)
     duration = round(time.monotonic() - exec_start, 2)
@@ -1015,6 +1071,16 @@ def _cell_result(kernel: SessionKernel, key: tuple, status: str, payload: dict[s
         from tools.code_execution_tool import _format_interrupted_output
         result.update(exit_code=-1, output=_format_interrupted_output(stdout_text),
                       error="Interrupted; the session kernel was killed and its state was lost.")
+    elif status == "cancelled_by_user":
+        # The user pressed Stop on this cell: the kernel could not be interrupted in place, so it
+        # was killed (state lost). The last streamed lines are the tail the console already saw.
+        from tools.context import current_tool_output_tail
+        tail = current_tool_output_tail(25)
+        note = f"[Stopped by user after {duration}s]"
+        result.update(exit_code=-1, status="cancelled_by_user",
+                      output=((tail + chr(10) + note) if tail else note),
+                      error=("cancelled_by_user: " + note + ". The session kernel was killed and its state was lost; "
+                             "the next execute_code call starts a fresh kernel."))
     elif cell_status == "error":
         trace = clean(str(payload.get("traceback", "")))
         result.update(status="error", exit_code=1, error=trace or "Cell raised an exception.",

@@ -2,6 +2,7 @@ import { atom } from 'nanostores'
 
 import { gatewayRefusalDetail } from '@/lib/gateway-rpc'
 
+import { applyEstopSnapshot } from './estop'
 import { $gateway } from './gateway'
 import { refreshSessionGoal } from './goals'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
@@ -765,6 +766,10 @@ export async function refreshSessionControl(
     if (!isCurrent(sessionId, token)) {
       return $sessionControlBySession.get()[sessionId]
     }
+
+    // The global ESTOP sentinel rides beside the control snapshot (optional:
+    // an older backend omits it → not engaged).
+    applyEstopSnapshot(isRecord(response) ? response.estop : null)
 
     const snapshot = isRecord(response) ? parseSessionControlSnapshot(response.control) : null
 

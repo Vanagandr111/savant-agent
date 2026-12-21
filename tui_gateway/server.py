@@ -1467,6 +1467,14 @@ def _session_info(agent, session: dict | None = None) -> dict:
     pending_model = str(pending_switch.get("display_model") or "").strip()
     pending_provider = str(pending_switch.get("display_provider") or "").strip()
     provider = mirror.get("provider", getattr(agent, "provider", ""))
+    try:
+        from hermes_cli.generation_config import configured_generation
+        from hermes_cli.vision_config import resolve_vision_mode
+        cfg = _load_cfg()
+        generation = configured_generation(cfg)
+        vision_mode = resolve_vision_mode(cfg)
+    except Exception:
+        generation, vision_mode = {}, "native"
     if provider == "custom" and "provider" not in mirror and agent is not None:
         provider = _scoped_session_provider(agent, sess)
     model = pending_model or mirror.get("model", getattr(agent, "model", ""))
@@ -1480,6 +1488,7 @@ def _session_info(agent, session: dict | None = None) -> dict:
         "provider": pending_provider or provider,
         "reasoning_effort": reasoning_effort, "reasoning_effort_wire": reasoning_effort_wire,
         "service_tier": service_tier,
+        "generation": generation, "vision_mode": vision_mode,
         "fast": service_tier in STATIC_TIERS and _fast_tier_applies(agent, model, pending_provider or provider,
                                                                     route_known=not pending_provider, tier=service_tier),
         "yolo": yolo, "approval_mode": approval_mode,

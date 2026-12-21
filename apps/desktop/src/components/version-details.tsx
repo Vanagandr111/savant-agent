@@ -5,7 +5,7 @@ import type { DesktopVersionInfo, RuntimeSource } from '@/global'
 import { useI18n } from '@/i18n'
 import { distributionLabelKey } from '@/lib/distribution-label'
 import { ExternalLink } from '@/lib/external-link'
-import { shortVersion } from '@/lib/version-label'
+import { shortVersion, shortVersionLabel } from '@/lib/version-label'
 import { $updateStatus, sourceUpdateTrack, type SourceUpdateTrack } from '@/store/updates'
 
 /**
@@ -90,7 +90,7 @@ function VersionRows({ show, version }: { show: boolean; version: DesktopVersion
       <div className="flex justify-between gap-4">
         <dt className="text-muted-foreground">{u.versionDetailsVersion}</dt>
         <dd>
-          {version.appVersion ? `v${shortVersion(version.appVersion)}` : u.versionUnavailable}
+          {version.appVersion ? `v${shortVersionLabel(version.appVersion, version.branch, version.channel)}` : u.versionUnavailable}
           {version.dirty && <span className="text-warning"> (!)</span>}
         </dd>
       </div>

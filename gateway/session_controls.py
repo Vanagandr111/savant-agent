@@ -124,7 +124,7 @@ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
 _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
                                'prompt.steer_queued', 'prompt.replace_queued', 'prompt.resume_queue',
-                               'session.interrupt', 'session.events.since', 'session.mutate', 'session.stats',
+                               'session.interrupt', 'session.cancel_tool', 'session.events.since', 'session.mutate', 'session.stats',
                                'session.account_usage',
                                'approval.respond', 'clarify.respond'})
 
@@ -299,6 +299,7 @@ class AuthorityConnection:
                     'prompt.receipt': self.receipt, 'prompt.cancel': self.cancel,
                     'prompt.resolve_unknown': self.resolve_unknown,
                     'session.interrupt': self.interrupt, 'session.events.since': self.events_since,
+                    'session.cancel_tool': self.cancel_tool,
                     'approval.respond': self.respond, 'clarify.respond': self.respond_clarify}
         from gateway.session_busy_controls import handlers as busy_handlers
         handlers.update(busy_handlers(self))
@@ -1090,6 +1091,20 @@ class AuthorityConnection:
         if params.get('hold_queue') is True:
             hold(self.authority, ref, params.get('execution_generation'))
         return asdict(handle)
+
+    async def cancel_tool(self, ref, params):
+        """Stop ONE running tool call (the mini-console's Stop on a terminal / execute_code row).
+
+        Unlike ``session.interrupt`` the turn is left alone: the call's wait loop kills its process
+        tree, the tool returns a ``cancelled_by_user`` result (tail + elapsed time) and the agent
+        keeps going with that result."""
+        from tools.context import cancel_tool_call
+        tool_call_id = params.get('tool_call_id')
+        if not isinstance(tool_call_id, str) or not tool_call_id:
+            raise AuthorityRefusal('invalid_params')
+        applied = cancel_tool_call(tool_call_id, reason=str(params.get('reason') or 'cancelled_by_user'))
+        return {'tool_call_id': tool_call_id, 'status': 'cancelled' if applied else 'not_running',
+                'applied': bool(applied)}
 
     def _resolve_response(self, frame):
         from gateway.session_presence import seen

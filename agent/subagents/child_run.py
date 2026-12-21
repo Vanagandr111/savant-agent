@@ -844,6 +844,9 @@ def _build_child_goal_message(goal: str, images: list[str], child) -> Any:
             str(getattr(child, "provider", "") or ""), str(getattr(child, "model", "") or ""), cfg,
             requested_provider=str(getattr(child, "requested_provider", "") or ""),
         )
+        if mode == "off":
+            logger.info("delegate_task: image viewing is disabled; dropping %d image(s) for subagent", len(images))
+            return goal
         if mode == "native":
             parts, skipped = build_native_content_parts(goal, paths, urls)
             if skipped:

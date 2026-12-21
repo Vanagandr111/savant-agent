@@ -133,6 +133,7 @@ import {
   resourcePackageUrl,
   waitForStagedResourceUpdate
 } from './savant-resource-update'
+import { savantUpdateAvailability } from './updater/savant-feed'
 import { openUpdateProgressWindow, type UpdateProgressWindow } from './savant-update-window'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
@@ -1821,13 +1822,13 @@ Menu.setApplicationMenu(null)
 
 // Windows toast notifications silently no-op unless an AppUserModelID is set:
 // `new Notification().show()` returns without error and nothing appears. The
-// AUMID must match the installed Start Menu shortcut's AUMID, which
-// electron-builder derives from the build `appId` (com.nousresearch.hermes) —
-// keep this string in sync with package.json `build.appId`. macOS/Linux don't
-// need this, so gate it on Windows. (Fixes: desktop approval/turn notifications
-// never firing on Windows.)
+// AUMID must match the installed shortcut's AUMID, which electron-builder
+// derives from the product identity `appId`. Always take it from
+// PRODUCT_IDENTITY so the id follows the variant instead of a stale product
+// string. macOS/Linux don't need this, so gate it on Windows.
+// (Fixes: desktop approval/turn notifications never firing on Windows.)
 if (IS_WINDOWS) {
-  app.setAppUserModelId(IDENTITY_APP_NAME ? PRODUCT_IDENTITY.appId : 'com.nousresearch.hermes')
+  app.setAppUserModelId(PRODUCT_IDENTITY.appId)
 }
 
 // Seed the native About panel with the best-known Savant version. This is
@@ -16715,16 +16716,53 @@ const terminalIpc = registerTerminalIpc({
 
 const disposeTerminalSession = terminalIpc.disposeTerminalSession
 
+/**
+ * A packaged install has two independent ways to answer "is there an update":
+ * `savantCheckUpdate` reads the release feed, while `checkUpdates` falls
+ * through to a git probe of the runtime checkout whenever the packaged
+ * strategy declines (`updateMechanism: self` → windows-handoff → null). The
+ * two disagreed — the checkout sat on an old commit while the feed offered a
+ * newer release — so About reported "you are on the latest" next to a dialog
+ * offering an update.
+ *
+ * One source of truth for a packaged build: the feed. Channel fields survive
+ * untouched, because the About switcher writes them through
+ * `hermes:updates:channel:set` and must keep reading them back. `targetSha` is
+ * cleared on purpose: `update-status.tsx` pins "on latest" by comparing it
+ * against `currentSha`, and a foreign commit would win over the feed.
+ */
+async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<UpdaterStatusWire> {
+  if (!IS_PACKAGED || INSTALL_STAMP?.updateMechanism !== 'self') {
+    return base
+  }
+
+  const info = await savantCheckUpdate()
+
+  return {
+    ...base,
+    updateAvailable: info.available,
+    sourceVersion: info.version ?? base.sourceVersion,
+    behind: info.available ? (base.behind ?? null) : 0,
+    targetSha: null,
+    rollback: info.rollback === true
+  }
+}
+
 ipcMain.handle(
   'hermes:updates:check',
-  async (_event: Electron.IpcMainInvokeEvent, opts?: { force?: boolean }): Promise<UpdaterStatusWire> =>
-    checkUpdates({ force: Boolean(opts?.force) }).catch((error: Error): UpdaterStatusWire => ({
-      supported: true,
-      branch: readDesktopUpdateConfig().branch,
-      error: 'check-failed',
-      message: error?.message || String(error),
-      fetchedAt: Date.now()
-    }))
+  async (_event: Electron.IpcMainInvokeEvent, opts?: { force?: boolean }): Promise<UpdaterStatusWire> => {
+    try {
+      return await reconcileFeedAvailability(await checkUpdates({ force: Boolean(opts?.force) }))
+    } catch (error) {
+      return {
+        supported: true,
+        branch: readDesktopUpdateConfig().branch,
+        error: 'check-failed',
+        message: error instanceof Error ? error.message : String(error),
+        fetchedAt: Date.now()
+      }
+    }
+  }
 )
 
 ipcMain.handle('hermes:updates:apply', async (_event, payload) =>
@@ -16738,7 +16776,51 @@ ipcMain.handle('hermes:updates:apply', async (_event, payload) =>
 ipcMain.handle('hermes:updates:channel:set', async (_event, name: unknown): Promise<UpdaterStatusWire> => {
   assertSourceUpdateChannel(INSTALL_STAMP)
 
-  return resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
+  const status = await resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
+
+  // The About selector shows the same status the periodic check reports: for a
+  // packaged self build that is the feed, so a channel switch to stable offers
+  // its release (a rollback from a dev build) at once.
+  return reconcileFeedAvailability(status)
+})
+
+/**
+ * Plain-text report for a support conversation: the version stamp this
+ * process runs, the last update-swap log and both update receipts. Every
+ * update complaint ("stuck on 57", "app build out of date") is answered by
+ * these facts, and there was no way to copy them out of the app.
+ */
+ipcMain.handle('hermes:updates:report', async (): Promise<string> => {
+  const tail = (file: string, count: number): string => {
+    try {
+      return fs.readFileSync(file, 'utf8').split(/\r?\n/).slice(-count).join('\n')
+    } catch {
+      return '(нет файла)'
+    }
+  }
+  const info = appVersionInfo(INSTALL_STAMP, '', app.getVersion())
+  const logs = path.join(HERMES_HOME, 'logs')
+  const lines = [
+    `app: ${info.appVersion}`,
+    `base: ${info.baseVersion ?? ''}`,
+    `engine: ${info.hermesEngine ?? ''}`,
+    `commit: ${info.commit ?? ''}`,
+    `branch: ${info.branch ?? ''}`,
+    `source: ${info.source ?? ''}`,
+    `mechanism: ${info.updateMechanism ?? ''}`,
+    `payload: ${info.payload ?? ''}`,
+    `runtime: electron ${process.versions.electron} / node ${process.versions.node} / ${process.platform}`,
+    '',
+    '--- savant-apply.log (last 50 lines) ---',
+    tail(path.join(logs, 'savant-apply.log'), 50),
+    '',
+    '--- update_receipts/latest.json ---',
+    tail(path.join(logs, 'update_receipts', 'latest.json'), 20),
+    '',
+    '--- savant-auto-update.json ---',
+    tail(path.join(logs, 'savant-auto-update.json'), 5)
+  ]
+  return lines.join('\n')
 })
 registerPrestageIpc(ipcMain, prestageController, resolvePackagedUpdateStrategy)
 
@@ -18076,16 +18158,6 @@ function savantUpdateFeedUrl(): string {
     : SAVANT_UPDATE_FEED_STABLE
 }
 
-function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(part => Number.parseInt(part, 10) || 0)
-  const pb = b.split('.').map(part => Number.parseInt(part, 10) || 0)
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const delta = (pa[i] ?? 0) - (pb[i] ?? 0)
-    if (delta !== 0) return delta > 0 ? 1 : -1
-  }
-  return 0
-}
-
 type SavantUpdateInfo = {
   available: boolean
   current: string
@@ -18093,6 +18165,13 @@ type SavantUpdateInfo = {
   url?: string
   notes?: string
   error?: string
+  /** The offered release is OLDER than the running build: the stable channel rollback. */
+  rollback?: boolean
+}
+
+/** A dev build carries the Dev suffix rule: the dev branch or the dev release channel. */
+function isDevBuild(): boolean {
+  return INSTALL_STAMP?.branch === 'dev' || packagedReleaseChannel(INSTALL_STAMP) === 'dev'
 }
 
 async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
@@ -18117,12 +18196,29 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     // that link by hand. `detectRendererSkew` fails quiet, so a dev run or a
     // non-git build simply reports no skew and the version compare decides.
     const skewed = (await detectRendererSkew()).outOfSync
+    // Switching a dev build to the stable channel: the stable feed's release is
+    // older than the running build, and that is the point of the switch.
+    const savedChannel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
+    const rollback = savedChannel !== 'main' && isDevBuild()
+    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed, rollback })
+
+    // A feed older than the install is never offered; say so in the log so a
+    // "why is there no update" report shows the cause instead of silence.
+    if (verdict.reason === 'feed-behind') {
+      rememberLog(`[savant] feed ${feed.version} behind current ${current}; not offering`)
+    }
+
+    if (verdict.reason === 'rollback') {
+      rememberLog(`[savant] rollback offered: dev build ${current} -> stable release ${feed.version}`)
+    }
+
     return {
-      available: compareVersions(feed.version, current) > 0 || skewed,
+      available: verdict.available,
       current,
       version: feed.version,
       url: feed.url,
-      notes: feed.notes
+      notes: feed.notes,
+      rollback: verdict.reason === 'rollback'
     }
   } catch (error) {
     return { available: false, current, error: error instanceof Error ? error.message : String(error) }

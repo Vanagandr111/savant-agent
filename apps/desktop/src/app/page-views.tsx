@@ -18,15 +18,16 @@ export const MessagingView = lazyView(async () => (await import('./messaging')).
 export const ProfilesView = lazyView(async () => (await import('./profiles')).ProfilesView)
 export const SettingsView = lazyView(async () => (await import('./agent-settings/entry')).SettingsView)
 export const StarmapView = lazyView(async () => (await import('./starmap')).StarmapView)
+export const AtlasView = lazyView(async () => (await import('./atlas')).AtlasView)
 export const WebhooksView = lazyView(async () => (await import('./webhooks')).WebhooksView)
 
 /** Each global rail destination's chunks (and the reads its page lays out from), keyed by rail area. */
 const RAIL_PAGE_PRELOADS: Record<string, (() => Promise<unknown>)[]> = {
+  // Settings (config editor, forms) is heavy and stays strictly on click: it
+  // is intentionally not warmed during idle or on profile hover.
   profiles: [
     ProfilesView.preload,
     async () => (await import('./profiles')).preloadAgentDirectory(),
-    SettingsView.preload,
-    async () => (await import('./agent-settings/entry')).preloadAgentSettingsView(),
     // The landing agent's Overview reads too, so its page paints with data, not placeholders.
     async () => (await import('./agent-settings/overview-queries')).prefetchLandingAgentOverview()
   ],
@@ -45,8 +46,7 @@ const RAIL_PAGE_PRELOADS: Record<string, (() => Promise<unknown>)[]> = {
     // A delete a closed or crashed window was holding (Routines' Undo) is finished on the next launch.
     async () => (await import('./routines/routine-held-delete')).commitAbandonedRoutineDeletes()
   ],
-  messaging: [MessagingView.preload],
-  settings: [SettingsView.preload]
+  messaging: [MessagingView.preload]
 }
 
 /** In likely-click order. */

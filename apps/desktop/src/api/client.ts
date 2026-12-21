@@ -75,6 +75,7 @@ const ATTACH_REQUIRED = new Set([
   'approval.respond',
   'clarify.respond',
   'session.interrupt',
+  'session.cancel_tool',
   'session.redirect',
   'session.steer',
   'prompt.cancel',

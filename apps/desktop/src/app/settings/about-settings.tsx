@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { type ReactElement, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import {
   UpdateStatusCard,
   type UpdateStatusView,
@@ -13,7 +14,7 @@ import { hasVersionDetailRows, VersionDetails } from '@/components/version-detai
 import type { DesktopVersionInfo } from '@/global'
 import { useI18n } from '@/i18n'
 import { Loader2, RefreshCw } from '@/lib/icons'
-import { sameVersionLine, shortVersion } from '@/lib/version-label'
+import { sameVersionLine, shortVersion, shortVersionLabel } from '@/lib/version-label'
 import { $backendUpdateWait } from '@/store/backend-update-wait'
 import { $cloudOwnsUpdates } from '@/store/cloud-updates'
 import { notifyError } from '@/store/notifications'
@@ -239,13 +240,20 @@ function AppVersionRow({ clientOwned, separateGateway, version }: AppVersionRowP
   const u = t.updates
   const pages = useSettingsPagesCopy()
   const { lastChecked, view } = useUpdateStatusView('client')
-  const lead = version?.appVersion ? u.version(shortVersion(version.appVersion)) : u.versionUnavailable
+  const lead = version?.appVersion ? u.version(shortVersionLabel(version.appVersion, version.branch, version.channel)) : u.versionUnavailable
 
   return (
     <ListRow
       action={
         <div className="flex items-center gap-2">
           {!clientOwned && <UpdateRowAction canCheck={!separateGateway} target="client" />}
+          {!clientOwned && (
+            <CopyButton
+              appearance="inline"
+              label={u.copyUpdateReport}
+              text={async () => (await window.hermesDesktop?.updates?.report?.()) ?? ''}
+            />
+          )}
           <Button onClick={() => openUpdateOverlayFor('client')} size="sm" variant="outline">
             {pages.about.whatsNew}
           </Button>

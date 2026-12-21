@@ -5,6 +5,7 @@ import { SLASH_COMMAND_RE } from '@hermes/shared'
 import type { QuickModelOption } from '@/app/chat/composer/types'
 import type { ClientSessionState } from '@/app/types'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
+import { DEFAULT_VISION_MODE, EMPTY_GENERATION } from '@/lib/chat-generation'
 import { type ChatMessage, type ChatMessagePart, chatMessageText, textPart } from '@/lib/chat-messages'
 import { foldPersonalityName } from '@/lib/personalities'
 import type { ComposerAttachment } from '@/store/composer'
@@ -31,6 +32,8 @@ export function createClientSessionState(
     provider: '',
     reasoningEffort: '',
     reasoningEffortWire: '',
+    generation: { ...EMPTY_GENERATION },
+    visionMode: DEFAULT_VISION_MODE,
     serviceTier: '',
     fast: false,
     yolo: false,

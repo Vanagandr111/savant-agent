@@ -757,6 +757,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   updates: {
     check: opts => ipcRenderer.invoke('hermes:updates:check', opts),
     apply: opts => ipcRenderer.invoke('hermes:updates:apply', opts),
+    report: () => ipcRenderer.invoke('hermes:updates:report'),
     setChannel: name => ipcRenderer.invoke('hermes:updates:channel:set', name),
     getPrestage: () => ipcRenderer.invoke('hermes:updates:prestage:get'),
     setPrestage: enabled => ipcRenderer.invoke('hermes:updates:prestage:set', enabled),

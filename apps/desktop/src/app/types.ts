@@ -1,6 +1,7 @@
 import type * as React from 'react'
 
 import type { ChatMessage } from '@/lib/chat-messages'
+import type { GenerationOverrides, VisionMode } from '@/lib/chat-generation'
 import type { Tiered } from '@/store/interface-mode'
 import type { SessionOwnerScope } from '@/store/session-request-router'
 import type { SessionMessage, UsageStats } from '@/types/hermes'
@@ -128,7 +129,7 @@ export interface HandoffFailResponse {
 }
 
 export type SidebarNavId =
-  'artifacts' | 'capabilities' | 'command-center' | 'cron' | 'inbox' | 'messaging' | 'new-session' | 'settings'
+  'atlas' | 'artifacts' | 'capabilities' | 'command-center' | 'cron' | 'inbox' | 'messaging' | 'new-session' | 'settings'
 
 export interface SidebarNavItem extends Tiered {
   /** Built-in view id, or a contributed row's namespaced contribution id. */
@@ -170,6 +171,10 @@ export interface ClientSessionState {
    *  "unknown", not "profile default". A cold resume answers before the agent
    *  builds, and only the built agent knows the session's own pin (#79807). */
   reasoningEffortPending?: boolean
+  /** Dynamic generation overrides echoed in session.info (the Brain tab). */
+  generation?: GenerationOverrides
+  /** Effective eyes mode echoed in session.info (native | aux_fast | aux_detailed | off). */
+  visionMode?: VisionMode
   serviceTier: string
   fast: boolean
   yolo: boolean

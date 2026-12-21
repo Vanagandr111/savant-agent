@@ -32,6 +32,7 @@ import { useRefreshHotkey } from '../hooks/use-refresh-hotkey'
 import { openSession } from '../open-session'
 import { PageSearchShell } from '../page-search-shell'
 import { CRON_ROUTE } from '../routes'
+import { UpdateNoticeCard } from './update-notice-card'
 
 type InboxRun = Pick<SessionInfo, 'ended_at' | 'id' | 'last_active' | 'profile' | 'scheduler_owned' | 'source'>
 
@@ -125,6 +126,11 @@ export function InboxView(props: InboxViewProps) {
       }
       tabs={[{ id: 'all', label: copy.title, meta: loaded ? items.length : null }]}
     >
+      {/* The notice shares the body with the list: the shell's children are a plain block, so the
+          card must not sit above a `h-full` branch — the flex wrapper keeps both in one column. */}
+      <div className="flex h-full min-h-0 flex-col">
+        <UpdateNoticeCard />
+        <div className="min-h-0 flex-1 overflow-hidden">
       {!loaded && loadError ? (
         <div className="grid h-full place-items-center px-6">
           <ErrorState title={copy.loadFailed}>
@@ -194,6 +200,8 @@ export function InboxView(props: InboxViewProps) {
           </ul>
         </div>
       )}
+        </div>
+      </div>
     </PageSearchShell>
   )
 }

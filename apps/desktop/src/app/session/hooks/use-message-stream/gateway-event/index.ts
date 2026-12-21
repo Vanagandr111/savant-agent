@@ -29,7 +29,7 @@ import { handlePluginCardEvent } from './plugin-card'
 import { handleControlEvent } from './session-control'
 import { handleSessionInfoEvent, handleSessionUpdatedEvent } from './session-info'
 import { handleStatusEvent } from './status'
-import { handleToolEvent, handleToolProgressEvent, retireTurnToolProgress } from './tools'
+import { handleToolEvent, handleToolOutputEvent, handleToolProgressEvent, retireTurnToolProgress } from './tools'
 import type { GatewayEventContext, GatewayEventDeps, GatewayEventHandler } from './types'
 
 export type { GatewayEventDeps } from './types'
@@ -95,6 +95,7 @@ const HANDLERS: GatewayEventHandler[] = [
   handleControlEvent,
   handleMessageStreamEvent,
   handleToolProgressEvent,
+  handleToolOutputEvent,
   handleToolEvent,
   handleInputRequestEvent,
   handleDesktopBridgeEvent,

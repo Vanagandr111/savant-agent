@@ -426,6 +426,12 @@ def _data_use_provider_policy(params: dict[str, Any], model: str, data_use: froz
     return dict(policy) if isinstance(policy, dict) else {}
 
 
+# Generation fields emitted by the chat-completions API that the OpenAI Responses API has no
+# top-level equivalent for (it names its cap ``max_output_tokens`` and has no Chat-Completions
+# penalties). Forwarding them verbatim from request_overrides would 400 a Codex/Responses turn.
+_RESPONSES_UNSUPPORTED_OVERRIDE_KEYS = frozenset({"frequency_penalty", "presence_penalty", "max_tokens"})
+
+
 def _sanitize_astra_request_kwargs(kwargs: dict[str, Any], model: Any, base_url: Any) -> None:
     """Astra/GPT-6.2's official-API contract, applied AFTER overrides so they can't put a
     rejected field back on the wire: ``reasoning.effort`` is ``low..max`` only (``none``/``minimal``
@@ -850,7 +856,13 @@ class ResponsesApiTransport(ProviderTransport):
         if text_verbosity and not is_xai_responses:
             kwargs["text"] = {"verbosity": text_verbosity}
         if request_overrides:
-            kwargs.update(request_overrides)
+            # Drop Chat-Completions-only generation fields before they reach Responses.create()
+            # (Codex switches mid-chat would otherwise 400 on frequency_penalty/presence_penalty/
+            # max_tokens). Valid Responses fields (temperature/top_p/extra_body/...) still pass.
+            kwargs.update({
+                key: value for key, value in request_overrides.items()
+                if key not in _RESPONSES_UNSUPPORTED_OVERRIDE_KEYS
+            })
             kwargs["model"] = wire_model
 
         apply_developer_instructions_if_needed(

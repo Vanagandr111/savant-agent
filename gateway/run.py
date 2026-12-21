@@ -3892,7 +3892,10 @@ class GatewayRunner(
         ("compression", "proactive_prune_min_reclaim_tokens"),
         ("compression", "min_tail_user_messages"), ("agent", "disabled_toolsets"),
         ("memory", "provider"), ("checkpoints", "enabled"), ("checkpoints", "max_snapshots"),
-        ("checkpoints", "max_total_size_mb"), ("checkpoints", "max_file_size_mb"))
+        ("checkpoints", "max_total_size_mb"), ("checkpoints", "max_file_size_mb"),
+        # Eyes master switch gates vision_analyze/video_analyze at agent build (check_fn), so a
+        # cached agent built while off must rebuild after re-enabling to expose them again.
+        ("vision", "enabled"))
 
     @staticmethod
     def _init_cached_agent_for_turn(agent: Any, interrupt_depth: int) -> None:

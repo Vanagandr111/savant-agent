@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import io
+import os
 import shlex
 from contextlib import redirect_stdout
 from io import StringIO
@@ -192,6 +193,24 @@ class CLICommandsSessionToolsMixin:
             _cp(buf.getvalue().rstrip("\n"))
         except Exception as exc:
             _cp(f"  {_t('journey.failed', error=exc)}")
+
+    def _handle_atlas_command(self, cmd_original: str) -> None:
+        """Handle /atlas [status|scan|ingest|lint] using the local Atlas module."""
+        from atlas.slash import run_atlas_command
+
+        cwd = os.getenv("TERMINAL_CWD", os.getcwd())
+        session_id = getattr(self, "session_id", None)
+        try:
+            text = run_atlas_command(
+                _command_arg(cmd_original),
+                session_id=session_id,
+                cwd=cwd,
+            )
+        except Exception as exc:
+            _cp(f"  Atlas command failed: {exc}")
+            return
+        for line in str(text).splitlines():
+            _cp(f"  {line}")
 
     def _handle_paste_command(self):
         """Handle /paste — explicitly check clipboard for an image.

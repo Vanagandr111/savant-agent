@@ -187,6 +187,57 @@ _DISPLAY_TOGGLE_KEYS = frozenset({'display.message_reactions', 'display.in_app_t
 _VOICE_CHAT_MODES = frozenset({'chained', 'gpt-live'})
 
 
+def _set_dotted(cfg, dotted: str, value) -> None:
+    """Set one dotted config leaf in a raw config mapping, creating dict parents."""
+    parts = dotted.split('.')
+    node = cfg
+    for part in parts[:-1]:
+        child = node.get(part)
+        if not isinstance(child, dict):
+            child = {}
+            node[part] = child
+        node = child
+    node[parts[-1]] = value
+
+
+def _set_generation_config(cfg, value):
+    from hermes_cli.generation_config import GENERATION_KEYS, GenerationConfigError, merge_generation_patch, parse_generation_update
+    try:
+        patch = parse_generation_update(value)
+    except GenerationConfigError as exc:
+        raise AuthorityRefusal('invalid_params') from exc
+    new = merge_generation_patch(cfg.get('generation'), patch)
+    cfg['generation'] = new
+    return {'value': new}, tuple(f'generation.{key}' for key in GENERATION_KEYS)
+
+
+def _set_vision_mode_config(cfg, value):
+    from hermes_cli.vision_config import normalize_vision_mode, vision_mode_updates
+    try:
+        mode = normalize_vision_mode(value)
+    except ValueError as exc:
+        raise AuthorityRefusal('invalid_params') from exc
+    updates = vision_mode_updates(mode)
+    for dotted, leaf in updates.items():
+        _set_dotted(cfg, dotted, leaf)
+    return {'value': mode}, tuple(updates)
+
+
+def _publish_profile_session_info(connection) -> None:
+    """Republish ``session.info`` for every live session of the owning profile after a profile-wide
+    write (mirrors legacy ``_emit_all_session_info``). Best-effort: a session without an attached
+    event stream must not turn a committed config write into an error."""
+    from gateway.session_contract import SessionRef
+    from gateway.session_local import publish_local_session_info
+    authority = connection.authority
+    sessions = getattr(authority, 'sessions', None)
+    for session_id in list(sessions or {}):
+        try:
+            publish_local_session_info(authority, SessionRef(authority.profile_id, session_id))
+        except Exception:
+            pass
+
+
 async def config_set(connection, ref, params):
     key = params.get('key')
     if key == 'reasoning' or (key == 'yolo' and 'scope' in params):
@@ -196,6 +247,18 @@ async def config_set(connection, ref, params):
         return await busy_config(connection, ref, params, write=True)
     if set(params) - {'session_id', 'profile', 'key', 'value'}:
         raise AuthorityRefusal('invalid_params')
+    if key == 'generation':
+        _authorize_write(connection, ref, params)
+        result = await asyncio.to_thread(
+            _write_profile_config, connection, lambda cfg: _set_generation_config(cfg, params.get('value')))
+        _publish_profile_session_info(connection)
+        return {'key': key, **result}
+    if key == 'vision_mode':
+        _authorize_write(connection, ref, params)
+        result = await asyncio.to_thread(
+            _write_profile_config, connection, lambda cfg: _set_vision_mode_config(cfg, params.get('value')))
+        _publish_profile_session_info(connection)
+        return {'key': key, **result}
     policy = _authorize_write(connection, ref, params)
     value = params.get('value')
     if key == 'fast':

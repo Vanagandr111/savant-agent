@@ -28,7 +28,7 @@ import { sessionTitle } from '@/lib/chat-runtime'
 import {
   Activity,
   AppWindow,
-  Archive,
+  Atlas,
   BarChart3,
   Check,
   ChevronLeft,
@@ -104,6 +104,7 @@ import { buildSessionByAnyId, resolvePinnedSessions } from '../chat/sidebar/sess
 import { openSessionFromPicker, openSessionIntentFromModifiers } from '../open-session'
 import {
   AGENTS_ROUTE,
+  ATLAS_ROUTE,
   ARTIFACTS_ROUTE,
   CAPABILITIES_ROUTE,
   COMMAND_CENTER_ROUTE,
@@ -765,7 +766,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     queryFn: () => getHermesConfigRecord()
   })
 
-  // staleTime 0 (not the 60s client default): renames, pins, and archives
+  // staleTime 0 (not the 60s client default): renames, pins, and atlass
   // happen in the sidebar while this component is unmounted, so nothing can
   // invalidate these keys — every open must revalidate. The cached page
   // still paints instantly; the live-store overlay below covers the gap.
@@ -792,7 +793,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
   // scalar) entries, so the palette never lists a server the MCP tab dropped.
   const mcpServers = useMemo(() => Object.keys(getServers(configQuery.data ?? null)).sort(), [configQuery.data])
 
-  // The sidebar's stores are where a rename / pin / archive lands first (the
+  // The sidebar's stores are where a rename / pin / atlas lands first (the
   // server page confirms later). Overlay them on the fetched 200-row page so
   // the palette says what the sidebar says: same title, same pin, and no row
   // the user just archived or deleted.
@@ -1039,10 +1040,17 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
           { action: 'nav.profiles', icon: Users, id: 'nav-profiles', label: t.profiles.title, run: go(PROFILES_ROUTE) },
           { action: 'nav.agents', icon: Cpu, id: 'nav-agents', label: t.agents.title, run: go(AGENTS_ROUTE) },
           {
+            icon: Atlas,
+            id: 'nav-atlas',
+            keywords: ['atlas', 'vault', 'notes', 'graph', 'memory', 'заметки', 'атлас'],
+            label: t.sidebar.nav.atlas,
+            run: go(ATLAS_ROUTE)
+          },
+          {
             icon: Starmap,
             id: 'nav-starmap',
             keywords: ['star map', 'memory', 'memories', 'skills', 'graph', 'learning', 'constellation'],
-            label: t.starmap.title,
+            label: t.atlas.legacyStarmap,
             run: go(STARMAP_ROUTE)
           }
         ]
@@ -1058,7 +1066,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
             ? []
             : [
                 {
-                  icon: Archive,
+                  icon: Atlas,
                   id: 'cc-sessions',
                   keywords: ['command center', 'sessions', 'pin'],
                   label: cc.sections.sessions,
@@ -1436,7 +1444,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
       result.push({
         heading: t.commandCenter.archivedChats,
         items: archivedSessions.map(session => ({
-          icon: Archive,
+          icon: Atlas,
           id: `archived-${session.id}`,
           keywords: sessionKeywords(session, 'archived'),
           label: session.title,

@@ -33,7 +33,9 @@ const AUX_TASKS: readonly AuxTaskMeta[] = [
   { key: 'triage_specifier' },
   { key: 'kanban_decomposer' },
   { key: 'profile_describer' },
-  { key: 'curator' }
+  { key: 'curator' },
+  { key: 'atlas_librarian' },
+  { key: 'atlas_translator' }
 ]
 
 // Rows to render: the built-ins above, then every task the backend reported that is not a

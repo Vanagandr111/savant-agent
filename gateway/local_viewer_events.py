@@ -139,6 +139,17 @@ def publish_progress(turn, event_type, name, preview, kwargs) -> None:
         from tools.context import tool_progress_payload
         turn._publish_execution(event_type, tool_progress_payload(name, preview, kwargs))
         return
+    if event_type == "tool.output":
+        # Live mini-console of a running terminal/execute_code call (desktop viewer): its own event
+        # so tool.progress and the messaging platforms stay compact (they never consume this type).
+        chunk = kwargs.get("log_chunk")
+        if chunk:
+            turn._publish_execution("tool.output", {
+                "tool_id": str(kwargs.get("tool_call_id") or ""),
+                "name": str(name or ""),
+                "chunk": str(chunk),
+            })
+        return
     if event_type != "reasoning.available" and event_type not in _MOA_KEYS:
         return
     from gateway.session_cli_turn import classic_cli_turn

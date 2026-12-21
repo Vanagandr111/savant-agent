@@ -45,6 +45,7 @@ import { useTheme } from '@/themes'
 import { deriveBusySubmitState } from './busy-submit-state'
 import { ComposerDockGlow, ComposerPopoutChrome, QueuedEditBanner } from './chat-bar-parts'
 import { ComposerCodingStatus } from './coding-status'
+import { CommandSuggestionBar } from './command-suggestion-bar'
 import { useCompactControlsSheet } from './compact-controls-sheet'
 import { ComposerTopSlot } from './composer-top-slot'
 import {
@@ -1475,6 +1476,19 @@ export function ChatBar({
     </div>
   )
 
+  // Command-suggestion bar wiring: instant chips run through the same slash
+  // dispatcher a typed command uses; prefix chips edit the draft in place
+  // (undo point banked, focus returns to the editor).
+  const runSuggestionCommand = (command: string) => onSubmit(command, { sessionId: sessionId ?? undefined })
+  const readSuggestionDraft = () => liveComposerDraft(editorRef.current, draftRef.current)
+  const writeSuggestionDraft = (next: string, options?: { recordUndo?: boolean }) => {
+    if (options?.recordUndo !== false) {
+      recordUndoPoint()
+    }
+
+    loadIntoComposer(next, attachments)
+  }
+
   return (
     <>
       <ComposerDockGlow dockProximity={dockProximity} dragging={dragging} poppedOut={poppedOut} />
@@ -1546,6 +1560,14 @@ export function ChatBar({
               sessionId={statusSessionId}
             />
           </SessionStatusDrawer>
+          <CommandSuggestionBar
+            busyInputMode={busyInputMode}
+            hidden={inputDisabled || (Boolean(trigger) && !argStageEmpty)}
+            onRunCommand={runSuggestionCommand}
+            readDraft={readSuggestionDraft}
+            sessionId={statusSessionId}
+            writeDraft={writeSuggestionDraft}
+          />
           <ComposerPrimitive.Root
             className={cn(
               'group/composer relative w-full overflow-visible rounded-2xl',

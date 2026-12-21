@@ -798,6 +798,7 @@ from hermes_cli.web_routers import (
     linear as _linear_routes,
     local_models as _local_models_routes,
     status as _status_routes,
+    atlas as _atlas_routes,
     cloud as _cloud_routes,
     actions as _actions_routes,
     audio as _audio_routes,
@@ -844,6 +845,7 @@ app.include_router(_git_routes.router)
 app.include_router(_linear_routes.router)
 app.include_router(_local_models_routes.router)
 app.include_router(_status_routes.router)
+app.include_router(_atlas_routes.router)
 app.include_router(_cloud_routes.router)
 app.include_router(_actions_routes.router)
 app.include_router(_audio_routes.router)

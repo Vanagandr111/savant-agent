@@ -5,6 +5,8 @@ export interface SegmentedControlOption<T extends string> {
   id: T
   label: string
   icon?: IconComponent
+  /** Block picking this option while leaving the rest of the track usable. */
+  disabled?: boolean
 }
 
 interface SegmentedControlProps<T extends string> {
@@ -42,17 +44,19 @@ export function SegmentedControl<T extends string>({
       )}
       data-slot="segmented-control"
     >
-      {options.map(({ id, label, icon: Icon }) => {
+      {options.map(({ id, label, icon: Icon, disabled: optionDisabled }) => {
         const active = value === id
+        const optionIsDisabled = disabled || Boolean(optionDisabled)
 
         return (
           <button
             aria-pressed={active}
             className={cn(
               'flex items-center justify-center gap-1 rounded-[3px] px-2.5 py-0.5 text-[0.6875rem] font-medium transition-colors hover:transition-none disabled:cursor-default',
+              optionIsDisabled && 'opacity-45',
               active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
-            disabled={disabled}
+            disabled={optionIsDisabled}
             key={id}
             onClick={() => onChange(id)}
             type="button"

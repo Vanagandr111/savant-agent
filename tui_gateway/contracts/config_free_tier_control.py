@@ -86,7 +86,7 @@ class ConfigSetResult(Result):
     ``info``; ``yolo`` reports its ``scope``. ``value`` is a bool only for the display toggles."""
 
     key: str
-    value: str | bool | None = None
+    value: str | bool | dict[str, JsonValue] | None = None
     warning: str | None = None
     confirm_required: bool | None = None
     confirm_message: str | None = None
@@ -543,6 +543,8 @@ class ModelCapabilities(Result):
     # A ``-900k`` variant's budget on this account's Codex catalog (``codex_service_tiers.extended_context_window``).
     context_window: int | None = None
     reasoning: bool
+    # Native image input capability for the model (models.dev / aggregator catalog modalities).
+    supports_vision: bool = False
     can_disable_reasoning: bool | None = None
     # The model's explicitly declared effort levels (config ``reasoning_efforts`` or the managed
     # catalog, ``agent.reasoning_effort.explicit_route_efforts``); absent = the full ladder.
@@ -804,8 +806,16 @@ class SessionControlReadParams(ProfileParams):
     session_id: str
 
 
+class EstopSnapshot(Result):
+    """The global emergency stop (``/pause`` sentinel): ``engaged`` with an optional reason."""
+
+    engaged: bool
+    reason: str | None = None
+
+
 class SessionControlReadResult(Result):
     control: SessionControlSnapshot
+    estop: EstopSnapshot | None = None
 
 
 method("session.control.read", params=SessionControlReadParams, result=SessionControlReadResult,

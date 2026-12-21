@@ -1,0 +1,104 @@
+# Savant — конфигурация уровней.
+# Правится на месте: изменения подхватываются без перезапуска Hermes.
+
+# Куда зовём реальные модели: локальный шлюз Savant (custom -> client.subagent.bond).
+provider: custom
+
+# Уровень по умолчанию, если роутер не смог решить.
+default_level: base
+
+# Дебаг-строка в конце ответа ассистента: ступень, кто выбрал, режим,
+# советник, модель и effort. Строка вырезается из истории перед следующим ходом.
+debug_badge: true
+
+# Трейс-лог для бенчмарка: одна JSON-строка на ход (решение jev, советник,
+# основная модель). Относительный путь считается от $HERMES_HOME.
+trace_log: true
+trace_path: logs/savant_trace.jsonl
+
+# Двусторонний effort-scaling на текущей основной моделье (модель внутри хода
+# не меняем — иначе сбрасывается KV-кэш). Сдвиг ±1 по шкале effort, подтверждение
+# jev, cooldown по числу tool-вызовов, лимит сдвигов за ход.
+effort_scaling_enabled: true
+max_effort_shifts: 3
+shift_cooldown_tools: 2
+shift_threshold: 0.65
+routine_streak_tools: 3
+
+# Оригинальные скиллы профиля для режимов (вместо мини-копий протоколов).
+mode_skills:
+  plan: plan
+  grill: grill-me
+
+# Тихий ретрай при петле reasoning: хвост ещё не ушёл ядру, поэтому история
+# остаётся без повторов. Ретрай — только на ТОЙ ЖЕ main-модели (KV-кэш) и только
+# пока не отдан ни один content/tool_calls чанк; штрафы шлются ровно на запрос
+# ретрая и на следующий ход не переносятся. Ретрай один, дальше — обрыв (как до фикса).
+# Живая проба: потоковый шлюз Savant принимает оба штрафа у quasar-main.
+runaway_retry:
+  enabled: true
+  hold_chars: 3000           # сколько символов reasoning держим назад перед выдачей
+  max_retries: 1
+  presence_penalty: 0.2
+  frequency_penalty: 0.2
+
+router:
+  # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
+  model: quasar-zero
+  protocol: systemone
+  endpoint: https://client.subagent.bond/v1/systemone
+  lookback: 6          # сколько последних сообщений видит роутер
+  max_chars: 1500      # обрезка текущего сообщения
+  timeout: 20          # секунд на ответ роутера
+  fallback_level: base
+  fallback_mode: none
+
+# Лестница уровней. Ключ = имя, id модели в /model = quasar-<имя>.
+# reference_timeout — сколько секунд ждём советника; дольше — ход без совета.
+# advisor_max_chars — потолок текста советника на этой ступени.
+reference_timeout: 25
+levels:
+  life:                          # бытовые и общие вопросы без разработки, без советника
+    model: quasar-subagent
+    reasoning_effort: high
+    reference_timeout: 120
+  easy:                          # тривиалки: привет, короткий вопрос
+    model: quasar-main
+  base:                          # лёгкие задачи: quasar-main + советник quasar-subagent
+    model: quasar-main
+    reference: quasar-subagent
+    reference_effort: low
+    advisor_prompt: advisor_short.md
+    advisor_max_chars: 3500
+    advisor_max_tokens: 1500
+    reference_timeout: 20
+  fast:                          # обычная работа: скорость, файлы, тулы
+    model: quasar-subagent
+  plus:                          # сложная работа: quasar-main + советник quasar-subagent, reasoning выше
+    model: quasar-main
+    reference: quasar-subagent
+    reference_effort: low
+    advisor_prompt: advisor_full.md
+    advisor_max_chars: 11000
+    advisor_max_tokens: 4000
+    reference_timeout: 60
+  ultra:                         # quasar-main на максимуме мышления + советник quasar-subagent
+    model: quasar-main
+    reference: quasar-subagent
+    reference_effort: high
+    advisor_prompt: advisor_full.md
+    effort: max
+    advisor_max_chars: 15000
+    advisor_max_tokens: 8000
+    reference_timeout: 90
+
+# Режимы планирования. Тексты лежат рядом с этим файлом.
+planning:
+  # Общее правило чтения советника — один раз в system-блок, независимо от ветки.
+  advisor_read: planning/advisor_read.md
+  # Ветка промптов: dev (is_dev >= 0.5) или general. Файлы лежат в planning/<ветка>/.
+  default_branch: dev
+  branches:
+    dev: planning/dev
+    general: planning/general
+

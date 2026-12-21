@@ -115,6 +115,7 @@ import { $botChatScopes } from '@/store/session-states'
 import { watchUnreadWriteGuard } from '@/store/session-unread-remote'
 import { $portalShell } from '@/store/shell-variant'
 import { $statusbarShown, $statusbarVisible } from '@/store/statusbar-prefs'
+import { refreshUpdateNotice } from '@/store/update-notice'
 import { isAuxiliaryWindow, isBrowserWindow, isHudWindow, isMainWindow } from '@/store/windows'
 
 import { BrowserPopoutShell } from '../chat/browser-popout-shell'
@@ -545,8 +546,12 @@ watchUnreadWriteGuard()
 
 // Scheduled-job results (sidebar Inbox row + new-result alerts). Session
 // windows/HUD/Browser render no sidebar; only the main window raises alerts.
+// The rail's release notice is checked here too, not from InboxNavBadge: that
+// row hides itself until the backend answers `inbox.list`, so on an older
+// backend the notice would never appear at all.
 if (!isAuxiliaryWindow()) {
   watchInbox({ announce: isMainWindow() })
+  void refreshUpdateNotice()
 }
 
 // Drop local pins/drafts/queued prompts whose sessions no longer exist on the

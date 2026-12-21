@@ -9,6 +9,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { X } from '@/lib/icons'
+import { devBuildSuffix } from '@/lib/version-label'
 import { $checkInReopenable, reopenCheckIn } from '@/store/check-in'
 import { $cloudOwnsUpdates, updateTargetFor } from '@/store/cloud-updates'
 import { $cronJobs } from '@/store/cron'
@@ -20,6 +21,7 @@ import { $connection } from '@/store/session'
 import {
   $backendUpdateApply,
   $backendUpdateStatus,
+  $desktopVersion,
   $updateApply,
   $updateStatus,
   startActiveUpdate
@@ -131,12 +133,23 @@ const $pendingUpdate = computed(
 
     // What the update installs: a newer target is news again. Checks run at most daily in the
     // background (store/updates.ts), so a busy branch lights the bell no more often than that.
-    return { news: status.targetSha ?? status.latestTag ?? 'available', target }
+    // A packaged build reports no targetSha (reconcileFeedAvailability clears it, the checkout
+    // commit is not what the feed installs), so the released version has to be what makes a
+    // newer release news again — otherwise one dismissal would silence the bell forever.
+    return {
+      news: status.sourceVersion ?? status.targetSha ?? status.latestTag ?? 'available',
+      target,
+      version: status.sourceVersion
+    }
   }
 )
 
 function AppUpdateCard({ close, unseen }: TrayCardProps) {
   const copy = useDiscoveryCopy().updateItem
+  const version = useStore($pendingUpdate)?.version
+  // The card names the release the FEED offers; a dev install reads the dev feed, so the
+  // offered build carries the same suffix as the one it would replace.
+  const installed = useStore($desktopVersion)
 
   return (
     <TrayCard
@@ -147,7 +160,9 @@ function AppUpdateCard({ close, unseen }: TrayCardProps) {
           startActiveUpdate($pendingUpdate.get()?.target)
         }
       }}
-      description={copy.description}
+      description={
+        version ? `Savant ${version}${devBuildSuffix(installed?.branch)} · ${copy.description}` : copy.description
+      }
       glyph="zap"
       title={copy.title}
       unseen={unseen}

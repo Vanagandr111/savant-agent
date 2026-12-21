@@ -524,6 +524,14 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         """
         if output is None:
             output = _new_output_collector(proc, bounded_capture)
+        # Live console tap for a dispatched tool call: the collector forwards every masked chunk to
+        # this call's tool.output relay (None outside a tool dispatch — then it costs nothing).
+        if getattr(output, "on_chunk", None) is None:
+            try:
+                from tools.context import current_tool_output_reporter
+                output.on_chunk = current_tool_output_reporter()
+            except Exception:
+                pass
         drain_stop = threading.Event() if yield_handler is not None else None
         drain_thread = _start_drain_thread(proc, output, drain_stop)
         _now = time.monotonic()
@@ -537,6 +545,14 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
             drain_thread.join(timeout=2)
 
         try:
+            # Per-call user cancel ("stop this command"): checked alongside the whole-turn
+            # interrupt so a stopped command kills its tree and returns its own result while the
+            # turn keeps going. Imported here: terminal_backends must not import tools at module load.
+            try:
+                from tools.context import call_cancel_reason, is_call_cancelled
+            except Exception:  # pragma: no cover
+                is_call_cancelled = None  # type: ignore[assignment]
+                call_cancel_reason = None  # type: ignore[assignment]
             # Poll every 2 ms for the first 50 ms, then back off toward 200 ms: an exponential
             # schedule from the start finds a 14 ms command at its 21 ms tick, and the early polls
             # cost ~25 cheap waitpid calls, while long builds still pay almost no poll CPU.
@@ -544,6 +560,15 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
             _fast_until = time.monotonic() + 0.05
             while proc.poll() is None:
                 trace.iterations += 1
+                if is_call_cancelled is not None and is_call_cancelled():
+                    trace.interrupted()
+                    _kill_and_join()
+                    elapsed = time.monotonic() - _now
+                    rendered = output.render(suffix=f"\n[Stopped by user after {elapsed:.0f}s]")
+                    return {**self._finalize_wait_result(output, rendered, 130),
+                            "cancelled_by_user": True,
+                            "cancel_reason": (call_cancel_reason() if call_cancel_reason else None) or "cancelled_by_user",
+                            "cancelled_after": round(elapsed, 2)}
                 if is_interrupted() or is_thread_interrupted(watch_interrupt_tid):
                     trace.interrupted()
                     _kill_and_join()

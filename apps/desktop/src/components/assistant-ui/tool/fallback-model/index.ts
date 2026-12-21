@@ -713,6 +713,12 @@ function toolStatus(part: ToolPart, resultRecord: Record<string, unknown>): Tool
     return part.interrupted ? 'notice' : 'warning'
   }
 
+  // The mini-console's Stop (`session.cancel_tool`): the user cancelled the call on purpose —
+  // a neutral outcome, never an error, even with a non-zero exit code beside the status.
+  if (resultRecord.status === 'cancelled_by_user') {
+    return 'cancelled'
+  }
+
   // Explicit success wins over isError / nested-error heuristics. Memory writes
   // return `{ success: true }` when the batch landed; a stale outer `isError`
   // envelope must not paint a real save amber.
@@ -1452,10 +1458,13 @@ function dynamicTitle(
     const command = shellCommand(args)
 
     if (command) {
+      // Stopped from the mini-console: the row says so instead of "done".
       const action =
-        part.toolName === 'execute_code'
-          ? verb(translateNow('assistant.tool.actions.runningCode'), translateNow('assistant.tool.actions.ranCode'))
-          : verb(translateNow('assistant.tool.actions.running'), translateNow('assistant.tool.actions.ran'))
+        result.status === 'cancelled_by_user'
+          ? 'Остановлено пользователем'
+          : part.toolName === 'execute_code'
+            ? verb(translateNow('assistant.tool.actions.runningCode'), translateNow('assistant.tool.actions.ranCode'))
+            : verb(translateNow('assistant.tool.actions.running'), translateNow('assistant.tool.actions.ran'))
 
       return titledAction(
         action,
@@ -1509,8 +1518,9 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   const meta = toolMeta(part.toolName)
   const status = toolStatus(part, resultRecord)
   // Skip residual error-heuristic text once status is success (stale isError
-  // envelope over a landed memory write would otherwise foul the subtitle).
-  const error = status === 'success' ? '' : toolErrorText(part, resultRecord)
+  // envelope over a landed memory write would otherwise foul the subtitle), and for a
+  // user-cancelled call (the exit code it carries is the stop, not a failure).
+  const error = status === 'success' || status === 'cancelled' ? '' : toolErrorText(part, resultRecord)
   // Over-budget memory refusals stay amber — don't claim "Saved".
   const memoryMissed = part.toolName === 'memory' && part.result !== undefined && status !== 'success'
 

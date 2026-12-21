@@ -10,6 +10,7 @@ import type { TipId } from '@/lib/tips/catalog'
 // fall back to English while new keys remain type-checked.
 import type { PortalComposerCopy } from './portal-composer-types'
 import type { SimplifiedAgentsCopy } from './simplified-agents'
+import type { AtlasTranslations } from './types_atlas'
 import type { AppTourTranslations } from './types_app_tour'
 import type { ApprovalCopy } from './types_approval'
 import type { BackupTransferTranslations } from './types_backup_transfer'
@@ -104,6 +105,7 @@ interface ModeOptionCopy {
 }
 
 export interface Translations extends NoticeTranslations, BillingTranslations {
+  atlas: AtlasTranslations
   simplifiedAgents: SimplifiedAgentsCopy
   /** Shared-metrics consent: first-run dialog + Settings › Safety toggles. */
   sharedMetrics: SharedMetricsTranslations
@@ -3213,6 +3215,22 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     snippets: Record<string, { label: string; description: string; text: string }>
     dropFiles: string
     dropSession: string
+    commandSuggestions: {
+      barLabel: string
+      back: string
+      backHint: string
+      instantHint: string
+      prefixHint: string
+      prefixActiveHint: string
+      scrollLeft: string
+      scrollRight: string
+      stateBackground: string
+      stateEstop: string
+      stateIdle: string
+      stateNeedsInput: string
+      stateWorking: string
+      chips: Record<string, { syntax: string; description: string }>
+    }
   } & PortalComposerCopy
 
   statusStack: {
@@ -3412,6 +3430,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     maybeLater: string
     moreChanges: (count: number) => string
     copyFullLog: string
+    copyUpdateReport: string
     manualTitle: string
     manualUnavailableTitle: string
     manualBody: string
@@ -3739,6 +3758,45 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     windowControls: string
     paneControls: string
     appControls: string
+    brainEye: {
+      trigger: string
+      brainTab: string
+      eyesTab: string
+      auto: string
+      resetAll: string
+      resetParam: (label: string) => string
+      hintDefault: string
+      hintTopP: string
+      hintTemperature: string
+      hintPresence: string
+      hintFrequency: string
+      hintMaxTokens: string
+      paramTopP: string
+      paramTemperature: string
+      paramPresence: string
+      paramFrequency: string
+      maxTokens: string
+      brainFootnote: string
+      eyesMode: string
+      modeNative: string
+      modeAuxFast: string
+      modeAuxDetailed: string
+      eyesNativeHint: string
+      eyesAuxFastHint: string
+      eyesAuxDetailedHint: string
+      visionModel: string
+      visionModelAuto: string
+      visionModelNative: string
+      visionModelMain: (model: string) => string
+      visionModelsLoading: string
+      saveError: string
+      brainZonesLabel: string
+      nativeTextWarning: string
+      eyesFootnote: string
+      visionOffHint: string
+      supportsImages: string
+      resetDefaults: string
+    }
     modelMenu: ModelMenuTranslations
     modelOptions: {
       noOptions: string

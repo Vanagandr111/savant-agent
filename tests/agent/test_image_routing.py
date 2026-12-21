@@ -828,3 +828,9 @@ class TestClaudeOpusImageRoutingVariants:
         }
         with patch("agent.models_dev.fetch_models_dev", return_value={}):
             assert decide_image_input_mode("claude-oauth", "claude-opus-4-8", merged_cfg) == "text"
+
+
+def test_model_overrides_custom_pulsar_supports_vision():
+    cfg = {"model_overrides": {"custom": {"pulsar-v0.2": {"supports_vision": True}}}}
+    assert _supports_vision_override(cfg, "custom", "pulsar-v0.2", requested_provider="Client.subagent.bond") is True
+    assert _lookup_supports_vision("custom", "pulsar-v0.2", cfg, requested_provider="Client.subagent.bond") is True

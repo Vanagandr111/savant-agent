@@ -45,7 +45,13 @@ export function formatElapsed(seconds: number): string {
  * isn't the mount — otherwise an anonymous timer reports the component's age,
  * which is only the same number by accident.
  */
-export function useElapsedSeconds(active = true, timerKey?: string, since?: number): number {
+export function useElapsedSeconds(
+  active = true,
+  timerKey?: string,
+  since?: number,
+  options?: { alwaysTick?: boolean }
+): number {
+  const alwaysTick = options?.alwaysTick === true
   const start = useRef(since ?? startedAt(timerKey))
   const lastKey = useRef(timerKey)
   const [elapsed, setElapsed] = useState(() => Math.max(0, Math.floor((Date.now() - start.current) / 1000)))
@@ -68,7 +74,24 @@ export function useElapsedSeconds(active = true, timerKey?: string, since?: numb
     }
   }, [active, since, timerKey])
 
-  useViewedInterval(() => setElapsed(Math.max(0, Math.floor((Date.now() - start.current) / 1000))), 1000, active)
+  // `alwaysTick`: a running tool row reports real elapsed time even while the
+  // window is unfocused (the transcript is still streaming, the user is looking
+  // at the numbers), so it ticks on its own clock instead of the focus-gated one.
+  useEffect(() => {
+    if (!active || !alwaysTick) {
+      return
+    }
+
+    const id = window.setInterval(() => setElapsed(Math.max(0, Math.floor((Date.now() - start.current) / 1000))), 1000)
+
+    return () => window.clearInterval(id)
+  }, [active, alwaysTick])
+
+  useViewedInterval(
+    () => setElapsed(Math.max(0, Math.floor((Date.now() - start.current) / 1000))),
+    1000,
+    active && !alwaysTick
+  )
 
   return elapsed
 }

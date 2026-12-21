@@ -190,6 +190,57 @@ def test_dashboard_config_form_provider_change_sends_no_old_key(home, seed):
     assert _resolved_vision() == ("anthropic", None, None, None, None)
 
 
+@pytest.mark.parametrize("seed", [
+    {"provider": "auto", "model": "", "base_url": "https://a.example/v1", "api_key": OLD_SECRET},
+    {"provider": "auto", "model": "m", "base_url": "https://a.example/v1", "key_env": "OLD_ENDPOINT_KEY",
+     "api_mode": "codex_responses"},
+    {"provider": "custom", "model": "m", "base_url": "https://a.example/v1", "api_key": OLD_SECRET},
+], ids=["auto_inline_key", "auto_key_env", "custom_inline_key"])
+def test_dashboard_vision_auto_clears_stale_endpoint_and_credentials(home, seed):
+    """Picking Auto (provider="auto", model="") must drop the old endpoint wholesale.
+
+    ``_resolve_task_provider_model`` treats base_url+api_key as a custom route even under
+    provider="auto"; a leftover base_url would keep sending vision calls to the old host. The
+    auto->auto case used to keep it because the provider name repeated.
+    """
+    from hermes_cli.config import load_config, read_raw_config
+    from hermes_cli.web_server_config import _apply_aux_assignment_sync
+    (home / "config.yaml").write_text(yaml.safe_dump({
+        "auxiliary": {
+            "vision": {**seed, "timeout": 120},
+            "compression": {"provider": "custom", "model": "c", "base_url": "https://c.example/v1",
+                             "api_key": "compression-key"},
+        }
+    }))
+
+    _apply_aux_assignment_sync(load_config(), "auto", "", "vision", "", "")
+
+    raw = read_raw_config()["auxiliary"]
+    vision = raw["vision"]
+    assert vision["provider"] == "auto"
+    assert vision["model"] == ""
+    assert vision["timeout"] == 120
+    for field in ("base_url", "api_key", "key_env", "api_mode"):
+        assert field not in vision
+    assert _resolved_vision() == ("auto", None, None, None, None)
+    # The other auxiliary slot keeps its own endpoint and key.
+    assert raw["compression"]["base_url"] == "https://c.example/v1"
+    assert raw["compression"]["provider"] == "custom"
+
+
+def test_dashboard_auto_reset_for_vision_clears_base_url_and_api_key(home):
+    """Regression for the exact dashboard payload {provider: auto, model: ""}."""
+    from hermes_cli.config import load_config, read_raw_config
+    from hermes_cli.web_server_config import _apply_aux_assignment_sync
+    _seed(home, {"provider": "auto", "model": "", "base_url": "https://old.example/v1", "api_key": OLD_SECRET})
+
+    _apply_aux_assignment_sync(load_config(), "auto", "", "vision", "", "")
+
+    vision = read_raw_config()["auxiliary"]["vision"]
+    assert vision == {"provider": "auto", "model": ""}
+    assert _resolved_vision() == ("auto", None, None, None, None)
+
+
 def test_dashboard_config_form_main_model_provider_change_drops_old_route(home):
     from hermes_cli.config import read_raw_config
     (home / "config.yaml").write_text(yaml.safe_dump({"model": {

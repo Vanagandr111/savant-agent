@@ -636,22 +636,9 @@ function useSessionActions({
   // IDENTITY — name/mark/reference the session. Rename is omitted (not
   // disabled) for a session whose title is not its name — a canonical Bot
   // Chat — so the menu never offers a verb whose result the user cannot see.
+  // It sits with the other verbs that change the row in place, right before
+  // Delete (see dangerItems below).
   const identityItems: ActionItemSpec[] = [
-    ...(renameable
-      ? [
-          spec({
-            disabled: !sessionId,
-            icon: 'edit',
-            label: r.rename,
-            onSelect: () => {
-              triggerHaptic('selection')
-              // Keep focus off the row trigger so it lands in the dialog input.
-              suppressCloseFocusRef.current = true
-              setRenameOpen(true)
-            }
-          })
-        ]
-      : []),
     spec({
       disabled: !onPin,
       icon: 'pin',
@@ -700,6 +687,17 @@ function useSessionActions({
       // glyph (only `git-fork-private`); `repo-forked` is the fork icon.
       icon: 'repo-forked',
       label: r.branchFrom,
+      onSelect: () => {
+        triggerHaptic('selection')
+        onBranch?.()
+      }
+    }),
+    // Fork (Hermes `hermes branch` / fork mode): the chat is copied with the
+    // same history — the original stays and the copy opens as a new chat.
+    spec({
+      disabled: !onBranch,
+      icon: 'repo-forked',
+      label: 'Форк (копия чата)',
       onSelect: () => {
         triggerHaptic('selection')
         onBranch?.()
@@ -802,6 +800,21 @@ function useSessionActions({
         onArchive?.()
       }
     }),
+    ...(renameable
+      ? [
+          spec({
+            disabled: !sessionId,
+            icon: 'edit',
+            label: r.rename,
+            onSelect: () => {
+              triggerHaptic('selection')
+              // Keep focus off the row trigger so it lands in the dialog input.
+              suppressCloseFocusRef.current = true
+              setRenameOpen(true)
+            }
+          })
+        ]
+      : []),
     {
       className: 'text-destructive focus:text-destructive',
       disabled: !onDelete,

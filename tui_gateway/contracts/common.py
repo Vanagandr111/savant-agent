@@ -84,6 +84,10 @@ class SessionLiveInfo(OpenModel):
     reasoning_effort_wire: str = ""
     service_tier: str = ""
     fast: bool = False
+    # Dynamic chat generation overrides (all five fields; null = Auto/omitted) and the computed
+    # eyes mode derived from agent.image_input_mode + auxiliary.vision.prompt_mode.
+    generation: dict[str, JsonValue] = Field(default_factory=dict)
+    vision_mode: Literal["native", "aux_fast", "aux_detailed", "off"] | None = None
     yolo: bool = False
     approval_mode: str = "manual"
     tools: dict[str, list[str]] = Field(default_factory=dict)

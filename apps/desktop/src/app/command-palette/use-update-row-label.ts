@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 
 import { useI18n } from '@/i18n'
 import { rollbackSentence } from '@/lib/update-copy'
+import { shortVersionLabel } from '@/lib/version-label'
 import { resolveVersionStatus } from '@/lib/version-status'
 import { $cloudOwnsUpdates, updateTargetFor } from '@/store/cloud-updates'
 import { $connection } from '@/store/session'
@@ -47,7 +48,11 @@ export function useUpdateRowLabel(): null | string {
       sha: status?.currentSha?.slice(0, 7) ?? null,
       target: backend ? 'backend' : 'client',
       updateAvailable: status?.updateAvailable,
-      version: backend ? status?.currentVersion : desktopVersion?.appVersion
+      version: backend
+        ? status?.currentVersion
+        : desktopVersion?.appVersion
+          ? shortVersionLabel(desktopVersion.appVersion, desktopVersion.branch, desktopVersion.channel)
+          : undefined
     }).label
-  }, [backend, backendApply, backendStatus, clientApply, clientStatus, desktopVersion?.appVersion, hidden, t])
+  }, [backend, backendApply, backendStatus, clientApply, clientStatus, desktopVersion?.appVersion, desktopVersion?.branch, desktopVersion?.channel, hidden, t])
 }

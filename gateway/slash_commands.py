@@ -918,6 +918,17 @@ class GatewaySlashCommandsMixin(
             note = t("gateway.diff.truncated_note", lines=len(diff_lines))
         return f"```diff\n{diff}{note}\n```"
 
+    async def _handle_atlas_command(self, event: MessageEvent) -> str:
+        """Handle /atlas [status|scan|ingest|lint] on the shared local Atlas."""
+        from atlas.slash import run_atlas_command
+
+        args = event.get_command_args() or ""
+        cwd = self._terminal_cwd()
+        session_id = getattr(event, "session_id", None) or getattr(
+            getattr(event, "source", None), "session_id", None
+        )
+        return await asyncio.to_thread(run_atlas_command, args, session_id=session_id, cwd=cwd)
+
     def _track_background_task(self, coro) -> None:
         """Fire-and-forget *coro*, keeping a strong ref in ``_background_tasks`` until it finishes."""
         task = asyncio.create_task(coro)
