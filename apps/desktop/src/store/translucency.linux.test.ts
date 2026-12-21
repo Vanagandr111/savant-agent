@@ -26,7 +26,7 @@ import { type TranslucencyState, windowOpacityFor } from '@hermes/shared/translu
 import { $translucency, setTranslucency, TRANSLUCENCY_SUPPORTED } from './translucency'
 
 // Settings hides the row on Linux, so nothing the store resolves may fade the
-// window: not the 29% platform default an untouched profile lands on, and not
+// window: not the platform default an untouched profile lands on, and not
 // a value that arrives from anywhere else.
 describe('translucency where Settings hides the row', () => {
   it('resolves to an opaque window and tells main exactly that', () => {

@@ -1553,9 +1553,21 @@ nativeTheme.themeSource = readPersistedThemeSource()
 // macOS + Windows only, gated at the value itself (see nativeOpacityFor).
 const TRANSLUCENCY_CONFIG_PATH = path.join(app.getPath('userData'), 'translucency.json')
 
+/** The tint this build shipped before transparency went to 0 by default. */
+const LEGACY_DEFAULT_TRANSLUCENCY_INTENSITY = 29
+
 function readPersistedTranslucency() {
   try {
-    return normalizeTranslucency(JSON.parse(fs.readFileSync(TRANSLUCENCY_CONFIG_PATH, 'utf8')), GLASS_SUPPORTED)
+    const state = normalizeTranslucency(JSON.parse(fs.readFileSync(TRANSLUCENCY_CONFIG_PATH, 'utf8')), GLASS_SUPPORTED)
+    // Heal the old shipped default: builds before transparency went to 0 wrote
+    // their 29% tint into this file on EVERY load, so an untouched profile
+    // carries it and cannot be told apart from a deliberate pick of the same
+    // number. Transparency now defaults to off — 29 with fade 0 (the old
+    // default pair) resolves back to the new default instead.
+    if (state.intensity === LEGACY_DEFAULT_TRANSLUCENCY_INTENSITY && state.fade === 0) {
+      return defaultTranslucencyState(nativeTheme.shouldUseDarkColors ? 'dark' : 'light', GLASS_SUPPORTED, IS_WINDOWS)
+    }
+    return state
   } catch {
     // Nothing persisted yet — a first launch. Glass ships on, so the FIRST
     // window has to be created with the glass backing already: a window born
