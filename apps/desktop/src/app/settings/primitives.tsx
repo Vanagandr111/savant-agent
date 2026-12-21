@@ -143,7 +143,7 @@ export function NavLink({
 // The label/control split every settings-style row keys on. Rows that cannot
 // be a ListRow (expandable credential cards, the billing plan card with its
 // tier art) still lay out on these exact columns so their controls line up.
-export const LIST_ROW_COLUMNS = '@2xl:grid-cols-[minmax(0,1fr)_minmax(15rem,22rem)]'
+export const LIST_ROW_COLUMNS = '@3xl:grid-cols-[minmax(0,1fr)_minmax(15rem,22rem)]'
 
 // The one settings row. `action` is the row's control: beside the label on a
 // wide pane, under the description on a narrow one — the row owns that
@@ -185,7 +185,7 @@ export function ListRow({
       data-wide={wide || undefined}
       id={id}
     >
-      <div className={cn('grid gap-3 py-3', !wide && [LIST_ROW_COLUMNS, '@2xl:items-center'])}>
+      <div className={cn('grid gap-3 py-3', !wide && [LIST_ROW_COLUMNS, '@3xl:items-center'])}>
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-3 text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
             <span className="min-w-0">{title}</span>
@@ -200,7 +200,7 @@ export function ListRow({
           {below}
         </div>
         {!wide && action && (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 @2xl:justify-self-end @2xl:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 @3xl:justify-self-end @3xl:justify-end">
             {action}
           </div>
         )}

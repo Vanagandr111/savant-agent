@@ -56,9 +56,9 @@
   border-top: 1px solid var(--portal-stroke-divider);
 }
 
-@container (min-width: 32rem) {
+@container (min-width: 48rem) {
   :is(.global-settings-card, .global-settings-disclosure-body) [data-slot='settings-row']:not([data-wide]) > div {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem);
     align-items: center;
   }
 

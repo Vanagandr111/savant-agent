@@ -44,7 +44,14 @@ import {
 import type { Session } from 'electron'
 
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
-import { HERMES_API_EXPECTED_404 } from './api-expected-404'
+import { HERMES_API_EXPECTED_404, HERMES_API_EXPECTED_SILENT, isExpectedBackendTimeout } from './api-expected-404'
+import {
+  cleanupStaleRuntimeDirs,
+  clearRuntimeResetMarker,
+  neutralizeStaleProviderOverride,
+  reconcileRuntimeWithInstallStamp,
+  writeRuntimeStamp
+} from './runtime-sync'
 import {
   type BackendFetchOptions,
   destroyKeepaliveAgents,
@@ -1347,7 +1354,12 @@ function activeSavantRoot(home) {
     // A checkout cloned from anything but the Savant repository belongs to
     // another product (upstream Hermes, a developer clone). Its CLI lacks the
     // commands this app calls, so keep it untouched and use our own directory.
-    return /savant-agent/.test(config) ? canonical : own
+    // Local/mirror clones may carry a filesystem URL instead of the GitHub URL;
+    // the Savant-only product identity file is the reliable second marker.
+    if (/savant-agent/.test(config) || fs.existsSync(path.join(canonical, 'apps', 'desktop', 'product-identity.cjs'))) {
+      return canonical
+    }
+    return own
   } catch {
     return canonical
   }
@@ -2014,6 +2026,9 @@ let bootstrapRepairRequested = false
 // to "hard reinstall" so a transient backend stall (issue #74874) stops
 // looping the user through a destructive venv reinstall.
 let bootstrapRepairAttempt = 0
+// Set when the packaged frontend and the installed runtime disagree: the old
+// runtime tree is wiped and this launch must bootstrap the pinned commit.
+let runtimeReconcilePending = false
 const MAX_BOOTSTRAP_REPAIR_SOFT_ATTEMPTS = 3
 let connectionConfigCache = null
 let connectionConfigCacheMtime = null
@@ -2434,7 +2449,7 @@ function ensureWslWindowsFonts() {
     )
     rememberLog(`[fonts] wired WSL Windows fonts for renderer: ${fontsDir}`)
 
-    const cache = spawn('fc-cache', ['-f', fontsDir], { detached: true, stdio: 'ignore' })
+    const cache = spawn('fc-cache', ['-f', fontsDir], { detached: true, stdio: 'ignore', windowsHide: true })
     cache.on('error', () => undefined)
     cache.unref()
   } catch (error) {
@@ -2759,7 +2774,7 @@ function reportBootstrapBootProgress(ev: any): void {
     lastBootstrapBootStage = ''
     updateBootProgress({
       error: null,
-      message: 'Installing Savant',
+      message: runtimeReconcilePending ? 'Обновление ядра Savant…' : 'Installing Savant',
       phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}starting`,
       progress: 14,
       running: true
@@ -2806,7 +2821,7 @@ function reportBootstrapBootProgress(ev: any): void {
   }
 
   if (stage !== lastBootstrapBootStage) {
-    update.message = bootstrapStageTitle(stage)
+    update.message = runtimeReconcilePending ? 'Обновление ядра Savant…' : bootstrapStageTitle(stage)
     lastBootstrapBootStage = stage
   }
 
@@ -4656,6 +4671,26 @@ function writeBootstrapMarker(payload) {
 
   writeFileAtomic(BOOTSTRAP_COMPLETE_MARKER, JSON.stringify(merged, null, 2) + '\n', 'utf8')
 
+  // Runtime synchronization is complete only after every bootstrap stage has
+  // succeeded: record the exact commit/branch/version now, never at launch.
+  if (payload.pinnedCommit) {
+    try {
+      writeRuntimeStamp(ACTIVE_HERMES_ROOT, {
+        commit: payload.pinnedCommit,
+        branch: payload.pinnedBranch || null,
+        version: app.getVersion()
+      })
+    } catch (error) {
+      rememberLog(`[runtime] could not write runtime stamp: ${String(error)}`)
+    }
+  }
+  clearRuntimeResetMarker(HERMES_HOME)
+  neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
+  // Old backend processes are gone once bootstrap completes: sweep any old
+  // runtime tree that had to be renamed aside during the reset.
+  cleanupStaleRuntimeDirs(HERMES_HOME, rememberLog)
+  runtimeReconcilePending = false
+
   // The checkout's own install stamp is written by the Python completion tail
   // (hermes_cli/source_completion.py) during the products stage, from the
   // checkout itself. The desktop never synthesizes it: the checkout is the
@@ -4957,6 +4992,45 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
     }
   }
 
+  // 2.5 Packaged-release runtime reconciliation. The installer and the packaged
+  //     frontend can move ahead of the source checkout in home/hermes-agent
+  //     (an old runtime answers 404 to new APIs and serves old model plugins).
+  //     Compare the packaged stamp with the runtime stamp AND its real HEAD;
+  //     on any disagreement kill the old backend, wipe the runtime code tree
+  //     (user data lives beside it and is preserved), and force a fresh pinned
+  //     bootstrap of exactly the packaged commit/branch.
+  if (IS_PACKAGED && installShape() !== 'bundled' && INSTALL_STAMP && !runtimeReconcilePending) {
+    const target = {
+      commit: INSTALL_STAMP.commit,
+      branch: INSTALL_STAMP.branch ?? undefined,
+      version: app.getVersion()
+    }
+    const reconciled = reconcileRuntimeWithInstallStamp({
+      root: ACTIVE_HERMES_ROOT,
+      hermesHome: HERMES_HOME,
+      target,
+      gitBinary: resolveGitBinary(),
+      platform: process.platform,
+      log: rememberLog
+    })
+    if (
+      reconciled.action === 'reset' ||
+      (reconciled.action === 'bootstrap' &&
+        (reconciled.reason.includes('marker') || reconciled.reason === 'runtime-incomplete-target'))
+    ) {
+      runtimeReconcilePending = true
+      updateBootProgress({
+        error: null,
+        message: 'Обновление ядра Savant…',
+        phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}reconcile`,
+        progress: 10,
+        running: true
+      })
+    } else if (reconciled.action === 'none') {
+      neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
+    }
+  }
+
   // 3. HERMES_DESKTOP_SAVANT — an explicit deployment override (the Nix wrapper), not a PATH
   //    candidate; the pinned backend is the only valid runtime there. Resolve it before any
   //    mutable install (older release, other Python env). It carries the root its launcher reports.
@@ -5027,7 +5101,7 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
 
   const activeRuntime: ActiveRuntimeState = activeRuntimeState(activeBackend)
 
-  if (activeBackend && !bootstrapRepairRequested) {
+  if (activeBackend && !bootstrapRepairRequested && !runtimeReconcilePending) {
     if (!activeRuntime.hasValidMarker) {
       rememberLog(
         `[bootstrap] Active Savant runtime at ${ACTIVE_HERMES_ROOT} is usable but the bootstrap marker is missing or stale; skipping first-run bootstrap.`
@@ -5039,7 +5113,7 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
 
   if (bootstrapRepairRequested) {
     rememberLog('[bootstrap] repair requested; bypassing the usable active runtime to re-run the installer')
-  } else {
+  } else if (!runtimeReconcilePending) {
     // 5. A source install a launcher published at a fixed user-bin location (backend-resolution).
     const userBackend: SourceBackend | null = await resolvePublishedLauncherInstall(installedRuntimeGate, backendArgs, {
       activeRoot: ACTIVE_HERMES_ROOT,
@@ -5178,13 +5252,29 @@ async function ensureRuntime(
     // Boot-wait pauses need the phase before the first installer event arrives.
     updateBootProgress({
       error: null,
-      message: 'Installing Savant',
+      message: runtimeReconcilePending ? 'Обновление ядра Savant…' : 'Installing Savant',
       phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}starting`,
       progress: 14,
       running: true
     })
 
-    const bootstrapResult = await runBootstrap({
+    // Installer stages can be silent for minutes (maintenance/network work)
+    // while still healthy. Keep the renderer's boot-wait stall guard re-armed
+    // with the current phase until the runner actually settles.
+    const bootstrapHeartbeat = setInterval(() => {
+      try {
+        updateBootProgress({
+          error: null,
+          running: true,
+          message: runtimeReconcilePending ? 'Обновление ядра Savant…' : bootProgressState.message || 'Installing Savant'
+        })
+      } catch {
+        void 0
+      }
+    }, 30_000)
+    let bootstrapResult
+    try {
+      bootstrapResult = await runBootstrap({
       installStamp: backend.installStamp,
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
@@ -5217,6 +5307,9 @@ async function ensureRuntime(
       writeMarker: writeBootstrapMarker,
       gitBinary: resolveGitBinary()
     })
+    } finally {
+      clearInterval(bootstrapHeartbeat)
+    }
 
     bootstrapAbortController = null
 
@@ -15799,6 +15892,13 @@ ipcMain.handle('hermes:api', async (_event, request) => {
       return { [HERMES_API_EXPECTED_404]: String((error as any)?.message ?? error) }
     }
 
+    // Backend startup/restart timeouts are expected during first launch and
+    // updates; the renderer retries. Resolve a sentinel so preload turns it
+    // back into the same rejection without Electron printing a handler stack.
+    if (isExpectedBackendTimeout(error)) {
+      return { [HERMES_API_EXPECTED_SILENT]: String((error as any)?.message ?? error) }
+    }
+
     // Persist the failure (full stack) before the rejection crosses to the
     // renderer, where the invoke wrapper strips it to a one-line message.
     rememberLog(formatApiRequestFailure(request, error))
@@ -16825,7 +16925,7 @@ ipcMain.handle('hermes:updates:report', async (): Promise<string> => {
 registerPrestageIpc(ipcMain, prestageController, resolvePackagedUpdateStrategy)
 
 function resolveSavantVersion(scope: { connectionId?: string; profile?: string } = {}): Promise<string> {
-  return resolveGatewayVersion(path => handleSavantApiRequest({ ...scope, path, timeoutMs: 5000 }))
+  return resolveGatewayVersion(path => handleSavantApiRequest({ ...scope, path, timeoutMs: 15000 }))
 }
 
 // Renderer-bundle skew: `hermes update` moves the SOURCE TREE, but the UI
@@ -18300,7 +18400,7 @@ async function savantPromptUpdate(): Promise<void> {
   if (response !== 0) return
   try {
     const file = await savantDownloadUpdate(info.url, info.version || 'update')
-    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
     setTimeout(() => app.quit(), 3000)
   } catch (error) {
     await dialog.showMessageBox({
@@ -18407,7 +18507,7 @@ async function savantApplyResourceUpdate(
           '-Command',
           `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${target}' -Force`
         ],
-        { stdio: 'ignore' }
+        { stdio: 'ignore', windowsHide: true }
       )
       child.on('error', reject)
       child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
@@ -18471,7 +18571,7 @@ async function savantApplyResourceUpdate(
   const createTask = spawn(
     'schtasks.exe',
     ['/create', '/tn', APPLY_TASK_NAME, '/tr', taskCommand, '/sc', 'once', '/st', '23:59', '/f'],
-    { stdio: 'ignore' }
+    { stdio: 'ignore', windowsHide: true }
   )
   createTask.on('error', error => {
     rememberLog(`[savant] apply task create failed: ${error.message}`)
@@ -18481,7 +18581,7 @@ async function savantApplyResourceUpdate(
       rememberLog(`[savant] apply task create exited with ${code}`)
       return
     }
-    const runTask = spawn('schtasks.exe', ['/run', '/tn', APPLY_TASK_NAME], { stdio: 'ignore' })
+    const runTask = spawn('schtasks.exe', ['/run', '/tn', APPLY_TASK_NAME], { stdio: 'ignore', windowsHide: true })
     runTask.on('error', error => {
       rememberLog(`[savant] apply task run failed: ${error.message}`)
     })
@@ -18590,7 +18690,7 @@ async function savantAutoUpdate(): Promise<void> {
       rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
       progress.show('Установка…')
       handedOff = true
-      spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+      spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
       // The installer needs this process gone before it rewrites the files;
       // quitting late let it race a live install and the relaunch never happened.
       setTimeout(() => {
@@ -18616,7 +18716,7 @@ ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; 
     rememberLog(`[savant] manual install of ${payload.version || 'update'}; quitting for the installer`)
     progress.show('Установка…')
     handedOff = true
-    spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref()
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
     setTimeout(() => {
       progress.close()
       app.quit()

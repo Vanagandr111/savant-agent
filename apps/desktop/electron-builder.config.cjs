@@ -408,6 +408,7 @@ function windowsSigning() {
 Object.assign(module.exports, {
   nsis: {
     ...(module.exports.nsis || {}),
+    include: 'scripts/installer.nsh',
     oneClick: true,
     perMachine: false,
     createDesktopShortcut: true,

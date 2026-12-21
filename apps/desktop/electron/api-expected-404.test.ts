@@ -4,7 +4,12 @@ import { test } from 'vitest'
 
 import { unwrapCloudSignInIpc } from '../../shared/src/cloud-signin-ipc'
 
-import { ExpectedApiNotFound } from './api-expected-404'
+import {
+  ExpectedApiNotFound,
+  HERMES_API_EXPECTED_SILENT,
+  isExpectedBackendTimeout,
+  unwrapExpectedNotFound
+} from './api-expected-404'
 import { withCloudSignInSentinel } from './cloud-auth-errors'
 
 // The hermes:api seam end to end: main's handler wrapped as in main.ts, its answer through
@@ -19,6 +24,16 @@ test('an expected 404 reaches the renderer as the same 404 rejection, without re
   await assert.rejects(
     () => viaIpc(async () => Promise.reject(new ExpectedApiNotFound(message))),
     (error: Error) => error instanceof Error && error.message === message && /(?:^|\s)404\b/.test(error.message)
+  )
+})
+
+test('an expected backend startup timeout resolves silently and rethrows in the renderer', () => {
+  const message = 'Timed out connecting to Savant backend after 15000ms'
+  assert.equal(isExpectedBackendTimeout(new Error(message)), true)
+  assert.equal(isExpectedBackendTimeout(new Error('connection refused')), false)
+  assert.throws(
+    () => unwrapExpectedNotFound({ [HERMES_API_EXPECTED_SILENT]: message }),
+    (error: Error) => error instanceof Error && error.message === message
   )
 })
 

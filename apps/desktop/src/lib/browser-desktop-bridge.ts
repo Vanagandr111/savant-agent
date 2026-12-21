@@ -164,7 +164,7 @@ export function installBrowserDesktopBridge(): boolean {
     // This renderer is built from the serving checkout, so its version is the
     // server's, read the way native Desktop reads its runtime's.
     getVersion: async () => ({
-      appVersion: await resolveGatewayVersion(path => api({ path, timeoutMs: 5000 })),
+      appVersion: await resolveGatewayVersion(path => api({ path, timeoutMs: 15000 })),
       electronVersion: '',
       hermesRoot: '',
       nodeVersion: '',

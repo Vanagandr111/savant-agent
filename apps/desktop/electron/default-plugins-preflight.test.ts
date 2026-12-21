@@ -723,8 +723,8 @@ test('pooled local dial preflight budget fits inside renderer dial timeouts and 
   const killGraceMs = Math.min(10_000, Math.max(3_000, Math.round(poolTimeoutMs * 0.1)))
   const forceKillMs = 1_000
   const maxPoolPreflightMs = poolTimeoutMs + killGraceMs + forceKillMs
-  const gatewayEnsureMaxMs = 75_000 // GATEWAY_ENSURE_PROTOCOL_DEADLINE_MS (60s) + grace (15s)
-  const sourceSwitchDialTimeoutMs = 135_000 // SOURCE_SWITCH_DIAL_TIMEOUT_MS
+  const gatewayEnsureMaxMs = 165_000 // GATEWAY_ENSURE_PROTOCOL_DEADLINE_MS (150s) + grace (15s)
+  const sourceSwitchDialTimeoutMs = 240_000 // SOURCE_SWITCH_DIAL_TIMEOUT_MS
   const legacyPoolDialTimeoutMs = 20_000 // RECONNECT_ATTEMPT_TIMEOUT_MS / DESCRIPTOR_LOOKUP_TIMEOUT_MS
 
   expect(maxPoolPreflightMs + gatewayEnsureMaxMs).toBeLessThan(sourceSwitchDialTimeoutMs)

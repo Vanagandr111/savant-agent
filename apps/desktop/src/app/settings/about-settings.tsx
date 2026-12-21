@@ -245,7 +245,7 @@ function AppVersionRow({ clientOwned, separateGateway, version }: AppVersionRowP
   return (
     <ListRow
       action={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!clientOwned && <UpdateRowAction canCheck={!separateGateway} target="client" />}
           {!clientOwned && (
             <CopyButton
