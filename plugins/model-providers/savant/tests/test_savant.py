@@ -16,14 +16,14 @@ for path in (PLUGIN_DIR, HERMES_SRC):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-import importlib.util  # noqa: E402
+import importlib.util
 
 # Editable Hermes installs can expose a cached `savant_core` via a meta-path
 # finder that wins over sys.path; load this copy explicitly for the smoke test.
 _spec = importlib.util.spec_from_file_location("savant_core", os.path.join(PLUGIN_DIR, "savant_core.py"))
 lc = importlib.util.module_from_spec(_spec)
 sys.modules["savant_core"] = lc
-_spec.loader.exec_module(lc)  # noqa: E402
+_spec.loader.exec_module(lc)
 
 FAILURES: list[str] = []
 
@@ -944,7 +944,7 @@ def main() -> int:
             self.usage = {"prompt_tokens": 10, "completion_tokens": 5,
                           "completion_tokens_details": {"reasoning_tokens": 7}}
 
-    builder = lambda usage: lc.build_badge(  # noqa: E731
+    builder = lambda usage: lc.build_badge(
         {"level": "base", "mode": "none", "mode_source": "jev", "source": "jev", "confidence": 0.9},
         cfg["levels"]["base"], None, think_tokens=(usage or {}).get("reasoning_tokens"))
     think_stream = list(lc._append_badge_stream(
@@ -1067,9 +1067,9 @@ def main() -> int:
                           {**adv_state, "status": "ok", "chars": 900},
                           advisor_fresh=True, think_tokens=0)
     ok("бейдж: свежий ok без пометки кэша", "ok)" in b_ok and ", cached" not in b_ok, b_ok)
-    b_esc = lc.build_badge({"level": "plus", "escalated_from": "fast", "esc_confidence": 0.88,
-                            "mode": "none", "mode_source": "jev", "source": "jev", "confidence": 0.5},
-                           cfg["levels"]["plus"], None, think_tokens=0)
+    lc.build_badge({"level": "plus", "escalated_from": "fast", "esc_confidence": 0.88,
+                    "mode": "none", "mode_source": "jev", "source": "jev", "confidence": 0.5},
+                   cfg["levels"]["plus"], None, think_tokens=0)
     b_up = lc.build_badge({"level": "fast", "domain": "dev",
                            "effort_scaling": {"from": None, "to": "low", "dir": "up",
                                               "shift_conf": 0.84, "question": "need_deeper",

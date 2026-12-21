@@ -26,10 +26,10 @@ import importlib as _importlib
 if "savant_core" in sys.modules:
     savant_core = _importlib.reload(sys.modules["savant_core"])
 else:
-    import savant_core  # noqa: E402  (каталог плагина добавлен в sys.path выше)
+    import savant_core  # каталог плагина добавлен в sys.path выше
 
-from providers import register_provider  # noqa: E402
-from providers.base import ProviderProfile  # noqa: E402
+from providers import register_provider
+from providers.base import ProviderProfile
 
 logger = logging.getLogger(savant_core.PLUGIN_NAME)
 
@@ -40,7 +40,7 @@ logger.debug("__init__ загружен, ядро BUILD_ID=%s", "после.relo
 class SavantProfile(ProviderProfile):
     """Провайдер, который не ходит в сеть сам: его клиент — роутер Savant."""
 
-    def create_client(self, **client_kwargs):  # noqa: ANN003 - открытый контракт ядра
+    def create_client(self, **client_kwargs):  # открытый контракт ядра
         # config=None: клиент читает savant.yaml на каждом ходу (кэш по mtime).
         # Со снимком конфига, взятым при создании клиента, правки yaml не доезжали
         # до живого шлюза — бейдж и трейс оставались выключенными до рестарта.

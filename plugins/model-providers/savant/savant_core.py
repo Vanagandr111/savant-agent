@@ -1053,7 +1053,7 @@ def turn_key(messages: list[dict]) -> str:
         for m in prefix[-3:]
     ]
     payload = json.dumps(tail, ensure_ascii=False, default=str)
-    return hashlib.sha1(f"{len(prefix)}|{payload}".encode("utf-8")).hexdigest()
+    return hashlib.sha1(f"{len(prefix)}|{payload}".encode()).hexdigest()  # noqa: S324 - non-security turn key
 
 
 # ───────────── домен промптов, оригинальные скиллы и effort-scaling ─────────────
@@ -1864,7 +1864,7 @@ def _new_trace(decision: dict[str, Any], level: dict[str, Any], messages: list[d
 # ─────────────────────────── клиент ───────────────────────────
 
 class _Completions:
-    def __init__(self, owner: "SavantClient") -> None:
+    def __init__(self, owner: SavantClient) -> None:
         self._owner = owner
 
     def create(self, **kwargs: Any) -> Any:
@@ -1872,7 +1872,7 @@ class _Completions:
 
 
 class _Chat:
-    def __init__(self, owner: "SavantClient") -> None:
+    def __init__(self, owner: SavantClient) -> None:
         self.completions = _Completions(owner)
 
 
