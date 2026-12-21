@@ -793,8 +793,8 @@ export function buildGalaxy(
           const chunk = mainNotes.slice(cursor, cursor + count)
           cursor += count
           const id = `${slug}:belt:${order}`
-          const tiltMagX = (14 + hashString(`tiltx:${id}`) * 16 + order * 2.5) * tiltFactor
-          const tiltMagZ = (14 + hashString(`tiltz:${id}`) * 16 + order * 2.5) * tiltFactor
+          const tiltMagX = (24 + hashString(`tiltx:${id}`) * 18 + order * 3) * tiltFactor
+          const tiltMagZ = (24 + hashString(`tiltz:${id}`) * 18 + order * 3) * tiltFactor
           const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
           const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
           const phase = basePhase + order * 0.61
@@ -807,14 +807,14 @@ export function buildGalaxy(
             incl: 0,
             tiltX: isMain
               ? (signX * tiltMagX * Math.PI) / 180
-              : systemTiltX + (signX * (2.5 + order * 1.2 + hashString(`ringtx:${id}`) * 2) * Math.PI) / 180,
+              : systemTiltX + (signX * (5 + order * 1.8 + hashString(`ringtx:${id}`) * 2.5) * Math.PI) / 180,
             tiltZ: isMain
               ? (signZ * tiltMagZ * Math.PI) / 180
-              : systemTiltZ + (signZ * (2.5 + order * 1.2 + hashString(`ringtz:${id}`) * 2) * Math.PI) / 180,
+              : systemTiltZ + (signZ * (5 + order * 1.8 + hashString(`ringtz:${id}`) * 2.5) * Math.PI) / 180,
             phase,
-            ellipse: 0.06 + hashString(`ellipse:${id}`) * 0.1,
+            ellipse: 0.08 + hashString(`ellipse:${id}`) * 0.12,
             scatter: stepRadius * 0.36 * (0.85 + hashString(`scatter:${id}`) * 0.3),
-            vertical: (0.15 + radius * 0.055) * localRingSpread,
+            vertical: (0.18 + radius * 0.06) * localRingSpread,
             angles: arrangeAngles(chunk, id, phase),
             nodes: chunk
           })
@@ -826,8 +826,8 @@ export function buildGalaxy(
           const secondRadius = outerMain + gap + beltWidth * 0.5
           const id = `${slug}:second-belt`
           const phase = basePhase + mainShells * 0.61 + 0.37
-          const tiltMagX = (16 + hashString(`tiltx:${id}`) * 16 + mainShells * 2.5) * tiltFactor
-          const tiltMagZ = (16 + hashString(`tiltz:${id}`) * 16 + mainShells * 2.5) * tiltFactor
+          const tiltMagX = (26 + hashString(`tiltx:${id}`) * 18 + mainShells * 3) * tiltFactor
+          const tiltMagZ = (26 + hashString(`tiltz:${id}`) * 18 + mainShells * 3) * tiltFactor
           const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
           const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
           rings.push({
@@ -845,9 +845,9 @@ export function buildGalaxy(
               ? (signZ * tiltMagZ * Math.PI) / 180
               : systemTiltZ + (signZ * (2.4 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
             phase,
-            ellipse: 0.07 + hashString(`ellipse:${id}`) * 0.08,
+            ellipse: 0.1 + hashString(`ellipse:${id}`) * 0.08,
             scatter: beltWidth * 0.5,
-            vertical: (0.18 + secondRadius * 0.06) * localRingSpread,
+            vertical: (0.2 + secondRadius * 0.065) * localRingSpread,
             angles: arrangeAngles(outerNotes, id, phase),
             nodes: outerNotes
           })
@@ -1126,9 +1126,9 @@ export function buildGalaxy(
         continue
       }
       const perRing = ring.secondBelt
-        ? clamp(Math.round(ring.count * 28 + 120), 110, 380)
-        : clamp(Math.round(ring.count * 18 + 90), 80, 480)
-      const budget = Math.min(perRing, 2200 - systemBudget)
+        ? clamp(Math.round(ring.count * 90 + 260), 300, 900)
+        : clamp(Math.round(ring.count * 55 + 240), 260, 900)
+      const budget = Math.min(perRing, 4200 - systemBudget)
       systemBudget += budget
       if (budget <= 0) {
         continue
@@ -1161,8 +1161,8 @@ export function buildGalaxy(
           tiltX: ring.tiltX,
           tiltZ: ring.tiltZ,
           ellipse: ring.ellipse ?? 0,
-          size: 0.9 + rand() * 1.1,
-          alpha: (ring.secondBelt ? 0.34 : 0.44) + rand() * (ring.secondBelt ? 0.26 : 0.34),
+          size: 1 + rand() * 1.2,
+          alpha: (ring.secondBelt ? 0.38 : 0.48) + rand() * (ring.secondBelt ? 0.3 : 0.32),
           cool: rand() < 0.42
         })
       }

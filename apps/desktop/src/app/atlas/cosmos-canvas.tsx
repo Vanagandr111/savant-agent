@@ -1032,29 +1032,36 @@ export function AtlasCosmosCanvas({
           const dim = systemDim(system.slug)
           const warmColor = system.isMain ? '#efe0b0' : mixHex(system.tint, '#efe0b0', 0.68)
           const coolColor = system.isMain ? '#cfd9e8' : mixHex(system.tint, '#cfe0f2', 0.45)
-          for (const grain of current.localDust) {
-            if (grain.systemSlug !== system.slug) {
-              continue
+          // Two batched passes (warm ivory, then cool spectral tint) keep
+          // thousands of grains fast without rebuilding a colour string each.
+          for (let pass = 0; pass < 2; pass += 1) {
+            const wantCool = pass === 1
+            ctx.fillStyle = wantCool ? coolColor : warmColor
+            for (const grain of current.localDust) {
+              if (grain.systemSlug !== system.slug || grain.cool !== wantCool) {
+                continue
+              }
+              const delta = deltaByRing.get(grain.ringId) ?? 0
+              const local = localOrbitPoint(
+                { incl: 0, tiltX: grain.tiltX, tiltZ: grain.tiltZ, ellipse: grain.ellipse },
+                grain.angle + delta,
+                grain.radius,
+                grain.orbitY
+              )
+              const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
+              if (point.depth > camDistDust - 1.5) {
+                continue
+              }
+              const alpha = grain.alpha * localDustFade * dim * (0.82 + 0.18 * clamp(point.scale, 0, 1.5))
+              if (alpha < 0.02) {
+                continue
+              }
+              ctx.globalAlpha = Math.min(0.82, alpha)
+              const size = clamp(grain.size, 1, 2.2)
+              ctx.fillRect(point.x - size / 2, point.y - size / 2, size, size)
             }
-            const delta = deltaByRing.get(grain.ringId) ?? 0
-            const local = localOrbitPoint(
-              { incl: 0, tiltX: grain.tiltX, tiltZ: grain.tiltZ, ellipse: grain.ellipse },
-              grain.angle + delta,
-              grain.radius,
-              grain.orbitY
-            )
-            const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
-            if (point.depth > camDistDust - 1.5) {
-              continue
-            }
-            const alpha = grain.alpha * localDustFade * dim * (0.82 + 0.18 * clamp(point.scale, 0, 1.5))
-            if (alpha < 0.02) {
-              continue
-            }
-            ctx.fillStyle = rgba(grain.cool ? coolColor : warmColor, Math.min(0.78, alpha))
-            const size = clamp(grain.size, 1, 2)
-            ctx.fillRect(point.x - size / 2, point.y - size / 2, size, size)
           }
+          ctx.globalAlpha = 1
         }
         ctx.restore()
       }
