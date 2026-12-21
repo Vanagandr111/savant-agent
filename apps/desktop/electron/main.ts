@@ -46,6 +46,7 @@ import type { Session } from 'electron'
 import { type ActiveRuntimeState, classifyActiveRuntime } from './active-runtime-state'
 import { HERMES_API_EXPECTED_404, HERMES_API_EXPECTED_SILENT, isExpectedBackendTimeout } from './api-expected-404'
 import {
+  cleanupStaleRuntimeDirs,
   clearRuntimeResetMarker,
   neutralizeStaleProviderOverride,
   reconcileRuntimeWithInstallStamp,
@@ -4680,6 +4681,9 @@ function writeBootstrapMarker(payload) {
   }
   clearRuntimeResetMarker(HERMES_HOME)
   neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
+  // Old backend processes are gone once bootstrap completes: sweep any old
+  // runtime tree that had to be renamed aside during the reset.
+  cleanupStaleRuntimeDirs(HERMES_HOME, rememberLog)
   runtimeReconcilePending = false
 
   // The checkout's own install stamp is written by the Python completion tail
@@ -5004,7 +5008,7 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
       platform: process.platform,
       log: rememberLog
     })
-    if (reconciled.action === 'reset') {
+    if (reconciled.action === 'reset' || (reconciled.action === 'bootstrap' && reconciled.reason.includes('marker'))) {
       runtimeReconcilePending = true
       updateBootProgress({
         error: null,

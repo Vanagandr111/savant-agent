@@ -228,16 +228,38 @@ export function clearRuntimeResetMarker(hermesHome: string): void {
   }
 }
 
+/** Best-effort removal of runtime trees a previous launch renamed aside while locked. */
+export function cleanupStaleRuntimeDirs(hermesHome: string, log: (line: string) => void = () => undefined): void {
+  const parent = path.dirname(defaultRuntimeRoot(hermesHome))
+  const prefix = `${path.basename(defaultRuntimeRoot(hermesHome))}.stale-`
+  try {
+    for (const name of fs.readdirSync(parent)) {
+      if (!name.startsWith(prefix)) {
+        continue
+      }
+      try {
+        fs.rmSync(path.join(parent, name), { recursive: true, force: true, maxRetries: 2, retryDelay: 200 })
+        log(`[runtime] removed stale runtime tree ${name}`)
+      } catch {
+        // Still held by a scanner or dying process; retry on the next launch.
+      }
+    }
+  } catch {
+    // Parent missing on first run.
+  }
+}
+
 /** Run at Electron startup before any backend is resolved. */
 export function reconcileRuntimeWithInstallStamp(options: {
   root: string
   hermesHome: string
   target: ReconcileTarget
-  gitBinary?: string
+  gitBinary?: string | null
   platform?: NodeJS.Platform
   log?: (line: string) => void
 }): RuntimeReconcileDecision & { resetPerformed: boolean; leftover?: string } {
   const log = options.log ?? (() => undefined)
+  cleanupStaleRuntimeDirs(options.hermesHome, log)
   const decision = evaluateRuntimeReconcile({
     root: options.root,
     hermesHome: options.hermesHome,
@@ -246,12 +268,20 @@ export function reconcileRuntimeWithInstallStamp(options: {
   })
   log(`[runtime] reconcile ${decision.action}: ${decision.reason} (target ${options.target.commit?.slice(0, 12) ?? 'none'})`)
 
-  if (decision.action !== 'reset') {
+  if (decision.action === 'none') {
     return { ...decision, resetPerformed: false }
   }
 
-  killSavantRuntimeProcesses(options.hermesHome, { platform: options.platform, log })
-  sleepSync(400)
+  // Even a bootstrap with a reset marker may race a leftover backend holding
+  // locks/ports, so stop Savant-owned Python processes before installing.
+  if (decision.action === 'reset' || decision.reason.includes('marker')) {
+    killSavantRuntimeProcesses(options.hermesHome, { platform: options.platform, log })
+    sleepSync(400)
+  }
+  if (decision.action === 'bootstrap') {
+    return { ...decision, resetPerformed: false }
+  }
+
   const removal = removeRuntimeDirectory(options.root, { log })
   if (!removal.removed) {
     log(`[runtime] WARNING: could not remove ${options.root}; retaining reset marker for retry`)

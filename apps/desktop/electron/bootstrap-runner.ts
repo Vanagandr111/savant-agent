@@ -698,10 +698,10 @@ function spawnBash(scriptPath, args, { emit, stageName, abortSignal, hermesHome 
 // Manifest + stage dispatch
 // ---------------------------------------------------------------------------
 
-// Build the installer branch/pin args from the install stamp. The commit pin
-// is fresh-install only: once a managed checkout already exists, bootstrap is
-// a repair/update path and must not let an old packaged app detach the checkout
-// back to the commit baked into that app. All-zero fallback stamps are never
+// Build the installer branch/pin args from the install stamp. The packaged
+// app always pins its own branch and commit: startup reconciliation wipes any
+// mismatched runtime tree first, so a repair/bootstrap must land on the exact
+// release commit the frontend was built from. All-zero fallback stamps are never
 // passed as -Commit/--commit — only the branch is used (#50823 / #50864 review).
 function buildPinArgs(installStamp, { pinCommit = true, activeRoot } = {}) {
   const args = []
