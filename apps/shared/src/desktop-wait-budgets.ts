@@ -38,7 +38,7 @@ export const BACKEND_BOOT_CEILING_TIMEOUT_MS = 1_800_000
  * source (see src/lib/with-timeout.ts). Main's SSH gateway attach flow ends inside it
  * (SSH_GATEWAY_CONNECT_DEADLINE_MS in electron/ssh-gateway-attach.ts).
  */
-export const SOURCE_SWITCH_DIAL_TIMEOUT_MS = 135_000
+export const SOURCE_SWITCH_DIAL_TIMEOUT_MS = 180_000
 
 /**
  * The longest a user's own open of a scale-to-zero Hermes Cloud machine waits for its cold start, on

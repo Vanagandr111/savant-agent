@@ -5013,7 +5013,11 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
       platform: process.platform,
       log: rememberLog
     })
-    if (reconciled.action === 'reset' || (reconciled.action === 'bootstrap' && reconciled.reason.includes('marker'))) {
+    if (
+      reconciled.action === 'reset' ||
+      (reconciled.action === 'bootstrap' &&
+        (reconciled.reason.includes('marker') || reconciled.reason === 'runtime-incomplete-target'))
+    ) {
       runtimeReconcilePending = true
       updateBootProgress({
         error: null,

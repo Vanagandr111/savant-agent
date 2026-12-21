@@ -13,11 +13,11 @@ from urllib.parse import urlsplit
 if TYPE_CHECKING:
     from gateway.runtime_contract import RuntimeState
 
-# Total startup deadline a client waits for a cold daemon. A cold boot imports the whole
-# runtime, seeds the skill library and warms the turn machinery: ~10-20 s on a loaded
-# 32-core CI runner with dozens of sibling boots, where 30 s tipped every attaching client
-# of a parallel e2e shard into `starting: deadline`. A minute is still a verdict, not a hang.
-DEFAULT_ENSURE_TIMEOUT = 60.0
+# Total startup deadline a client waits for a cold daemon. A fresh runtime after
+# an update bootstraps its plugins/skills and can legitimately take longer than
+# a minute on Windows; a 120 s deadline rides out that cold start without
+# turning it into a spurious "gateway ensure timed out" boot error.
+DEFAULT_ENSURE_TIMEOUT = 120.0
 
 
 @dataclass(frozen=True)

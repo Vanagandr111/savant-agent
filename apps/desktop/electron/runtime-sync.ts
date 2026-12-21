@@ -94,7 +94,14 @@ export function evaluateRuntimeReconcile(options: {
   }
 
   const stamp = readRuntimeStamp(options.root)
+  const readHead = options.readHead ?? (root => readRuntimeHead(root))
   if (!stamp) {
+    // A bootstrap that was interrupted after the checkout landed on the target
+    // commit must RESUME, not wipe and re-clone the whole tree from zero.
+    const head = readHead(options.root)
+    if (isValidRuntimeCommit(targetCommit) && head && head.toLowerCase() === targetCommit.toLowerCase()) {
+      return { action: 'bootstrap', reason: 'runtime-incomplete-target', actualCommit: head }
+    }
     return { action: 'reset', reason: 'runtime-stamp-missing' }
   }
 
@@ -111,7 +118,6 @@ export function evaluateRuntimeReconcile(options: {
     return { action: 'reset', reason: 'runtime-stamp-version-mismatch', recordedCommit }
   }
 
-  const readHead = options.readHead ?? (root => readRuntimeHead(root))
   const actualCommit = readHead(options.root)
   if (!actualCommit) {
     return { action: 'reset', reason: 'runtime-head-missing', recordedCommit }

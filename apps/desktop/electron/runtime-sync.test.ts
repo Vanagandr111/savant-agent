@@ -48,7 +48,20 @@ test('missing runtime stamp, head mismatch, branch/version mismatch and reset ma
   const home = tempDir()
   const root = path.join(home, 'hermes-agent')
   fs.mkdirSync(path.join(root, '.git'), { recursive: true })
-  assert.equal(evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => target.commit }).reason, 'runtime-stamp-missing')
+  const oldHead = '5bf0b218033190b16b1969824531cd709e07a631'
+  assert.equal(
+    evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => oldHead }).reason,
+    'runtime-stamp-missing'
+  )
+  // An interrupted bootstrap whose checkout already reached the target must resume.
+  assert.equal(
+    evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => target.commit }).action,
+    'bootstrap'
+  )
+  assert.equal(
+    evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => target.commit }).reason,
+    'runtime-incomplete-target'
+  )
 
   writeRuntimeStamp(root, target)
   assert.equal(
@@ -74,7 +87,15 @@ test('missing runtime bootstraps directly; unreadable stamp is reset', () => {
   assert.equal(evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => null }).action, 'bootstrap')
   fs.mkdirSync(root)
   fs.writeFileSync(runtimeStampPath(root), '{broken')
-  assert.equal(evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => target.commit }).action, 'reset')
+  assert.equal(
+    evaluateRuntimeReconcile({
+      root,
+      hermesHome: home,
+      target,
+      readHead: () => '5bf0b218033190b16b1969824531cd709e07a631'
+    }).reason,
+    'runtime-stamp-missing'
+  )
 })
 
 test('a stale per-user Savant provider copy is moved aside instead of overriding the bundled v0.2 plugin', () => {
