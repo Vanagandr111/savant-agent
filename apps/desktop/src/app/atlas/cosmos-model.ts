@@ -723,7 +723,7 @@ export function buildGalaxy(
         // sparse outer SECOND BELT beyond a dark clearance for 20+ notes.
         const noteTotal = sysNotes.length
         const hasSecond = noteTotal >= 20
-        const secondCount = hasSecond ? Math.max(2, Math.min(12, Math.round(noteTotal * 0.1))) : 0
+        const secondCount = hasSecond ? Math.max(3, Math.min(14, Math.round(noteTotal * 0.14))) : 0
         const mainNotes = hasSecond ? sysNotes.slice(0, noteTotal - secondCount) : sysNotes
         const outerNotes = hasSecond ? sysNotes.slice(noteTotal - secondCount) : []
         const totalShells = Math.min(sharedOrbitCount(noteTotal), noteTotal)
@@ -764,7 +764,7 @@ export function buildGalaxy(
             }
           }
           const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-          const totalGap = Math.min(1.6, 0.28 * ordered.length)
+          const totalGap = Math.min(2.5, 0.55 * ordered.length)
           const available = TAU - totalGap
           const weightTotal = ordered.reduce((sum, [, list]) => sum + list.length + 0.9, 0)
           let cursor = phase + (hashString(`arc:${id}`) - 0.5) * 0.7
