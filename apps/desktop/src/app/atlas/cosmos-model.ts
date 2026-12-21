@@ -414,6 +414,38 @@ export const GALAXY_ARM_TWIST = 9.0
 export const GALAXY_SPUR_COUNT = 6
 export const GALAXY_SPUR_TWIST = 6.8
 
+/** Shared concentric shells per system: small 2-3, medium 4-6, large 6-9. */
+export function sharedOrbitCount(noteCount: number): number {
+  if (noteCount <= 3) {
+    return 1
+  }
+  if (noteCount <= 6) {
+    return 2
+  }
+  if (noteCount <= 15) {
+    return 3
+  }
+  if (noteCount <= 28) {
+    return 4
+  }
+  if (noteCount <= 48) {
+    return 5
+  }
+  if (noteCount <= 70) {
+    return 6
+  }
+  if (noteCount <= 95) {
+    return 6
+  }
+  if (noteCount <= 135) {
+    return 7
+  }
+  if (noteCount <= 210) {
+    return 8
+  }
+  return 9
+}
+
 export function hashString(value: string): number {
   let h = 2166136261
   for (let i = 0; i < value.length; i += 1) {
@@ -625,9 +657,7 @@ export function buildGalaxy(
     const cool = !isMain && (spectral.code === 'F/A' || spectral.code === 'B')
     const sunRadius = (isMain ? 0.26 : 0.18) * SUN_SPREAD * (isMain ? 1 : spectral.radiusScale)
     const localRingSpread = LOCAL_ORBIT_SPREAD * (isMain ? 1 : spectral.radiusScale)
-    const categories = [...new Set(sysNotes.map(node => node.category || 'notes'))].sort()
     const rings: PendingRing[] = []
-    const maxPerRing = isMain ? MAX_POINTS_PER_RING_MAIN : MAX_POINTS_PER_RING_SUB
     const useSpiral = false
     // Each sub-core owns its own 3D orbital plane: ±12°..24° in X and Z.
     const systemTiltX = isMain
@@ -639,37 +669,7 @@ export function buildGalaxy(
       : (hashString(`systemtiltz:${slug}`) > 0.5 ? 1 : -1) *
         ((14 + hashString(`systemtiltzmag:${slug}`) * 8) * tiltFactor * Math.PI) / 180
     if (!useSpiral) {
-      let ringOrder = 0
-      for (const category of categories) {
-        const members = sysNotes.filter(node => (node.category || 'notes') === category)
-        for (let start = 0; start < members.length; start += maxPerRing) {
-          const chunk = members.slice(start, start + maxPerRing)
-          const id = `${slug}:${category}:${ringOrder}`
-          const radius = ((isMain ? 0.98 : 0.72) + ringOrder * (isMain ? 0.42 : 0.3)) * localRingSpread
-          const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
-          const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
-          const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
-          const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
-          rings.push({
-            id,
-            systemSlug: slug,
-            category,
-            radius,
-            count: chunk.length,
-            incl: 0,
-            tiltX: isMain
-              ? (signX * tiltMagX * Math.PI) / 180
-              : systemTiltX + (signX * (1 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
-            tiltZ: isMain
-              ? (signZ * tiltMagZ * Math.PI) / 180
-              : systemTiltZ + (signZ * (1 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
-            phase: hashString(`phase:${id}`) * TAU,
-            nodes: chunk
-          })
-          ringOrder += 1
-        }
-      }
-      if (rings.length === 0) {
+      if (sysNotes.length === 0) {
         const id = `${slug}:ambient:0`
         const tiltMagX = (8 + hashString(`tiltx:${id}`) * 12) * tiltFactor
         rings.push({
@@ -688,6 +688,59 @@ export function buildGalaxy(
           phase: hashString(`phase:${id}`) * TAU,
           ambient: true,
           nodes: []
+        })
+      } else {
+        // Shared concentric shells: inner shells carry fewer, higher-degree hubs;
+        // outer shells carry more nodes because their circumference is larger.
+        const orbitCount = Math.min(sharedOrbitCount(sysNotes.length), sysNotes.length)
+        const baseRadius = (isMain ? 0.98 : 0.72) * localRingSpread
+        const stepRadius = (isMain ? 0.42 : 0.3) * localRingSpread
+        const radii = Array.from({ length: orbitCount }, (_, order) => baseRadius + order * stepRadius)
+        const totalRadius = radii.reduce((sum, radius) => sum + radius, 0)
+        const rawCounts = radii.map(radius => (sysNotes.length * radius) / totalRadius)
+        const counts = rawCounts.map(value => Math.floor(value))
+        let remaining = sysNotes.length - counts.reduce((sum, value) => sum + value, 0)
+        const fractions = rawCounts
+          .map((value, order) => ({ order, fraction: value - Math.floor(value) }))
+          .sort((a, b) => b.fraction - a.fraction || a.order - b.order)
+        let extra = 0
+        while (remaining > 0) {
+          counts[fractions[extra % fractions.length]!.order] += 1
+          remaining -= 1
+          extra += 1
+        }
+        const basePhase = hashString(`phase:${slug}`) * TAU
+        let cursor = 0
+        radii.forEach((radius, order) => {
+          const count = counts[order] ?? 0
+          if (count <= 0) {
+            return
+          }
+          const chunk = sysNotes.slice(cursor, cursor + count)
+          cursor += count
+          const id = `${slug}:shared:${order}`
+          const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
+          const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
+          const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
+          const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
+          rings.push({
+            id,
+            systemSlug: slug,
+            category: 'orbits',
+            radius,
+            count,
+            incl: 0,
+            tiltX: isMain
+              ? (signX * tiltMagX * Math.PI) / 180
+              : systemTiltX + (signX * (1 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
+            tiltZ: isMain
+              ? (signZ * tiltMagZ * Math.PI) / 180
+              : systemTiltZ + (signZ * (1 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
+            // Neighbouring shells get a small phase offset; nodes inside one
+            // shell are evenly spaced so they never catch or overlap each other.
+            phase: basePhase + order * 0.61,
+            nodes: chunk
+          })
         })
       }
     }
@@ -794,16 +847,16 @@ export function buildGalaxy(
       })
       ringDustWeights.push({ system, ring, weight: ring.ambient ? 4 : Math.max(2, ring.count) })
       ring.nodes.forEach((node, index) => {
+        // Evenly spaced on its shared shell; all nodes on a shell share radius,
+        // 3D tilt and angular speed, so their angular gaps stay constant forever.
         const angle =
           ring.phase +
-          ((index + 0.5) / Math.max(1, ring.nodes.length)) * TAU +
-          (hashString(`angle:${node.id}`) - 0.5) * 0.24
+          ((index + 0.5) / Math.max(1, ring.nodes.length)) * TAU
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        // Local hubs sit closer to their sun; peripheral leaves drift outward.
-        const radial = ring.radius * (1.25 - 0.55 * normalized + (hashString(`radial:${node.id}`) - 0.5) * 0.14)
-        const localY = (hashString(`vertical:${node.id}`) - 0.5) * (0.07 + ring.radius * 0.08)
+        const radial = ring.radius
+        const localY = 0
         const local = localOrbitPoint(ring, angle, radial, localY)
         const size = (0.9 + 1.0 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {

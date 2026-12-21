@@ -30,7 +30,9 @@ import {
   COSMOS_MAX_ZOOM,
   COSMOS_MIN_ZOOM,
   COSMOS_SYSTEM_MAX_ZOOM,
-  GALAXY_SPREAD
+  GALAXY_SPREAD,
+  planetPositionAt,
+  sharedOrbitCount
 } from './cosmos-model'
 import type { GraphEdge, GraphNode } from './graph-model'
 
@@ -88,7 +90,8 @@ describe('multi-star galaxy model', () => {
     expect(main.x).toBe(0)
     expect(main.z).toBe(0)
     expect(main.rings.length).toBeGreaterThanOrEqual(3)
-    expect(cluster.rings).toHaveLength(1)
+    expect(cluster.rings.length).toBeGreaterThanOrEqual(2)
+    expect(cluster.rings.length).toBeLessThanOrEqual(3)
     expect(cluster.noteIds).toHaveLength(5)
     const distance = Math.hypot(cluster.x - main.x, cluster.z - main.z)
     expect(distance).toBeGreaterThan(main.extent + cluster.extent)
@@ -362,5 +365,49 @@ describe('multi-star galaxy model', () => {
     const radius = Math.hypot((meteor?.x ?? 0), (meteor?.z ?? 0))
     expect(radius).toBeGreaterThan(layout.maxExtent * 0.55)
     expect(layout.systems.every(system => !system.noteIds.includes('_core/patterns/leaf'))).toBe(true)
+  })
+
+  it('groups many notes onto fewer shared concentric orbits with constant spacing', () => {
+    const { nodes, edges } = sampleGraph()
+    const layout = buildGalaxy(nodes, edges, cores)
+    const system = layout.systems.find(item => item.slug === '_core')!
+    const planets = layout.planets.filter(planet => planet.systemSlug === '_core' && !planet.meteor)
+    expect(planets.length).toBeGreaterThanOrEqual(7)
+    expect(sharedOrbitCount(planets.length)).toBeLessThan(planets.length)
+    const sharedRings = system.rings.filter(ring => ring.count > 0)
+    expect(sharedRings.length).toBeLessThan(planets.length)
+    expect(sharedRings.length).toBe(sharedOrbitCount(planets.length))
+    // Inner shells hold fewer nodes than outer shells (capacity grows with radius).
+    expect(sharedRings[0]!.count).toBeLessThanOrEqual(sharedRings[sharedRings.length - 1]!.count)
+    const dt = 2
+    for (const ring of sharedRings) {
+      const group = planets.filter(planet => planet.ringId === ring.id).sort((a, b) => a.angle - b.angle)
+      expect(group.length).toBe(ring.count)
+      if (group.length < 2) {
+        continue
+      }
+      const first = group[0]!
+      for (const planet of group) {
+        expect(planet.orbitRadius).toBeCloseTo(ring.radius, 9)
+        expect(planet.orbitTiltX).toBeCloseTo(first.orbitTiltX, 9)
+        expect(planet.orbitTiltZ).toBeCloseTo(first.orbitTiltZ, 9)
+        expect(planet.angularSpeed).toBeCloseTo(first.angularSpeed, 9)
+      }
+      const gap = (Math.PI * 2) / group.length
+      for (let index = 0; index < group.length; index += 1) {
+        const current = group[index]!
+        const next = group[(index + 1) % group.length]!
+        const expected = gap
+        const baseGap = (next.angle - current.angle + Math.PI * 2) % (Math.PI * 2)
+        expect(baseGap).toBeCloseTo(expected, 6)
+        const movedGap =
+          (next.angle + next.angularSpeed * dt - (current.angle + current.angularSpeed * dt) + Math.PI * 2) %
+          (Math.PI * 2)
+        expect(movedGap).toBeCloseTo(baseGap, 9)
+      }
+      const p0 = planetPositionAt(first, system, first.angle)
+      const p1 = planetPositionAt(first, system, first.angle + first.angularSpeed * dt)
+      expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeGreaterThan(1e-3)
+    }
   })
 })

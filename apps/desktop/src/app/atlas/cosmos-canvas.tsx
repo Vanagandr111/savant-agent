@@ -944,13 +944,14 @@ export function AtlasCosmosCanvas({
         ctx.restore()
       }
 
-      // Local orbits are drawn from each note's real 3D orbital radius, so every
-      // planet travels exactly along its own visible ring. Macro LOD fades them.
-      const orbitBase = Math.min(0.12, 0.004 * linkLinesRef.current) * (1 - macroLod * 0.98)
-      if (showOrbitsRef.current && macroLod < 0.75) {
+      // One line per shared concentric shell (never one per note). Alpha is
+      // ~0.085-0.105 at the default Orbit Lines slider (about 90% transparent);
+      // even the 100% slider stays a delicate guide, never a bright fat ring.
+      if (showOrbitsRef.current && linkLinesRef.current > 0 && macroLod < 0.75) {
         ctx.save()
         const camDistOrbit = camera.camDist ?? COSMOS_FOCAL
         const orbitSegments = camera.zoom > 3 ? 128 : 88
+        const orbitGain = Math.min(1.8, 0.45 + 0.55 * (linkLinesRef.current / 6))
         for (const system of current.systems) {
           const dim = systemDim(system.slug)
           const sunPoint = proj(system.x, system.y, system.z)
@@ -966,21 +967,17 @@ export function AtlasCosmosCanvas({
           ) {
             continue
           }
-          for (const planet of current.planets) {
-            if (planet.systemSlug !== system.slug || planet.meteor) {
+          const orbitAlpha = (isFocused ? 0.105 : 0.085) * dim * orbitGain * (1 - macroLod * 0.85)
+          for (const ring of system.rings) {
+            if (ring.count <= 0 || ring.ambient) {
               continue
             }
             ctx.beginPath()
             let drawing = false
             let broken = false
-            const orbitShape = {
-              incl: 0,
-              tiltX: planet.orbitTiltX,
-              tiltZ: planet.orbitTiltZ
-            }
             for (let step = 0; step <= orbitSegments; step += 1) {
               const angle = (step / orbitSegments) * TAU
-              const local = localOrbitPoint(orbitShape, angle, planet.orbitRadius, planet.orbitY)
+              const local = localOrbitPoint(ring, angle, ring.radius, 0)
               const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
               if (point.depth > camDistOrbit - 1.5) {
                 drawing = false
@@ -997,13 +994,8 @@ export function AtlasCosmosCanvas({
             if (!broken) {
               ctx.closePath()
             }
-            const orbitAlpha = (isFocused ? 0.3 : 0.16) * dim * (0.45 + 0.55 * orbitBase / 0.024)
-            const orbitHot = planet.node.id === focusNodeId || planet.node.id === selectedIdRef.current
-            ctx.strokeStyle = rgba(
-              system.isMain ? WARM : system.tint,
-              (orbitHot ? orbitAlpha * 1.35 : orbitAlpha) * (1 - macroLod * 0.85)
-            )
-            ctx.lineWidth = isFocused ? 0.7 : 0.6
+            ctx.strokeStyle = rgba(system.isMain ? WARM : system.tint, orbitAlpha)
+            ctx.lineWidth = 0.55
             ctx.stroke()
           }
         }
