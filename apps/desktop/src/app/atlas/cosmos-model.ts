@@ -164,7 +164,31 @@ export interface GalaxyRing {
   tiltX: number
   tiltZ: number
   phase: number
+  /** Light orbital eccentricity: x radius is squeezed by (1 - ellipse). */
+  ellipse?: number
+  /** Radial gaussian spread of notes around the belt centre. */
+  scatter?: number
+  /** Vertical gaussian thickness of the belt. */
+  vertical?: number
+  /** Sparse outer belt beyond a dark gap (systems with 20+ notes). */
+  secondBelt?: boolean
+  angles?: number[]
+  nodes?: GraphNode[]
   ambient?: boolean
+}
+
+export interface LocalBeltDust {
+  systemSlug: string
+  ringId: string
+  angle: number
+  radius: number
+  orbitY: number
+  tiltX: number
+  tiltZ: number
+  ellipse: number
+  size: number
+  alpha: number
+  cool: boolean
 }
 
 export interface GalaxyPlanet {
@@ -182,6 +206,8 @@ export interface GalaxyPlanet {
   orbitY: number
   orbitTiltX: number
   orbitTiltZ: number
+  orbitEllipse?: number
+  baseAngle?: number
   angularSpeed: number
   meteor?: boolean
 }
@@ -205,12 +231,12 @@ export function stepOrbitBrake(current: number, hovered: boolean, dt: number): n
 
 /** Current world position of a note on its tilted 3D orbit around its sun. */
 export function planetPositionAt(
-  planet: Pick<GalaxyPlanet, 'orbitRadius' | 'orbitY' | 'orbitTiltX' | 'orbitTiltZ'>,
+  planet: Pick<GalaxyPlanet, 'orbitRadius' | 'orbitY' | 'orbitTiltX' | 'orbitTiltZ'> & { orbitEllipse?: number },
   system: { x: number; y: number; z: number },
   angle: number
 ): Vec3 {
   const local = localOrbitPoint(
-    { incl: 0, tiltX: planet.orbitTiltX, tiltZ: planet.orbitTiltZ },
+    { incl: 0, tiltX: planet.orbitTiltX, tiltZ: planet.orbitTiltZ, ellipse: planet.orbitEllipse ?? 0 },
     angle,
     planet.orbitRadius,
     planet.orbitY
@@ -313,6 +339,7 @@ export interface GalaxyLayout {
   systems: GalaxySystem[]
   planets: GalaxyPlanet[]
   dust: GalaxyDust[]
+  localDust: LocalBeltDust[]
   bridges: GalaxyBridge[]
   edges: GraphEdge[]
   byId: Map<string, GraphNode>
@@ -573,12 +600,13 @@ export const GRID_SPHERE = buildLatLongSphere(8, 14)
 
 /** A point on a 3D-tilted local orbit, relative to the system sun. */
 export function localOrbitPoint(
-  ring: Pick<GalaxyRing, 'incl'> & { tiltX?: number; tiltZ?: number },
+  ring: Pick<GalaxyRing, 'incl'> & { tiltX?: number; tiltZ?: number; ellipse?: number },
   angle: number,
   radius: number,
   localY = 0
 ): Vec3 {
-  const x0 = Math.cos(angle) * radius
+  const ellipse = ring.ellipse ?? 0
+  const x0 = Math.cos(angle) * radius * (1 - ellipse)
   const z0 = Math.sin(angle) * radius
   const tx = ring.tiltX ?? ring.incl
   const tz = ring.tiltZ ?? 0
@@ -690,16 +718,23 @@ export function buildGalaxy(
           nodes: []
         })
       } else {
-        // Shared concentric shells: inner shells carry fewer, higher-degree hubs;
-        // outer shells carry more nodes because their circumference is larger.
-        const orbitCount = Math.min(sharedOrbitCount(sysNotes.length), sysNotes.length)
+        // rho-network-inspired local system: wide tilted belts with gaussian
+        // radial/vertical scatter, uneven clustered arcs and dark gaps, plus a
+        // sparse outer SECOND BELT beyond a dark clearance for 20+ notes.
+        const noteTotal = sysNotes.length
+        const hasSecond = noteTotal >= 20
+        const secondCount = hasSecond ? Math.max(2, Math.min(12, Math.round(noteTotal * 0.1))) : 0
+        const mainNotes = hasSecond ? sysNotes.slice(0, noteTotal - secondCount) : sysNotes
+        const outerNotes = hasSecond ? sysNotes.slice(noteTotal - secondCount) : []
+        const totalShells = Math.min(sharedOrbitCount(noteTotal), noteTotal)
+        const mainShells = hasSecond ? Math.max(2, totalShells - 1) : totalShells
         const baseRadius = (isMain ? 0.98 : 0.72) * localRingSpread
         const stepRadius = (isMain ? 0.42 : 0.3) * localRingSpread
-        const radii = Array.from({ length: orbitCount }, (_, order) => baseRadius + order * stepRadius)
+        const radii = Array.from({ length: mainShells }, (_, order) => baseRadius + order * stepRadius)
         const totalRadius = radii.reduce((sum, radius) => sum + radius, 0)
-        const rawCounts = radii.map(radius => (sysNotes.length * radius) / totalRadius)
+        const rawCounts = radii.map(radius => (mainNotes.length * radius) / totalRadius)
         const counts = rawCounts.map(value => Math.floor(value))
-        let remaining = sysNotes.length - counts.reduce((sum, value) => sum + value, 0)
+        let remaining = mainNotes.length - counts.reduce((sum, value) => sum + value, 0)
         const fractions = rawCounts
           .map((value, order) => ({ order, fraction: value - Math.floor(value) }))
           .sort((a, b) => b.fraction - a.fraction || a.order - b.order)
@@ -709,6 +744,40 @@ export function buildGalaxy(
           remaining -= 1
           extra += 1
         }
+        const arrangeAngles = (nodes: GraphNode[], id: string, phase: number): number[] => {
+          // Cluster notes by category/folder into arcs separated by dark gaps;
+          // inside an arc spacing is uneven (jitter), never uniform 2π/N.
+          const groups = new Map<string, GraphNode[]>()
+          for (const node of nodes) {
+            const folder = node.path.split('/').slice(0, -1).join('/')
+            const key = node.category || folder || 'notes'
+            const list = groups.get(key)
+            if (list) {
+              list.push(node)
+            } else {
+              groups.set(key, [node])
+            }
+          }
+          const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+          const totalGap = Math.min(1.6, 0.28 * ordered.length)
+          const available = TAU - totalGap
+          const weightTotal = ordered.reduce((sum, [, list]) => sum + list.length + 0.9, 0)
+          let cursor = phase + (hashString(`arc:${id}`) - 0.5) * 0.7
+          const jitterRand = seeded(Math.floor(hashString(`jitter:${id}`) * 0xffffffff))
+          const byNode = new Map<string, number>()
+          ordered.forEach(([, list], groupIndex) => {
+            const arc = available * ((list.length + 0.9) / weightTotal)
+            const step = arc / Math.max(1, list.length)
+            const jitterLimit = Math.min(0.085, step * 0.3)
+            list.forEach((node, index) => {
+              const jitter = clamp(gaussian(jitterRand) * jitterLimit * 0.7, -jitterLimit, jitterLimit)
+              const theta = cursor + (index + 0.5) * step + jitter
+              byNode.set(node.id, ((theta % TAU) + TAU) % TAU)
+            })
+            cursor += arc + (totalGap / Math.max(1, ordered.length)) * (0.55 + hashString(`gap:${id}:${groupIndex}`) * 0.9)
+          })
+          return nodes.map(node => byNode.get(node.id) ?? phase)
+        }
         const basePhase = hashString(`phase:${slug}`) * TAU
         let cursor = 0
         radii.forEach((radius, order) => {
@@ -716,13 +785,14 @@ export function buildGalaxy(
           if (count <= 0) {
             return
           }
-          const chunk = sysNotes.slice(cursor, cursor + count)
+          const chunk = mainNotes.slice(cursor, cursor + count)
           cursor += count
-          const id = `${slug}:shared:${order}`
-          const tiltMagX = (8 + hashString(`tiltx:${id}`) * 14) * tiltFactor
-          const tiltMagZ = (8 + hashString(`tiltz:${id}`) * 14) * tiltFactor
+          const id = `${slug}:belt:${order}`
+          const tiltMagX = (7 + hashString(`tiltx:${id}`) * 14 + order * 1.3) * tiltFactor
+          const tiltMagZ = (7 + hashString(`tiltz:${id}`) * 14 + order * 1.3) * tiltFactor
           const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
           const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
+          const phase = basePhase + order * 0.61
           rings.push({
             id,
             systemSlug: slug,
@@ -732,16 +802,51 @@ export function buildGalaxy(
             incl: 0,
             tiltX: isMain
               ? (signX * tiltMagX * Math.PI) / 180
-              : systemTiltX + (signX * (1 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
+              : systemTiltX + (signX * (1.5 + order * 0.7 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
             tiltZ: isMain
               ? (signZ * tiltMagZ * Math.PI) / 180
-              : systemTiltZ + (signZ * (1 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
-            // Neighbouring shells get a small phase offset; nodes inside one
-            // shell are evenly spaced so they never catch or overlap each other.
-            phase: basePhase + order * 0.61,
+              : systemTiltZ + (signZ * (1.5 + order * 0.7 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
+            phase,
+            ellipse: 0.04 + hashString(`ellipse:${id}`) * 0.09,
+            scatter: stepRadius * 0.2 * (0.85 + hashString(`scatter:${id}`) * 0.35),
+            vertical: (0.09 + radius * 0.035) * localRingSpread,
+            angles: arrangeAngles(chunk, id, phase),
             nodes: chunk
           })
         })
+        if (hasSecond && outerNotes.length > 0) {
+          const outerMain = radii[radii.length - 1] ?? baseRadius
+          const gap = stepRadius * 0.85
+          const beltWidth = stepRadius * 0.62
+          const secondRadius = outerMain + gap + beltWidth * 0.5
+          const id = `${slug}:second-belt`
+          const phase = basePhase + mainShells * 0.61 + 0.37
+          const tiltMagX = (10 + hashString(`tiltx:${id}`) * 16 + mainShells * 1.3) * tiltFactor
+          const tiltMagZ = (10 + hashString(`tiltz:${id}`) * 16 + mainShells * 1.3) * tiltFactor
+          const signX = hashString(`signx:${id}`) > 0.5 ? 1 : -1
+          const signZ = hashString(`signz:${id}`) > 0.5 ? 1 : -1
+          rings.push({
+            id,
+            systemSlug: slug,
+            category: 'second-belt',
+            secondBelt: true,
+            radius: secondRadius,
+            count: outerNotes.length,
+            incl: 0,
+            tiltX: isMain
+              ? (signX * tiltMagX * Math.PI) / 180
+              : systemTiltX + (signX * (2.4 + hashString(`ringtx:${id}`)) * Math.PI) / 180,
+            tiltZ: isMain
+              ? (signZ * tiltMagZ * Math.PI) / 180
+              : systemTiltZ + (signZ * (2.4 + hashString(`ringtz:${id}`)) * Math.PI) / 180,
+            phase,
+            ellipse: 0.07 + hashString(`ellipse:${id}`) * 0.07,
+            scatter: beltWidth * 0.42,
+            vertical: (0.12 + secondRadius * 0.045) * localRingSpread,
+            angles: arrangeAngles(outerNotes, id, phase),
+            nodes: outerNotes
+          })
+        }
       }
     }
     const spiralMaxRadius = useSpiral ? (0.8 + Math.sqrt(sysNotes.length) * 0.14) * localRingSpread : 0
@@ -819,6 +924,7 @@ export function buildGalaxy(
 
   const planets: GalaxyPlanet[] = []
   const dust: GalaxyDust[] = []
+  const localDust: LocalBeltDust[] = []
   const ringDustWeights: Array<{ system: PendingSystem; ring: PendingRing; weight: number }> = []
   const spiralDustWeights: Array<{
     system: PendingSystem
@@ -843,20 +949,32 @@ export function buildGalaxy(
         tiltX: ring.tiltX,
         tiltZ: ring.tiltZ,
         phase: ring.phase,
+        ellipse: ring.ellipse,
+        scatter: ring.scatter,
+        vertical: ring.vertical,
+        secondBelt: ring.secondBelt,
+        angles: ring.angles,
+        nodes: ring.nodes,
         ambient: ring.ambient
       })
       ringDustWeights.push({ system, ring, weight: ring.ambient ? 4 : Math.max(2, ring.count) })
       ring.nodes.forEach((node, index) => {
-        // Evenly spaced on its shared shell; all nodes on a shell share radius,
-        // 3D tilt and angular speed, so their angular gaps stay constant forever.
-        const angle =
-          ring.phase +
-          ((index + 0.5) / Math.max(1, ring.nodes.length)) * TAU
+        // Wide volumetric belt: uneven clustered phase, gaussian radial and
+        // vertical scatter around the shell, same tilt/ellipse/omega per belt.
+        const angle = ring.angles?.[index] ?? ring.phase + ((index + 0.5) / Math.max(1, ring.nodes.length)) * TAU
         const accessCount = Number((node as GraphNode & { access_count?: number }).access_count || 0)
         const weight = Math.log1p(Math.max(0, node.degree) + accessCount * 1.5)
         const normalized = Math.min(1, weight / Math.log1p(16))
-        const radial = ring.radius
-        const localY = 0
+        const scatterSigma = ring.scatter ?? 0
+        const radial = Math.max(
+          0.2,
+          clamp(
+            ring.radius + gaussian(rand) * scatterSigma,
+            ring.radius - scatterSigma * 1.9,
+            ring.radius + scatterSigma * 1.9
+          )
+        )
+        const localY = gaussian(rand) * (ring.vertical ?? 0)
         const local = localOrbitPoint(ring, angle, radial, localY)
         const size = (0.9 + 1.0 * normalized) * starSizeMultiplier(node.size_bytes)
         const planet: GalaxyPlanet = {
@@ -874,7 +992,9 @@ export function buildGalaxy(
           orbitY: localY,
           orbitTiltX: ring.tiltX ?? ring.incl,
           orbitTiltZ: ring.tiltZ ?? 0,
-          angularSpeed: orbitAngularSpeed(radial)
+          orbitEllipse: ring.ellipse ?? 0,
+          baseAngle: angle,
+          angularSpeed: orbitAngularSpeed(ring.radius)
         }
         planets.push(planet)
         planetByNodeId.set(node.id, planet)
@@ -991,6 +1111,58 @@ export function buildGalaxy(
   rankedPlanets.forEach((planet, index) => {
     planet.brightness = index < brightCount ? 0.92 : index < midCount ? 0.6 : 0.34
   })
+
+  // Local belt star dust: crisp 1-2 px grains inside each system's tilted belts
+  // (and its sparse SECOND BELT), coloured ivory plus the system's spectral cool.
+  for (const system of systems) {
+    let systemBudget = 0
+    for (const ring of system.rings) {
+      if (ring.count <= 0 || ring.ambient) {
+        continue
+      }
+      const perRing = ring.secondBelt
+        ? clamp(Math.round(ring.count * 18 + 80), 80, 300)
+        : clamp(Math.round(ring.count * 11 + 60), 60, 360)
+      const budget = Math.min(perRing, 1500 - systemBudget)
+      systemBudget += budget
+      if (budget <= 0) {
+        continue
+      }
+      const scatter = ring.scatter ?? 0.08
+      const vertical = ring.vertical ?? 0.08
+      const ringNodes = ring.nodes ?? []
+      for (let index = 0; index < budget; index += 1) {
+        const nearNode = ringNodes.length > 0 && rand() < 0.62
+        let baseAngle: number
+        let radius: number
+        let orbitY: number
+        if (nearNode) {
+          const nodeIndex = Math.floor(rand() * ringNodes.length)
+          const reference = planetByNodeId.get(ringNodes[nodeIndex]!.id)
+          baseAngle = (reference?.angle ?? ring.phase) + gaussian(rand) * 0.13
+          radius = (reference?.orbitRadius ?? ring.radius) + gaussian(rand) * scatter * 0.85
+          orbitY = (reference?.orbitY ?? 0) + gaussian(rand) * vertical * 0.8
+        } else {
+          baseAngle = ring.phase + rand() * TAU + 0.22 * Math.sin(rand() * TAU * 3)
+          radius = ring.radius + gaussian(rand) * scatter * 1.25
+          orbitY = gaussian(rand) * vertical
+        }
+        localDust.push({
+          systemSlug: system.slug,
+          ringId: ring.id,
+          angle: ((baseAngle % TAU) + TAU) % TAU,
+          radius: Math.max(system.sunRadius * 1.5, radius),
+          orbitY,
+          tiltX: ring.tiltX,
+          tiltZ: ring.tiltZ,
+          ellipse: ring.ellipse ?? 0,
+          size: 0.75 + rand() * 1.05,
+          alpha: (ring.secondBelt ? 0.26 : 0.34) + rand() * (ring.secondBelt ? 0.2 : 0.3),
+          cool: rand() < 0.42
+        })
+      }
+    }
+  }
 
   // Global galaxy dust: wide loose spiral arms (3 arms) plus a dim inter-arm
   // field and darker gaps. No per-system spiral worms, no additive buildup.
@@ -1131,6 +1303,7 @@ export function buildGalaxy(
     systems,
     planets,
     dust,
+    localDust,
     bridges,
     edges: [...edges],
     byId,

@@ -367,47 +367,85 @@ describe('multi-star galaxy model', () => {
     expect(layout.systems.every(system => !system.noteIds.includes('_core/patterns/leaf'))).toBe(true)
   })
 
-  it('groups many notes onto fewer shared concentric orbits with constant spacing', () => {
+  it('builds wide volumetric belts with uneven arcs, scatter, a second belt and no collisions', () => {
     const { nodes, edges } = sampleGraph()
     const layout = buildGalaxy(nodes, edges, cores)
     const system = layout.systems.find(item => item.slug === '_core')!
     const planets = layout.planets.filter(planet => planet.systemSlug === '_core' && !planet.meteor)
-    expect(planets.length).toBeGreaterThanOrEqual(7)
+    expect(planets.length).toBeGreaterThanOrEqual(20)
     expect(sharedOrbitCount(planets.length)).toBeLessThan(planets.length)
-    const sharedRings = system.rings.filter(ring => ring.count > 0)
-    expect(sharedRings.length).toBeLessThan(planets.length)
-    expect(sharedRings.length).toBe(sharedOrbitCount(planets.length))
-    // Inner shells hold fewer nodes than outer shells (capacity grows with radius).
-    expect(sharedRings[0]!.count).toBeLessThanOrEqual(sharedRings[sharedRings.length - 1]!.count)
+    const activeRings = system.rings.filter(ring => ring.count > 0)
+    expect(activeRings.length).toBeLessThan(planets.length)
+    const second = activeRings.find(ring => ring.secondBelt)
+    expect(second).toBeTruthy()
+    const mainRings = activeRings.filter(ring => !ring.secondBelt)
+    const outerMain = mainRings.reduce((max, ring) => Math.max(max, ring.radius), 0)
+    // Dark clearance between the dense main disk and the sparse outer belt.
+    expect(second!.radius).toBeGreaterThan(outerMain + 0.15)
     const dt = 2
-    for (const ring of sharedRings) {
+    let minDistance = Number.POSITIVE_INFINITY
+    for (const time of [0, dt]) {
+      const moved = planets.map(planet => {
+        const angle = planet.angle + planet.angularSpeed * time
+        const pos = planetPositionAt(planet, system, angle)
+        return { ...pos, x: pos.x - system.x, y: pos.y - system.y, z: pos.z - system.z }
+      })
+      for (let a = 0; a < moved.length; a += 1) {
+        for (let b = a + 1; b < moved.length; b += 1) {
+          const pa = moved[a]!
+          const pb = moved[b]!
+          minDistance = Math.min(minDistance, Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z))
+        }
+      }
+    }
+    expect(minDistance).toBeGreaterThan(0.05)
+    let sawUneven = false
+    let sawRadialScatter = false
+    let sawVerticalScatter = false
+    for (const ring of activeRings) {
       const group = planets.filter(planet => planet.ringId === ring.id).sort((a, b) => a.angle - b.angle)
       expect(group.length).toBe(ring.count)
-      if (group.length < 2) {
+      if (group.length < 3) {
         continue
       }
       const first = group[0]!
+      const radii = group.map(planet => planet.orbitRadius)
+      const heights = group.map(planet => planet.orbitY ?? 0)
+      if (Math.max(...radii) - Math.min(...radii) > 1e-4) {
+        sawRadialScatter = true
+      }
+      if (Math.max(...heights) - Math.min(...heights) > 1e-4) {
+        sawVerticalScatter = true
+      }
       for (const planet of group) {
-        expect(planet.orbitRadius).toBeCloseTo(ring.radius, 9)
         expect(planet.orbitTiltX).toBeCloseTo(first.orbitTiltX, 9)
         expect(planet.orbitTiltZ).toBeCloseTo(first.orbitTiltZ, 9)
+        expect(planet.orbitEllipse).toBeCloseTo(first.orbitEllipse ?? 0, 9)
         expect(planet.angularSpeed).toBeCloseTo(first.angularSpeed, 9)
       }
-      const gap = (Math.PI * 2) / group.length
+      const gaps: number[] = []
       for (let index = 0; index < group.length; index += 1) {
         const current = group[index]!
         const next = group[(index + 1) % group.length]!
-        const expected = gap
-        const baseGap = (next.angle - current.angle + Math.PI * 2) % (Math.PI * 2)
-        expect(baseGap).toBeCloseTo(expected, 6)
+        const gap = ((next.angle - current.angle + Math.PI * 2) % (Math.PI * 2)) || Math.PI * 2
+        gaps.push(gap)
+        // Same omega per belt keeps angular intervals frozen over time.
         const movedGap =
           (next.angle + next.angularSpeed * dt - (current.angle + current.angularSpeed * dt) + Math.PI * 2) %
           (Math.PI * 2)
-        expect(movedGap).toBeCloseTo(baseGap, 9)
+        expect(movedGap).toBeCloseTo(gap, 9)
       }
-      const p0 = planetPositionAt(first, system, first.angle)
-      const p1 = planetPositionAt(first, system, first.angle + first.angularSpeed * dt)
-      expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeGreaterThan(1e-3)
+      if (Math.max(...gaps) - Math.min(...gaps) > 0.02) {
+        sawUneven = true
+      }
+      expect(Math.abs(gaps.reduce((sum, gap) => sum + gap, 0) - Math.PI * 2)).toBeLessThan(1e-6)
     }
+    expect(sawUneven).toBe(true)
+    expect(sawRadialScatter).toBe(true)
+    expect(sawVerticalScatter).toBe(true)
+    // Small systems (5 notes) have no outer second belt.
+    const smallSystem = layout.systems.find(item => item.slug === 'cluster')!
+    expect(smallSystem.rings.some(ring => ring.secondBelt)).toBe(false)
+    expect(layout.localDust.filter(dust => dust.systemSlug === 'cluster').length).toBeGreaterThan(50)
   })
 })

@@ -110,7 +110,10 @@ describe('live orbital motion', () => {
     const omega = orbitAngularSpeed(planet.orbitRadius)
     expect(omega).toBeGreaterThanOrEqual(0.025)
     expect(omega).toBeLessThanOrEqual(0.08)
-    expect(omega).toBeCloseTo(planet.angularSpeed, 6)
+    // Shared belt omega is keyed by the belt centre radius, even when this note
+    // sits slightly inside/outside it due to radial scatter.
+    expect(omega).toBeCloseTo(planet.angularSpeed, 2)
+    expect(omega).toBeGreaterThan(0)
     const dt = 2
     const deltaAngle = omega * dt
     expect(deltaAngle).toBeGreaterThan(0)
@@ -118,7 +121,10 @@ describe('live orbital motion', () => {
     const p1 = planetPositionAt(planet, system, planet.angle + deltaAngle)
     const d0 = Math.hypot(p0.x - system.x, p0.y - system.y, p0.z - system.z)
     const d1 = Math.hypot(p1.x - system.x, p1.y - system.y, p1.z - system.z)
-    expect(Math.abs(d1 - d0)).toBeLessThan(1e-4)
+    // The belt orbit is deliberately slightly elliptical: distance from the sun
+    // breathes only by the eccentricity term, never drifts away.
+    const eccentricityAllowance = (planet.orbitEllipse ?? 0) * planet.orbitRadius * 0.25 + 1e-4
+    expect(Math.abs(d1 - d0)).toBeLessThan(eccentricityAllowance)
     expect(Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)).toBeGreaterThan(1e-3)
     // Hover brake decays angular speed toward the 0.05x floor.
     let brake = 1

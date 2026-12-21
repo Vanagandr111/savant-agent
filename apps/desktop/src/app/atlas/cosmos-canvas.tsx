@@ -1001,6 +1001,64 @@ export function AtlasCosmosCanvas({
         }
         ctx.restore()
       }
+      // Local belt dust: crisp star grains bound to each belt's angular motion,
+      // drawn only when the system is detailed/focused and fading with macro LOD.
+      const localDustFade = clamp(1 - macroLod / 0.55, 0, 1)
+      if (current.localDust.length > 0 && localDustFade > 0.01) {
+        const deltaByRing = new Map<string, number>()
+        for (const planet of current.planets) {
+          if (deltaByRing.has(planet.ringId)) {
+            continue
+          }
+          const currentAngle = orbitAnglesRef.current.get(planet.node.id) ?? planet.angle
+          deltaByRing.set(planet.ringId, currentAngle - (planet.baseAngle ?? planet.angle))
+        }
+        const camDistDust = camera.camDist ?? COSMOS_FOCAL
+        ctx.save()
+        ctx.globalCompositeOperation = 'source-over'
+        for (const system of current.systems) {
+          const isFocused = focusCore === system.slug
+          const detailed = isFocused || (camera.zoom >= 1.6 && !macroLod)
+          if (!detailed) {
+            continue
+          }
+          const sunPoint = proj(system.x, system.y, system.z)
+          if (
+            !isFocused &&
+            (sunPoint.x < -180 || sunPoint.x > w + 180 || sunPoint.y < -180 || sunPoint.y > h + 180)
+          ) {
+            continue
+          }
+          const dim = systemDim(system.slug)
+          const warmColor = system.isMain ? '#efe0b0' : mixHex(system.tint, '#efe0b0', 0.68)
+          const coolColor = system.isMain ? '#cfd9e8' : mixHex(system.tint, '#cfe0f2', 0.45)
+          for (const grain of current.localDust) {
+            if (grain.systemSlug !== system.slug) {
+              continue
+            }
+            const delta = deltaByRing.get(grain.ringId) ?? 0
+            const local = localOrbitPoint(
+              { incl: 0, tiltX: grain.tiltX, tiltZ: grain.tiltZ, ellipse: grain.ellipse },
+              grain.angle + delta,
+              grain.radius,
+              grain.orbitY
+            )
+            const point = proj(system.x + local.x, system.y + local.y, system.z + local.z)
+            if (point.depth > camDistDust - 1.5) {
+              continue
+            }
+            const alpha = grain.alpha * localDustFade * dim * (0.82 + 0.18 * clamp(point.scale, 0, 1.5))
+            if (alpha < 0.02) {
+              continue
+            }
+            ctx.fillStyle = rgba(grain.cool ? coolColor : warmColor, Math.min(0.78, alpha))
+            const size = clamp(grain.size, 1, 2)
+            ctx.fillRect(point.x - size / 2, point.y - size / 2, size, size)
+          }
+        }
+        ctx.restore()
+      }
+
       // Comets: rare 3D gravity-deflected flybys from the outer Oort cloud.
       if (cometsRef.current && !reducedRef.current && qualityRef.current !== 'performance') {
         const masses: GravityMass[] = current.systems.map(system => ({
@@ -1484,7 +1542,8 @@ export function AtlasCosmosCanvas({
               }
             }
             if (Number.isFinite(frontY)) {
-              labelY = Math.min(h - 8, frontY + 11)
+              // Keep the system label above the bottom command dock on close-ups.
+              labelY = Math.min(h - 118, frontY + 11)
             }
             ctx.save()
             ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace'
