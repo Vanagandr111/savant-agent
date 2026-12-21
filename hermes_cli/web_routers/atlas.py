@@ -322,6 +322,19 @@ async def api_atlas_mark_seen(profile: Optional[str] = None):
     return await _run(profile, _work)
 
 
+def _open_atlas_seeded():
+    """Open the vault and, on the first visit of a fresh install, seed the shipped docs."""
+    instance = ops.open_atlas()
+    try:
+        from atlas.seed import ensure_atlas_docs_seeded
+
+        if ensure_atlas_docs_seeded(instance.root):
+            instance = ops.open_atlas()
+    except Exception:
+        _log.exception("Atlas docs auto-seed failed; serving the existing vault")
+    return instance
+
+
 @router.get("/api/atlas/graph")
 async def api_atlas_graph(
     scope: str = "all",
@@ -330,7 +343,7 @@ async def api_atlas_graph(
     profile: Optional[str] = None,
 ):
     def _work():
-        instance = ops.open_atlas()
+        instance = _open_atlas_seeded()
         payload = ops.get_graph(instance, scope=scope, core=core, q=q)
         payload["active_core"] = _active_summary(instance)
         return payload
@@ -341,7 +354,7 @@ async def api_atlas_graph(
 @router.get("/api/atlas/tree")
 async def api_atlas_tree(profile: Optional[str] = None):
     def _work():
-        return ops.get_tree(ops.open_atlas())
+        return ops.get_tree(_open_atlas_seeded())
 
     return await _run(profile, _work)
 

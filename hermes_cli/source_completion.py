@@ -110,6 +110,25 @@ def _acquire_waiting(lock, wait: float) -> bool:
     return True
 
 
+def _seed_atlas_docs(root: Path) -> None:
+    """Populate the Atlas documentation galaxy for the root home and every profile."""
+    from atlas.seed import ensure_atlas_docs_seeded
+    from hermes_constants import get_hermes_home
+
+    home = Path(get_hermes_home())
+    docs = root / "website" / "docs"
+    if not docs.is_dir():
+        return
+    targets = [home / "atlas"]
+    profiles = home / "profiles"
+    if profiles.is_dir():
+        targets.extend(p / "atlas" for p in sorted(profiles.iterdir()) if p.is_dir())
+    for vault_root in targets:
+        result = ensure_atlas_docs_seeded(vault_root, docs_root=docs)
+        if result:
+            print(f"  ✓ Atlas docs seeded: {result.get('notes_written')} notes, cores {result.get('cores')}")
+
+
 def _complete_locked(
     root: Path,
     *,
@@ -152,6 +171,10 @@ def _complete_locked(
 
     step("launchers", lambda: publish_launchers(root))
     step("build", lambda: build_update_products(root, desktop=desktop, after_dependencies=after_dependencies))
+    try:
+        _seed_atlas_docs(root)
+    except Exception as exc:  # seeds are a first-run convenience, never fail an install
+        print(f"  ⚠ Atlas docs seed skipped: {exc}", file=sys.stderr)
     if announce:
         print(announce)
     verdict: list[bool] = []

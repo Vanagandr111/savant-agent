@@ -29,10 +29,18 @@ afterEach(() => {
 
 const target = { commit: '26be29840cd23b595de12b5336d8b1ecbbc9ce94', branch: 'savant-release', version: '1.0.62' }
 
+const seedSavantProvider = (root: string) => {
+  const dir = path.join(root, 'plugins', 'model-providers', 'savant')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'savant_core.py'), 'MAIN_ID = "quasar-v0.2"\n')
+  fs.writeFileSync(path.join(dir, 'plugin.yaml'), 'name: savant\nversion: 0.2.0\n')
+}
+
 test('matching runtime stamp and real git HEAD need no reset', () => {
   const home = tempDir()
   const root = path.join(home, 'hermes-agent')
   fs.mkdirSync(path.join(root, '.git'), { recursive: true })
+  seedSavantProvider(root)
   writeRuntimeStamp(root, target)
   const decision = evaluateRuntimeReconcile({
     root,
@@ -42,6 +50,16 @@ test('matching runtime stamp and real git HEAD need no reset', () => {
   })
   assert.equal(decision.action, 'none')
   assert.equal(readRuntimeStamp(root)?.commit, target.commit)
+})
+
+test('runtime that matches commit but lacks the Quasar provider plugin resets', () => {
+  const home = tempDir()
+  const root = path.join(home, 'hermes-agent')
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true })
+  writeRuntimeStamp(root, target)
+  const decision = evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => target.commit })
+  assert.equal(decision.action, 'reset')
+  assert.equal(decision.reason, 'runtime-provider-missing')
 })
 
 test('missing runtime stamp, head mismatch, branch/version mismatch and reset marker trigger reset', () => {

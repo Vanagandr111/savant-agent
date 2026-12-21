@@ -866,6 +866,32 @@ def _migrate_to_56(results: dict[str, Any], quiet: bool) -> None:
                 "On Free/Go plans pick gpt-6-luna with `hermes moa configure`.")
 
 
+def _migrate_to_58(results: dict[str, Any], quiet: bool) -> None:
+    # 57 -> 58: Savant's old Portal main model id pulsar-v0.2 is replaced by the
+    # bundled Savant provider's single quasar-v0.2 model. Only the retired id is
+    # rewritten; a model the user picked under another provider stays untouched.
+    config = read_raw_config()
+    model = config.get("model")
+    changed = False
+    if isinstance(model, str) and model.strip().lower() == "pulsar-v0.2":
+        config["model"] = {"provider": "savant", "default": "quasar-v0.2"}
+        changed = True
+    elif isinstance(model, dict):
+        current = str(model.get("default") or model.get("name") or model.get("model") or "").strip().lower()
+        if current == "pulsar-v0.2":
+            model["provider"] = "savant"
+            model["default"] = "quasar-v0.2"
+            for legacy_key in ("name", "model"):
+                if isinstance(model.get(legacy_key), str) and model[legacy_key].strip().lower() == "pulsar-v0.2":
+                    model[legacy_key] = "quasar-v0.2"
+            config["model"] = model
+            changed = True
+    if changed:
+        _commit(config, results, quiet,
+                "model.provider=savant, model.default=quasar-v0.2",
+                "  ✓ Model pulsar-v0.2 moved to the Savant provider's quasar-v0.2")
+
+
 def disable_suspicious_mcp_servers(results: dict[str, Any], quiet: bool) -> None:
     """Post-migration: disable exfiltration-shaped MCP stdio entries (hand-edited or from older
     installs). The stanza is preserved for auditability but marked disabled."""
@@ -1054,6 +1080,8 @@ MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], bool], None]], ...] = (
             "  ✓ Subagents now have no iteration cap by default (delegation.max_iterations was the old "
             "default 250, which cut long delegated tasks off mid-work). Set delegation.max_iterations "
             "to a number to restore a cap."))),
+    # 57 → 58: retired Savant portal model id pulsar-v0.2 → savant:quasar-v0.2 (see _migrate_to_58).
+    (58, _migrate_to_58),
 )
 
 #: Steps triggered by a legacy key or identifier (a renamed or retired key, a removed plugin or
@@ -1066,7 +1094,7 @@ MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], bool], None]], ...] = (
 #: v41 is left out too: it rewrites profile SOUL.md on a heading match, an artifact whose
 #: provenance the config stamp says nothing about. v56 is in: a retired model id is dead whoever
 #: wrote it.
-LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 38, 39, 42, 43, 46, 50, 51, 52, 56})
+LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 38, 39, 42, 43, 46, 50, 51, 52, 56, 58})
 
 #: Legacy-key steps that run on every migration pass whatever the stamp says, because a stamp at
 #: or past their version does not prove they ran: unreleased builds of the gateway-runtime branch
