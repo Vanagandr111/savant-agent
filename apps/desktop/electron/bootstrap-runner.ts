@@ -46,6 +46,34 @@ import { hiddenWindowsChildOptions } from './windows-child-options'
 
 const IS_WINDOWS = process.platform === 'win32'
 
+/**
+ * Abort a spawned installer child AND its whole tree.
+ *
+ * `child.kill('SIGTERM')` on Windows only signals the direct child: the
+ * PowerShell/bash wrapper dies while the grandchildren it spawned (install.ps1
+ * stages run git, uv, python) keep running and hold locks on the runtime the
+ * update installer is about to rewrite. `taskkill /T` walks the tree; a missing
+ * pid (child already exited) is not an error — the tree died with the parent.
+ */
+function killChildTree(child: { pid?: number; kill: (signal: NodeJS.Signals) => unknown }): void {
+  if (IS_WINDOWS && child.pid) {
+    try {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore'
+      })
+      return
+    } catch {
+      // fall through to the direct kill below
+    }
+  }
+  try {
+    child.kill('SIGTERM')
+  } catch {
+    void 0
+  }
+}
+
 const STAMP_COMMIT_RE = /^[0-9a-f]{7,40}$/i
 const FALLBACK_COMMIT_RE = /^0{7,40}$/
 const FALLBACK_BRANCH = 'main'
@@ -519,12 +547,7 @@ function spawnPowerShell(scriptPath, args, { emit, stageName, abortSignal, herme
 
     const onAbort = () => {
       killed = true
-
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        void 0
-      }
+      killChildTree(child)
     }
 
     if (abortSignal) {
@@ -614,12 +637,7 @@ function spawnBash(scriptPath, args, { emit, stageName, abortSignal, hermesHome 
 
     const onAbort = () => {
       killed = true
-
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        void 0
-      }
+      killChildTree(child)
     }
 
     if (abortSignal) {
