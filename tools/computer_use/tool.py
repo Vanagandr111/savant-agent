@@ -682,6 +682,10 @@ def _capture_response(cap: CaptureResult, max_elements: int = _DEFAULT_MAX_ELEME
                      "capture's screenshot/analysis still shows the current state. Element indices below are fresh "
                      "and remain the preferred way to act.)")
         extra = {"screen_unchanged": True}
+    elif v.has_image and not _vision_viewing_enabled():
+        # Eyes master switch off: never hand pixels to the main model or aux vision.
+        lines.append("  (image viewing is disabled; screenshot omitted. Element-index actions still work.)")
+        extra = {"vision_disabled": True}
     elif v.has_image:
         # Hand the screenshot to auxiliary.vision (text-only result) when the main model may not consume images
         # natively; returning the multimodal envelope unconditionally tripped HTTP 404/400 at the provider.
@@ -864,6 +868,15 @@ def _shrink_capture_for_vision(raw: bytes, ext: str, max_dim: int = _MAX_VISION_
     except Exception as exc:
         logger.debug("computer_use: vision downscale skipped: %s", exc)
         return raw, None
+
+def _vision_viewing_enabled() -> bool:
+    """False when the profile's eyes master switch (``vision.enabled``) is off."""
+    try:
+        from hermes_cli.vision_config import vision_enabled
+        return vision_enabled()
+    except Exception:
+        return True
+
 
 def _should_route_through_aux_vision() -> bool:
     """True when ``_capture_response`` should hand the PNG to aux vision. Any failure returns False (fail open) so a

@@ -3793,6 +3793,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       brainZonesLabel: string
       nativeTextWarning: string
       eyesFootnote: string
+      visionOffHint: string
       supportsImages: string
       resetDefaults: string
     }

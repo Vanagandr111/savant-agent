@@ -59,6 +59,23 @@ logger = logging.getLogger(__name__)
 _debug = DebugSession("vision_tools", env_var="VISION_TOOLS_DEBUG")
 
 
+def _vision_viewing_enabled() -> bool:
+    """False when the profile's eyes master switch (``vision.enabled``) is off."""
+    try:
+        from hermes_cli.vision_config import vision_enabled
+        return vision_enabled()
+    except Exception:
+        return True
+
+
+def _vision_disabled_result() -> str:
+    return json.dumps({
+        "success": False,
+        "error": "Image viewing is disabled.",
+        "analysis": "Image viewing is disabled.",
+    }, indent=2, ensure_ascii=False)
+
+
 def _cfg_auxiliary(*keys: str, default=None):
     """``auxiliary.<keys...>`` from config.yaml; ``default`` when config is unavailable."""
     try:
@@ -626,11 +643,15 @@ def _native_tool_result_images(provider: str, model: str, cfg: Optional[dict[str
     route accepts images inside tool results. One predicate, so the lane never depends on which
     tool produced the image."""
     from agent.image_routing import decide_image_input_mode
+    if not _vision_viewing_enabled():
+        return False
     return decide_image_input_mode(provider, model, cfg) == "native" and _accepts_tool_result_images(provider, model, cfg)
 
 
 def _should_use_native_vision_fast_path() -> bool:
     """:func:`_native_tool_result_images` for the active main model; any failure → False."""
+    if not _vision_viewing_enabled():
+        return False
     try:
         from agent.auxiliary_client import _read_main_provider, _read_main_model
         from hermes_cli.config import load_config
@@ -950,6 +971,8 @@ async def vision_analyze_tool(
     """Describe an image (URL, local path, data: URL) with the auxiliary vision LLM. ``user_prompt``
     is pre-formatted by the caller. ``system_prompt`` (default: ``auxiliary.vision.system_prompt``
     when set) is sent as a leading system message. Temp images live under $HERMES_HOME/cache/vision/."""
+    if not _vision_viewing_enabled():
+        return _vision_disabled_result()
     async def stage(prompt: str, debug_call_data: dict, temp_paths: list) -> tuple:
         prepared = await _prepare_image(image_url, task_id, region, validate_decode=False)
         temp_paths.append(prepared.path)
@@ -987,6 +1010,10 @@ async def vision_analyze_tool(
     return await _run_analysis("image", image_url, user_prompt, model, stage)
 
 
+from tools.registry import no_cache_check_fn
+
+
+@no_cache_check_fn
 def check_video_requirements() -> bool:
     """True when ``call_llm(task="vision")`` could resolve a client.
 
@@ -997,6 +1024,8 @@ def check_video_requirements() -> bool:
     See #31179.
     """
     from agent.auxiliary_client import aux_probe_mode, resolve_vision_provider_client
+    if not _vision_viewing_enabled():
+        return False
     # No blanket except: a resolver crash must reach the registry, which logs it with a
     # traceback; a swallowed exception reads as "no vision backend configured" (#87950).
     with aux_probe_mode():
@@ -1006,12 +1035,15 @@ def check_video_requirements() -> bool:
         )
 
 
+@no_cache_check_fn
 def check_vision_requirements() -> bool:
     """Image gate (``vision_analyze``): an aux vision client OR the native fast
     path. The handler attaches pixels straight to a vision-capable main model, so a main model on a
     provider the aux resolver does not know (OAuth, local vLLM) must not hide a working tool (#47149).
     ``video_analyze`` keeps the aux-only gate — its handler has no native path.
     """
+    if not _vision_viewing_enabled():
+        return False
     return _should_use_native_vision_fast_path() or check_video_requirements()
 
 
@@ -1191,6 +1223,8 @@ async def _materialize_video(video_url: str, task_id: Optional[str], temp_paths:
 async def video_analyze_tool(
     video_url: str, user_prompt: str, model: str | None = None, task_id: Optional[str] = None) -> str:
     """Analyze a video via multimodal LLM. Returns JSON {success, analysis}."""
+    if not _vision_viewing_enabled():
+        return _vision_disabled_result()
     async def stage(prompt: str, debug_call_data: dict, temp_paths: list) -> tuple:
         temp_video_path = await _materialize_video(video_url, task_id, temp_paths)
         video_size_bytes = temp_video_path.stat().st_size

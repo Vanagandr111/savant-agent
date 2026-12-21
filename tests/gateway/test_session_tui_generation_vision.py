@@ -62,6 +62,17 @@ def test_canonical_generation_and_vision_mode_write_and_validate(tmp_path, monke
     assert saved["agent"]["image_input_mode"] == "native"
     assert saved["auxiliary"]["vision"]["prompt_mode"] == "detailed"
 
+    result = asyncio.run(session_tui_config.config_set(
+        connection, ref, {"key": "vision_mode", "value": "off"}))
+    assert result == {"key": "vision_mode", "value": "off"}
+    saved = yaml.safe_load((home / "config.yaml").read_text())
+    assert saved["vision"]["enabled"] is False
+    assert saved["agent"]["image_input_mode"] == "native"
+
+    asyncio.run(session_tui_config.config_set(connection, ref, {"key": "vision_mode", "value": "native"}))
+    saved = yaml.safe_load((home / "config.yaml").read_text())
+    assert saved["vision"]["enabled"] is True
+
     with pytest.raises(AuthorityRefusal) as exc:
         asyncio.run(session_tui_config.config_set(connection, ref, {"key": "vision_mode", "value": "auto"}))
     assert exc.value.reason == "invalid_params"

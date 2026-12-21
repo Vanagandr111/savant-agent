@@ -172,7 +172,7 @@ export type GatewayEventPayload = {
   reasoning_effort_wire?: string
   /** Brain/Eyes dynamic overrides echoed by session.info. */
   generation?: Record<string, unknown> | null
-  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   service_tier?: string
   fast?: boolean
   approval_mode?: string

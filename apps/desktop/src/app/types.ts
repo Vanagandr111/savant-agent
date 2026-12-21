@@ -173,7 +173,7 @@ export interface ClientSessionState {
   reasoningEffortPending?: boolean
   /** Dynamic generation overrides echoed in session.info (the Brain tab). */
   generation?: GenerationOverrides
-  /** Effective eyes mode echoed in session.info (native | aux_fast | aux_detailed). */
+  /** Effective eyes mode echoed in session.info (native | aux_fast | aux_detailed | off). */
   visionMode?: VisionMode
   serviceTier: string
   fast: boolean

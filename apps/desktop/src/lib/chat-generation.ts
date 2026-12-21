@@ -20,11 +20,11 @@ export const EMPTY_GENERATION: GenerationOverrides = {
   max_tokens: null
 }
 
-export type VisionMode = 'native' | 'aux_fast' | 'aux_detailed'
+export type VisionMode = 'native' | 'aux_fast' | 'aux_detailed' | 'off'
 
 export const DEFAULT_VISION_MODE: VisionMode = 'native'
 
-const VISION_MODES: readonly VisionMode[] = ['native', 'aux_fast', 'aux_detailed']
+const VISION_MODES: readonly VisionMode[] = ['native', 'aux_fast', 'aux_detailed', 'off']
 
 export function isVisionMode(value: unknown): value is VisionMode {
   return typeof value === 'string' && (VISION_MODES as readonly string[]).includes(value)

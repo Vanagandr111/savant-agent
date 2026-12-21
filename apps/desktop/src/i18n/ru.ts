@@ -3647,6 +3647,7 @@ export const ruOverrides = {
       brainZonesLabel: 'Зоны мозга',
       nativeTextWarning: 'Модель текстовая и не поддерживает изображения — сработает текстовый fallback.',
       eyesFootnote: 'Режим также применяется к вложениям и скриншотам Computer Use.',
+      visionOffHint: 'Просмотр изображений полностью отключён: вложения, инструменты и Computer Use не увидят картинки.',
       supportsImages: 'Поддерживает изображения',
       resetDefaults: 'Вернуть стандартные'
     },

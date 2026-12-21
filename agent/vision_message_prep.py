@@ -95,6 +95,15 @@ class VisionMessagePrepMixin:
         if cached:
             return cached
 
+        try:
+            from hermes_cli.vision_config import vision_enabled
+            if not vision_enabled():
+                note = "[Image viewing is disabled for this profile.]"
+                self._anthropic_image_fallback_cache[cache_key] = note
+                return note
+        except Exception:
+            pass
+
         role_label = {"assistant": "assistant", "tool": "tool result"}.get(role, "user")
         analysis_prompt = (
             "Describe everything visible in this image in thorough detail. "
@@ -132,14 +141,19 @@ class VisionMessagePrepMixin:
 
     def _model_supports_vision(self) -> bool:
         """True if the active provider+model reports native vision (config override
-        > models.dev; see ``image_routing._supports_vision_override``)."""
+        > models.dev; see ``image_routing._supports_vision_override``). The eyes
+        master switch forces false so image parts take the text fallback."""
         try:
             from hermes_cli.config import load_config
             from agent.image_routing import _lookup_supports_vision
+            from hermes_cli.vision_config import vision_enabled
+            cfg = load_config()
+            if not vision_enabled(cfg):
+                return False
             provider = (getattr(self, "provider", "") or "").strip()
             model = (getattr(self, "model", "") or "").strip()
             requested_provider = (getattr(self, "requested_provider", "") or "").strip()
-            return _lookup_supports_vision(provider, model, load_config(), requested_provider=requested_provider) is True
+            return _lookup_supports_vision(provider, model, cfg, requested_provider=requested_provider) is True
         except Exception:
             return False
 

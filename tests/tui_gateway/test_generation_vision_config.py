@@ -83,6 +83,20 @@ def test_vision_mode_writes_explicit_image_input_mode_and_prompt_mode(config_hom
     # native does not overwrite the prompt preference
     assert raw["auxiliary"]["vision"]["prompt_mode"] == "detailed"
 
+    answer = _set("vision_mode", "off")
+    assert answer["result"] == {"key": "vision_mode", "value": "off"}
+    raw = _yaml(config_home)
+    assert raw["vision"]["enabled"] is False
+    # Turning eyes off preserves the routing preference for the next on toggle.
+    assert raw["agent"]["image_input_mode"] == "native"
+    assert raw["auxiliary"]["vision"]["prompt_mode"] == "detailed"
+
+    answer = _set("vision_mode", "aux_fast")
+    assert answer["result"] == {"key": "vision_mode", "value": "aux_fast"}
+    raw = _yaml(config_home)
+    assert raw["vision"]["enabled"] is True
+    assert raw["agent"]["image_input_mode"] == "text"
+
     before = config_home.read_text()
     assert _set("vision_mode", "auto")["error"]["code"] == 4002
     assert _set("vision_mode", "")["error"]["code"] == 4002
@@ -103,4 +117,13 @@ def test_legacy_session_info_projects_generation_and_vision_mode(config_home, mo
                                   "presence_penalty": None, "max_tokens": 512}
     assert info["vision_mode"] == "aux_fast"
     from tui_gateway.contracts.common import SessionLiveInfo
+    SessionLiveInfo.model_validate(info)
+
+    config_home.write_text(yaml.safe_dump({
+        "vision": {"enabled": False},
+        "agent": {"image_input_mode": "native"},
+    }))
+    server._cfg_cache = server._cfg_sig = server._cfg_path = None
+    info = server._session_info(None, {"session_key": "k"})
+    assert info["vision_mode"] == "off"
     SessionLiveInfo.model_validate(info)

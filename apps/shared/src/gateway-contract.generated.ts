@@ -549,7 +549,7 @@ export interface SessionLiveInfo {
   service_tier?: string
   fast?: boolean
   generation?: Record<string, unknown>
-  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -3673,7 +3673,7 @@ export interface SessionCwdSetResult {
   service_tier?: string
   fast?: boolean
   generation?: Record<string, unknown>
-  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   yolo?: boolean
   approval_mode?: string
   tools?: Record<string, string[]>
@@ -5121,7 +5121,7 @@ export interface CanonicalSessionInfo {
   service_tier?: string | null
   fast?: boolean | null
   generation?: Record<string, unknown> | null
-  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   title?: string | null
   archived?: boolean | null
   started_at?: number | null

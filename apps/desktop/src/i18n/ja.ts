@@ -3232,6 +3232,7 @@ export const jaOverrides = {
       brainZonesLabel: '脳の領域',
       nativeTextWarning: 'テキスト専用モデルのため画像非対応です — テキストのフォールバックが動作します。',
       eyesFootnote: 'このモードは添付ファイルと Computer Use のスクリーンショットにも適用されます。',
+      visionOffHint: '画像の表示は完全にオフです。添付ファイル、ツール、Computer Use は画像を見ません。',
       supportsImages: '画像対応',
       resetDefaults: '標準に戻す'
     },

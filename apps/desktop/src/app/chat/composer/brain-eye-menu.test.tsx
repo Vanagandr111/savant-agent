@@ -399,6 +399,48 @@ describe('Eyes tab', () => {
     const iris = document.querySelector('[data-slot="eye-iris"]')
     expect(iris?.getAttribute('opacity')).toBe('0.45')
     expect(iris?.getAttribute('filter')).toBeNull()
+    const nativeButton = screen.getByRole('button', { name: 'Нативные' }) as HTMLButtonElement
+    expect(nativeButton.disabled).toBe(true)
+    fireEvent.click(nativeButton)
+    expect(mocks.requestGateway).not.toHaveBeenCalledWith(
+      'config.set',
+      expect.objectContaining({ key: 'vision_mode', value: 'native' })
+    )
+  })
+
+  it('turns eyes off with the master switch and restores the previous mode', async () => {
+    renderMenu()
+    await openMenu()
+    const eyesTab = screen.getByRole('tab', { name: 'Глаза' })
+    fireEvent.mouseDown(eyesTab, { button: 0 })
+    fireEvent.click(eyesTab)
+    await screen.findByText('Режим зрения')
+
+    const power = screen.getByRole('switch', { name: 'Глаза' })
+    expect(power.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(power)
+
+    await waitFor(() =>
+      expect(mocks.requestGateway).toHaveBeenCalledWith('config.set', {
+        key: 'vision_mode',
+        session_id: 'runtime-1',
+        value: 'off'
+      })
+    )
+    await screen.findByText('Просмотр изображений полностью отключён: вложения, инструменты и Computer Use не увидят картинки.')
+    expect(screen.queryByRole('button', { name: 'Нативные' })).toBeNull()
+    expect(screen.queryByText('Режим зрения')).toBeNull()
+    expect(document.querySelector('[data-slot="eye-mode-native"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Глаза' }))
+    await waitFor(() =>
+      expect(mocks.requestGateway).toHaveBeenLastCalledWith('config.set', {
+        key: 'vision_mode',
+        session_id: 'runtime-1',
+        value: 'native'
+      })
+    )
+    expect(await screen.findByText('Режим зрения')).toBeTruthy()
   })
 
   it('does not warn in native mode when the model supports vision', async () => {

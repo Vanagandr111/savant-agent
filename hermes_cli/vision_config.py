@@ -1,20 +1,47 @@
-"""Vision "eyes" mode settings: three explicit modes over the config primitives.
+"""Vision "eyes" mode settings: explicit modes over the config primitives.
 
 ``native`` → ``agent.image_input_mode = "native"``.
 ``aux_fast`` → ``agent.image_input_mode = "text"`` + ``auxiliary.vision.prompt_mode = "fast"``.
 ``aux_detailed`` → ``agent.image_input_mode = "text"`` + ``auxiliary.vision.prompt_mode = "detailed"``.
+``off`` → ``vision.enabled = false`` (global eyes kill switch; keeps the last routing mode).
 
 ``agent.image_input_mode`` is always written explicitly as ``native`` or ``text`` — never left at
 ``auto`` after a mode switch, because in ``auto`` an explicit ``auxiliary.vision`` model overrides
 native routing (``agent/image_routing.py::_explicit_aux_vision_override``).
+
+``vision.enabled`` is the master switch read by every image-viewing lane (routing, vision tools,
+inbound enrichment, Computer Use, MCP images and history replay). It defaults to true.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-VISION_MODES: tuple[str, ...] = ("native", "aux_fast", "aux_detailed")
+VISION_MODES: tuple[str, ...] = ("native", "aux_fast", "aux_detailed", "off")
 PROMPT_MODES: tuple[str, ...] = ("fast", "detailed")
+
+
+def vision_enabled(cfg: dict[str, Any] | None = None) -> bool:
+    """True unless the profile explicitly turned the eyes master switch off.
+
+    Reads the top-level ``vision.enabled`` leaf (default true). A missing or
+    unreadable config is treated as enabled, matching the legacy behaviour.
+    """
+    if cfg is None:
+        try:
+            from hermes_cli.config import load_config_readonly
+            cfg = load_config_readonly()
+        except Exception:
+            return True
+    if not isinstance(cfg, dict):
+        return True
+    vision = cfg.get("vision")
+    raw = vision.get("enabled", True) if isinstance(vision, dict) else True
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int):
+        return raw != 0
+    return str(raw).strip().lower() not in {"0", "false", "off", "no"}
 
 
 def normalize_vision_mode(value: Any) -> str:
@@ -28,18 +55,24 @@ def normalize_vision_mode(value: Any) -> str:
 def vision_mode_updates(mode: str) -> dict[str, str]:
     """Dotted config leaves written for *mode* (already normalized). Never ``auto``."""
     mode = normalize_vision_mode(mode)
+    if mode == "off":
+        return {"vision.enabled": False}
     if mode == "native":
-        return {"agent.image_input_mode": "native"}
+        return {"vision.enabled": True, "agent.image_input_mode": "native"}
     prompt_mode = "fast" if mode == "aux_fast" else "detailed"
-    return {"agent.image_input_mode": "text", "auxiliary.vision.prompt_mode": prompt_mode}
+    return {
+        "vision.enabled": True,
+        "agent.image_input_mode": "text",
+        "auxiliary.vision.prompt_mode": prompt_mode,
+    }
 
 
 def resolve_vision_mode(cfg: dict[str, Any] | None = None) -> str:
     """Compute the current UI mode from config (inverse of :func:`vision_mode_updates`).
 
-    Explicit ``native`` → native. ``text`` → aux_fast / aux_detailed from prompt_mode. ``auto``
-    (a legacy/unconfigured file) reports aux when an explicit auxiliary.vision backend forces the
-    text route in ``auto``, else native.
+    The master switch off → ``off``. Explicit ``native`` → native. ``text`` → aux_fast /
+    aux_detailed from prompt_mode. ``auto`` (a legacy/unconfigured file) reports aux when an
+    explicit auxiliary.vision backend forces the text route in ``auto``, else native.
     """
     if cfg is None:
         try:
@@ -48,6 +81,8 @@ def resolve_vision_mode(cfg: dict[str, Any] | None = None) -> str:
         except Exception:
             cfg = {}
     cfg = cfg if isinstance(cfg, dict) else {}
+    if not vision_enabled(cfg):
+        return "off"
     agent_cfg = cfg.get("agent") if isinstance(cfg.get("agent"), dict) else {}
     auxiliary = cfg.get("auxiliary")
     vision = auxiliary.get("vision") if isinstance(auxiliary, dict) else {}

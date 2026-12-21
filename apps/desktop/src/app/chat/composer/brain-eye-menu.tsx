@@ -20,6 +20,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useI18n } from '@/i18n'
 import {
@@ -190,8 +191,8 @@ function formattedValue(value: number | null, digits: number): string {
 
 /** Side-on eye diagram for the «Глаза» tab; all inks come from theme tokens. */
 function EyesDiagram({ label, mode, textOnly }: { label: string; mode: VisionMode; textOnly: boolean }) {
-  const pupilR = mode === 'native' ? 13 : mode === 'aux_fast' ? 9 : 11
-  const dimIris = mode === 'native' && textOnly
+  const pupilR = mode === 'native' ? 13 : mode === 'aux_fast' ? 9 : mode === 'aux_detailed' ? 11 : 13
+  const dimIris = (mode === 'native' && textOnly) || mode === 'off'
 
   return (
     <svg
@@ -362,7 +363,11 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   const [optimisticVisionMode, setOptimisticVisionMode] = useState<VisionMode | null>(null)
   const [hoveredVisionMode, setHoveredVisionMode] = useState<VisionMode | null>(null)
   const visionMode = optimisticVisionMode ?? storedVisionMode
-  const eyeMode = hoveredVisionMode ?? visionMode
+  const visionEnabled = visionMode !== 'off'
+  const lastActiveVisionModeRef = useRef<VisionMode>(
+    visionMode === 'off' ? DEFAULT_VISION_MODE : visionMode
+  )
+  const eyeMode = visionMode === 'off' ? 'off' : hoveredVisionMode ?? visionMode
 
   const [modelOptions, setModelOptions] = useState<ModelOptionsResult | null>(null)
   const [visionAssignment, setVisionAssignment] = useState({ provider: 'auto', model: '' })
@@ -398,6 +403,12 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
   useEffect(() => {
     setOptimisticVisionMode(null)
   }, [storedVisionMode])
+
+  useEffect(() => {
+    if (visionMode !== 'off') {
+      lastActiveVisionModeRef.current = visionMode
+    }
+  }, [visionMode])
 
   useEffect(
     () => () => {
@@ -576,12 +587,30 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
     commitMaxTokens(parsed)
   }
 
+  const currentModelTextOnly = useMemo(() => {
+    const model = modelOptions?.model || mainModel
+    const providerSlug = modelOptions?.provider || mainProvider
+    const providers = modelOptions?.providers ?? []
+    const row =
+      providers.find(provider => provider.slug === providerSlug) ??
+      providers.find(provider => Object.prototype.hasOwnProperty.call(provider.capabilities ?? {}, model))
+
+    return row?.capabilities?.[model]?.supports_vision === false
+  }, [mainModel, mainProvider, modelOptions])
+
   const handleVisionMode = useCallback(
     async (next: VisionMode) => {
       if (disabled || next === visionMode) {
         return
       }
 
+      if (next === 'native' && currentModelTextOnly) {
+        return
+      }
+
+      if (next !== 'off') {
+        lastActiveVisionModeRef.current = next
+      }
       setOptimisticVisionMode(next)
       setSaveError(false)
 
@@ -592,7 +621,25 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
         setSaveError(true)
       }
     },
-    [disabled, setConfigValue, visionMode]
+    [currentModelTextOnly, disabled, setConfigValue, visionMode]
+  )
+
+  const handleVisionEnabledChange = useCallback(
+    (nextEnabled: boolean) => {
+      if (disabled) {
+        return
+      }
+
+      if (!nextEnabled) {
+        void handleVisionMode('off')
+
+        return
+      }
+
+      const preferred = lastActiveVisionModeRef.current
+      void handleVisionMode(currentModelTextOnly && preferred === 'native' ? 'aux_fast' : preferred)
+    },
+    [currentModelTextOnly, disabled, handleVisionMode]
   )
 
   const applyVisionModel = useCallback(
@@ -709,17 +756,6 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
         .filter(group => group.models.length > 0),
     [modelOptions]
   )
-
-  const currentModelTextOnly = useMemo(() => {
-    const model = modelOptions?.model || mainModel
-    const providerSlug = modelOptions?.provider || mainProvider
-    const providers = modelOptions?.providers ?? []
-    const row =
-      providers.find(provider => provider.slug === providerSlug) ??
-      providers.find(provider => Object.prototype.hasOwnProperty.call(provider.capabilities ?? {}, model))
-
-    return row?.capabilities?.[model]?.supports_vision === false
-  }, [mainModel, mainProvider, modelOptions])
 
   const hint = activeKey
     ? activeKey === 'max_tokens'
@@ -1046,7 +1082,24 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
           </TabsContent>
 
           <TabsContent className="flex flex-col gap-3" value="eyes">
+            <div
+              className="flex items-center justify-between gap-3 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-tertiary) px-2.5 py-2"
+              data-slot="brain-eye-power"
+            >
+              <span className="text-xs font-medium text-foreground">{copy.eyesTab}</span>
+              <Switch
+                aria-label={copy.eyesTab}
+                checked={visionEnabled}
+                data-slot="brain-eye-vision-switch"
+                data-testid="brain-eye-vision-switch"
+                disabled={disabled}
+                onCheckedChange={checked => handleVisionEnabledChange(checked)}
+                size="xs"
+              />
+            </div>
             <EyesDiagram label={copy.eyesTab} mode={eyeMode} textOnly={currentModelTextOnly} />
+            {visionEnabled ? (
+              <>
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">{copy.eyesMode}</span>
               <div
@@ -1071,7 +1124,7 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
                   disabled={disabled}
                   onChange={mode => void handleVisionMode(mode)}
                   options={[
-                    { id: 'native', label: copy.modeNative },
+                    { id: 'native', label: copy.modeNative, disabled: currentModelTextOnly },
                     { id: 'aux_fast', label: copy.modeAuxFast },
                     { id: 'aux_detailed', label: copy.modeAuxDetailed }
                   ]}
@@ -1148,15 +1201,22 @@ export function BrainEyeMenu({ disabled = false }: { disabled?: boolean }) {
               ) : null}
             </div>
 
+            <p className="text-[10px] leading-snug text-muted-foreground" data-slot="brain-eye-eyes-footnote">
+              {copy.eyesFootnote}
+            </p>
+              </>
+            ) : (
+              <p className="text-[11px] leading-snug text-muted-foreground" data-slot="brain-eye-vision-off-hint">
+                {copy.visionOffHint}
+              </p>
+            )}
+
             {saveError ? (
               <p className="text-[11px] text-destructive" data-slot="brain-eye-error" role="alert">
                 {copy.saveError}
               </p>
             ) : null}
 
-            <p className="text-[10px] leading-snug text-muted-foreground" data-slot="brain-eye-eyes-footnote">
-              {copy.eyesFootnote}
-            </p>
           </TabsContent>
         </Tabs>
           <div className="mt-2 flex justify-end border-t border-(--ui-stroke-tertiary) pt-2">

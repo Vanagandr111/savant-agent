@@ -4811,6 +4811,7 @@ export const frOverrides = {
       brainZonesLabel: 'Zones du cerveau',
       nativeTextWarning: 'Le modèle est textuel et ne prend pas en charge les images — un fallback texte sera utilisé.',
       eyesFootnote: 'Le mode s’applique aussi aux pièces jointes et aux captures Computer Use.',
+      visionOffHint: 'L’affichage des images est entièrement désactivé : les pièces jointes, les outils et Computer Use ne voient aucune image.',
       supportsImages: 'Prend en charge les images',
       resetDefaults: 'Rétablir les valeurs par défaut'
     },

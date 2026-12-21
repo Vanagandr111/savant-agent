@@ -974,7 +974,7 @@ export interface SessionRuntimeInfo {
   reasoning_effort_wire?: string
   /** Dynamic generation overrides echoed by session.info (Brain/Eyes popover). */
   generation?: Record<string, unknown> | null
-  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | null
+  vision_mode?: 'native' | 'aux_fast' | 'aux_detailed' | 'off' | null
   running?: boolean
   service_tier?: string
   skills?: Record<string, string[]> | string[]

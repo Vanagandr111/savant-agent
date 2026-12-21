@@ -4656,6 +4656,7 @@ export const en: Translations = {
       brainZonesLabel: 'Brain zones',
       nativeTextWarning: 'This model is text-only and does not support images — a text fallback will run.',
       eyesFootnote: 'The mode also applies to attachments and Computer Use screenshots.',
+      visionOffHint: 'Image viewing is fully off: attachments, tools and Computer Use cannot see images.',
       supportsImages: 'Supports images',
       resetDefaults: 'Restore defaults'
     },

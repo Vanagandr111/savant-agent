@@ -1231,6 +1231,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "voice": VOICE_DEFAULTS,
     # Native images (vision_analyze, browser screenshots, replayed user images) are re-sent on every later call.
     "vision": {
+        # Master eyes switch. false = no image viewing anywhere (attachments, tools, CU, MCP).
+        "enabled": True,
         # Byte budget for one embedded image (clamped 64 KiB..4 MiB). Raise it for dense phone
         # screenshots of tables the model calls "unreadable" at 256 KB.
         "embed_target_bytes": 256 * 1024,
