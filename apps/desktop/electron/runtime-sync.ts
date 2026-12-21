@@ -68,6 +68,18 @@ export function readRuntimeHead(root: string, gitBinary = 'git'): string | null 
   }
 }
 
+/** The bundled Savant provider plugin must be present and expose the Quasar v0.2 model. */
+export function runtimeHasCurrentSavantProvider(root: string): boolean {
+  try {
+    const dir = path.join(root, 'plugins', 'model-providers', 'savant')
+    const core = fs.readFileSync(path.join(dir, 'savant_core.py'), 'utf8')
+    const yaml = fs.readFileSync(path.join(dir, 'plugin.yaml'), 'utf8')
+    return /quasar-v0\.2/.test(core) && /version:\s*0\.2\.0/.test(yaml)
+  } catch {
+    return false
+  }
+}
+
 /** Compare the packaged frontend stamp with the installed runtime (marker, stamp and real git HEAD). */
 export function evaluateRuntimeReconcile(options: {
   root: string
@@ -124,6 +136,9 @@ export function evaluateRuntimeReconcile(options: {
   }
   if (actualCommit.toLowerCase() !== targetCommit.toLowerCase()) {
     return { action: 'reset', reason: 'runtime-head-mismatch', actualCommit, recordedCommit }
+  }
+  if (!runtimeHasCurrentSavantProvider(options.root)) {
+    return { action: 'reset', reason: 'runtime-provider-missing', actualCommit, recordedCommit }
   }
 
   return { action: 'none', reason: 'match', actualCommit, recordedCommit }

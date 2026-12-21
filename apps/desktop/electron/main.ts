@@ -1344,25 +1344,38 @@ if (isPrimaryInstance) {
 // ACTIVE_HERMES_ROOT — the canonical mutable Savant install. Same path
 // install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
 // up with identical layouts and can share one install.
+function isSavantCheckout(root: string): boolean {
+  if (!fs.existsSync(root)) {
+    return false
+  }
+  if (fs.existsSync(path.join(root, 'apps', 'desktop', 'product-identity.cjs'))) {
+    return true
+  }
+  try {
+    return /savant-agent/.test(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8'))
+  } catch {
+    return false
+  }
+}
+
 function activeSavantRoot(home) {
   const canonical = path.join(home, 'hermes-agent')
   const own = path.join(home, 'savant-agent')
 
-  try {
-    const config = fs.readFileSync(path.join(canonical, '.git', 'config'), 'utf8')
-
-    // A checkout cloned from anything but the Savant repository belongs to
-    // another product (upstream Hermes, a developer clone). Its CLI lacks the
-    // commands this app calls, so keep it untouched and use our own directory.
-    // Local/mirror clones may carry a filesystem URL instead of the GitHub URL;
-    // the Savant-only product identity file is the reliable second marker.
-    if (/savant-agent/.test(config) || fs.existsSync(path.join(canonical, 'apps', 'desktop', 'product-identity.cjs'))) {
-      return canonical
-    }
-    return own
-  } catch {
-    return canonical
+  // A checkout cloned from anything but the Savant repository belongs to
+  // another product (upstream Hermes, a developer clone). Its CLI lacks the
+  // commands this app calls, so keep it untouched and use our own directory.
+  // Local/mirror clones may carry a filesystem URL instead of the GitHub URL;
+  // the Savant-only product identity file is the reliable second marker.
+  if (fs.existsSync(canonical)) {
+    return isSavantCheckout(canonical) ? canonical : own
   }
+  // Older installs may live under home/savant-agent. Follow that directory when
+  // it is the only checkout present instead of reporting the runtime missing.
+  if (fs.existsSync(own)) {
+    return own
+  }
+  return canonical
 }
 
 const ACTIVE_HERMES_ROOT = activeSavantRoot(HERMES_HOME)
@@ -4686,6 +4699,7 @@ function writeBootstrapMarker(payload) {
   }
   clearRuntimeResetMarker(HERMES_HOME)
   neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
+  neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog, userPluginsDir: path.join(HERMES_HOME, 'plugins') })
   // Old backend processes are gone once bootstrap completes: sweep any old
   // runtime tree that had to be renamed aside during the reset.
   cleanupStaleRuntimeDirs(HERMES_HOME, rememberLog)
@@ -5013,11 +5027,10 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
       platform: process.platform,
       log: rememberLog
     })
-    if (
-      reconciled.action === 'reset' ||
-      (reconciled.action === 'bootstrap' &&
-        (reconciled.reason.includes('marker') || reconciled.reason === 'runtime-incomplete-target'))
-    ) {
+    if (reconciled.action !== 'none') {
+      // Any reconciled state (reset, missing runtime, reset marker, resume of
+      // an interrupted target or a missing Savant provider) must bootstrap the
+      // pinned checkout and must NOT fall through to an old published launcher.
       runtimeReconcilePending = true
       updateBootProgress({
         error: null,
@@ -5026,8 +5039,9 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
         progress: 10,
         running: true
       })
-    } else if (reconciled.action === 'none') {
+    } else {
       neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
+      neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog, userPluginsDir: path.join(HERMES_HOME, 'plugins') })
     }
   }
 
