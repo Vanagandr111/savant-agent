@@ -172,30 +172,19 @@ export function removeRuntimeDirectory(
   options: { log?: (line: string) => void; attempts?: number } = {}
 ): { removed: boolean; leftover?: string } {
   const log = options.log ?? (() => undefined)
-  const attempts = options.attempts ?? 5
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
-      if (!fs.existsSync(root)) {
-        log(`[runtime] removed old runtime at ${root}`)
-        return { removed: true }
-      }
-    } catch (error) {
-      log(`[runtime] runtime remove attempt ${attempt} failed: ${String(error)}`)
-    }
-    sleepSync(250 * attempt)
+  if (removeTreeWithRetry(root, options.attempts ?? 5, log)) {
+    log(`[runtime] removed old runtime at ${root}`)
+    return { removed: true }
   }
 
   const leftover = `${root}.stale-${Date.now()}`
   try {
     fs.renameSync(root, leftover)
     log(`[runtime] runtime locked; moved aside to ${leftover}`)
-    try {
-      fs.rmSync(leftover, { recursive: true, force: true, maxRetries: 2, retryDelay: 200 })
-    } catch {
-      // Best-effort cleanup; bootstrap can proceed because the canonical path is free.
+    if (removeTreeWithRetry(leftover, 3, log)) {
+      return { removed: true }
     }
-    return { removed: true, leftover: fs.existsSync(leftover) ? leftover : undefined }
+    return { removed: true, leftover }
   } catch (error) {
     log(`[runtime] runtime rename aside failed: ${String(error)}`)
     return { removed: false, leftover: root }
@@ -228,6 +217,38 @@ export function clearRuntimeResetMarker(hermesHome: string): void {
   }
 }
 
+function removeTreeWithRetry(target: string, attempts = 8, log: (line: string) => void = () => undefined): boolean {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true, maxRetries: 2, retryDelay: 200 })
+      if (!fs.existsSync(target)) {
+        return true
+      }
+    } catch (error) {
+      if (attempt === attempts) {
+        log(`[runtime] remove failed after ${attempts} attempts for ${target}: ${String(error)}`)
+      }
+    }
+    sleepSync(400 * Math.min(attempt, 4))
+  }
+  if (!fs.existsSync(target)) {
+    return true
+  }
+  // Last chance for trees whose handles were released slowly: PowerShell's
+  // Remove-Item clears read-only bits and handles spaces; run hidden.
+  try {
+    const script = `Remove-Item -LiteralPath '${target.replace(/'/g, "''")}' -Recurse -Force -ErrorAction SilentlyContinue`
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-EncodedCommand', powershellEncoded(script)], {
+      stdio: 'ignore',
+      timeout: 60000,
+      windowsHide: true
+    })
+  } catch {
+    // Fall through to the exists check.
+  }
+  return !fs.existsSync(target)
+}
+
 /** Best-effort removal of runtime trees a previous launch renamed aside while locked. */
 export function cleanupStaleRuntimeDirs(hermesHome: string, log: (line: string) => void = () => undefined): void {
   const parent = path.dirname(defaultRuntimeRoot(hermesHome))
@@ -237,12 +258,11 @@ export function cleanupStaleRuntimeDirs(hermesHome: string, log: (line: string) 
       if (!name.startsWith(prefix)) {
         continue
       }
-      try {
-        fs.rmSync(path.join(parent, name), { recursive: true, force: true, maxRetries: 2, retryDelay: 200 })
+      if (removeTreeWithRetry(path.join(parent, name), 8, log)) {
         log(`[runtime] removed stale runtime tree ${name}`)
-      } catch (error) {
+      } else {
         // Still held by a scanner or dying process; retry on the next launch.
-        log(`[runtime] stale runtime tree ${name} still locked: ${String(error)}`)
+        log(`[runtime] stale runtime tree ${name} still locked`)
       }
     }
   } catch {

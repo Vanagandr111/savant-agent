@@ -1354,7 +1354,12 @@ function activeSavantRoot(home) {
     // A checkout cloned from anything but the Savant repository belongs to
     // another product (upstream Hermes, a developer clone). Its CLI lacks the
     // commands this app calls, so keep it untouched and use our own directory.
-    return /savant-agent/.test(config) ? canonical : own
+    // Local/mirror clones may carry a filesystem URL instead of the GitHub URL;
+    // the Savant-only product identity file is the reliable second marker.
+    if (/savant-agent/.test(config) || fs.existsSync(path.join(canonical, 'apps', 'desktop', 'product-identity.cjs'))) {
+      return canonical
+    }
+    return own
   } catch {
     return canonical
   }
