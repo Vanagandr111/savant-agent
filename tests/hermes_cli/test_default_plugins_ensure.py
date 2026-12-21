@@ -494,6 +494,64 @@ def test_fast_settled_hit_invalidates_when_live_cache_file_changes(tmp_path, mon
     assert (home / "plugins" / "langfuse").is_dir()
 
 
+def test_live_catalog_owed_needs_pending_or_an_unproven_default_set():
+    """The one predicate behind every ensure branch (see default_plugins.live_catalog_owed)."""
+    from hermes_cli import default_plugins as dp
+
+    orig_unreachable, orig_entries = dp._live_catalog_unreachable, dp.default_entries
+    try:
+        # Reachable catalog → never owed, whatever is pending.
+        dp._live_catalog_unreachable = lambda: False
+        assert dp.live_catalog_owed(["x"]) is False
+
+        # Unreachable + pending installs → owed (the real offline case).
+        dp._live_catalog_unreachable = lambda: True
+        assert dp.live_catalog_owed(["hermes-security"]) is True
+
+        # Unreachable + nothing pending + in-tree proves the default set → settled.
+        # Savant's feed answers 404; the checkout carries the catalog. This is the
+        # Aorus loop: exit=2 owed:['live catalog'] on every start.
+        dp.default_entries = lambda: [_entry("hermes-security")]
+        assert dp.live_catalog_owed([]) is False
+
+        # Unreachable + nothing pending + NO default set provable → still owed.
+        dp.default_entries = lambda: []
+        assert dp.live_catalog_owed([]) is True
+
+        # A raising default_entries must degrade to "owed", never crash the boot.
+        def _boom():
+            raise RuntimeError("catalog parse failed")
+        dp.default_entries = _boom
+        assert dp.live_catalog_owed([]) is True
+    finally:
+        dp._live_catalog_unreachable, dp.default_entries = orig_unreachable, orig_entries
+
+
+def test_ensure_live_404_with_everything_recorded_settles(tmp_path, monkeypatch, capsys):
+    """The Aorus regression: the feed 404s, nothing is pending, the checkout proves the
+    defaults → ensure must answer exit 0, not loop exit=2 owed:['live catalog']."""
+    entries = [_entry("hermes-security")]
+    live = [{"entries": [_entry_dict("hermes-security")]}]
+    home = _setup_env(tmp_path, monkeypatch, entries, live)
+    monkeypatch.setattr(lcm_migrate, "_install_into", _fake_install_into([]))
+
+    # Online pass installs and records the default.
+    assert default_plugins.main(["ensure", "--json"]) == 0
+    assert _parse_single_json_line(capsys.readouterr().out)["state"] == "installed"
+    assert "hermes-security" in default_plugins._recorded(home)
+
+    # The state the buggy build left behind: settled marker unlinked by an owed
+    # pass, live feed gone (404), nothing pending.
+    default_plugins._state(home, "settled").unlink(missing_ok=True)
+    live[0] = None
+
+    code = default_plugins.main(["ensure", "--json"])
+    payload = _parse_single_json_line(capsys.readouterr().out)
+    assert code == 0, payload
+    assert payload["owed"] == []
+    assert payload["state"] in ("nothing-pending", "installed")
+
+
 def test_ensure_offline_fails_open_without_attempting_installs(tmp_path, monkeypatch, capsys):
     """An unreachable live catalog means every git/uv install would time out too: owed at once."""
     entries = [_entry("hermes-security"), _entry("langfuse")]

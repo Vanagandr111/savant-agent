@@ -1304,6 +1304,28 @@ def _pool_entry_is_explicit(entry: Any) -> bool:
     return bool(source) and (source in _EXPLICIT_POOL_SOURCES or source.startswith("manual:"))
 
 
+def _provider_owned_keyless_config(normalized: str) -> bool:
+    """A provider plugin that owns its credential seam counts as explicitly configured.
+
+    Keyless model-provider plugins (``plugins/model-providers/<name>``) declare
+    ``resolve_api_key_secret()`` returning their own ``(token, source)`` pair
+    instead of reading env/auth/pool — their real credential lives with the
+    target provider they route to. The runtime already honours that contract
+    (``_resolve_api_key_secret`` in this file, ``runtime_provider.py``), but the
+    picker's credential gates did not: they asked only for env/auth/pool rows,
+    so a loaded keyless provider vanished from ``/api/model/options`` and the
+    Desktop model picker showed nothing while the model itself worked. One
+    predicate here covers both gates (``_lap_canonical_rows`` and
+    ``_filter_explicit_provider_rows``), for the RPC and the REST entry alike.
+    """
+    try:
+        profile = _credential_profile(normalized)
+        return profile is not None and profile.resolve_api_key_secret() is not None
+    except Exception as exc:  # best-effort: a broken plugin must not fail the picker
+        logger.debug("provider-owned credential check failed for %s: %s", normalized, exc)
+        return False
+
+
 def _keyless_provider_has_explicit_config(normalized: str) -> bool:
     """Vertex / Bedrock count as explicit when Hermes-scoped routing config is present.
 
@@ -1327,7 +1349,7 @@ def _keyless_provider_has_explicit_config(normalized: str) -> bool:
 _EXPLICIT_CONFIG_CHECKS: tuple[tuple[Callable[[str], bool], bool], ...] = (
     (_active_provider_is, True), (_config_selects_provider, True),
     (_explicit_env_credentials_present, False), (_explicit_pool_entry_present, True),
-    (_keyless_provider_has_explicit_config, True))
+    (_keyless_provider_has_explicit_config, True), (_provider_owned_keyless_config, True))
 
 
 def is_provider_explicitly_configured(provider_id: str) -> bool:
