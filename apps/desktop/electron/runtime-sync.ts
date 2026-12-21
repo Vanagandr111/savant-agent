@@ -143,7 +143,7 @@ export function killSavantRuntimeProcesses(
   const psRoot = savantRoot.replace(/'/g, "''")
   const script = [
     `$root = '${psRoot}'.TrimEnd('\\') + '\\'`,
-    "Get-Process -Name python,pythonw,hermes -ErrorAction SilentlyContinue | Where-Object {",
+    "Get-Process -ErrorAction SilentlyContinue | Where-Object {",
     '  try { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } catch { $false }',
     '} | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }'
   ].join('\n')
@@ -240,8 +240,9 @@ export function cleanupStaleRuntimeDirs(hermesHome: string, log: (line: string) 
       try {
         fs.rmSync(path.join(parent, name), { recursive: true, force: true, maxRetries: 2, retryDelay: 200 })
         log(`[runtime] removed stale runtime tree ${name}`)
-      } catch {
+      } catch (error) {
         // Still held by a scanner or dying process; retry on the next launch.
+        log(`[runtime] stale runtime tree ${name} still locked: ${String(error)}`)
       }
     }
   } catch {
