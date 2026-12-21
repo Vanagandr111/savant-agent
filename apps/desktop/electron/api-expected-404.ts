@@ -23,6 +23,14 @@ export function isExpectedApiNotFound(error: unknown): error is ExpectedApiNotFo
 }
 
 const HERMES_API_EXPECTED_404 = '__hermesExpected404__'
+const HERMES_API_EXPECTED_SILENT = '__hermesExpectedError__'
+
+// Expected backend timeouts during startup/restart are retried by callers;
+// returning this sentinel keeps Electron from printing a scary handler stack.
+export function isExpectedBackendTimeout(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /^Timed out connecting to Savant backend after \d+ms$/.test(message)
+}
 
 // True when `value` is a handler-resolved expected-404 sentinel, not real
 // response data. Kept narrow: a plain object whose ONLY key is the sentinel and
@@ -36,8 +44,8 @@ function isExpectedNotFoundSentinel(value: unknown): value is Record<string, str
 
   return (
     keys.length === 1 &&
-    keys[0] === HERMES_API_EXPECTED_404 &&
-    typeof (value as any)[HERMES_API_EXPECTED_404] === 'string'
+    (keys[0] === HERMES_API_EXPECTED_404 || keys[0] === HERMES_API_EXPECTED_SILENT) &&
+    typeof (value as Record<string, unknown>)[keys[0] as string] === 'string'
   )
 }
 
@@ -45,10 +53,15 @@ function isExpectedNotFoundSentinel(value: unknown): value is Record<string, str
 // renderer expects; anything else passes through untouched.
 function unwrapExpectedNotFound(value: unknown): unknown {
   if (isExpectedNotFoundSentinel(value)) {
-    throw new Error(value[HERMES_API_EXPECTED_404])
+    throw new Error(value[HERMES_API_EXPECTED_404] ?? value[HERMES_API_EXPECTED_SILENT] ?? '')
   }
 
   return value
 }
 
-export { HERMES_API_EXPECTED_404, isExpectedNotFoundSentinel, unwrapExpectedNotFound }
+export {
+  HERMES_API_EXPECTED_404,
+  HERMES_API_EXPECTED_SILENT,
+  isExpectedNotFoundSentinel,
+  unwrapExpectedNotFound
+}

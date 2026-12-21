@@ -977,15 +977,18 @@ async function runBootstrap(opts) {
   })
 
   try {
+    // Pin the packaged commit even over an existing checkout: runtime
+    // reconciliation wipes mismatched trees before bootstrap, and a repair run
+    // must land on the release branch/commit the app was built from.
     const existingCheckout = hasExistingGitCheckout(activeRoot)
-    const pinCommit = !existingCheckout
+    const pinCommit = Boolean(installStamp && isPinnedCommit(installStamp.commit))
 
     if (existingCheckout && installStamp && installStamp.commit) {
       emit({
         type: 'log',
         line:
-          `[bootstrap] existing checkout detected at ${activeRoot}; ` +
-          `not pinning to packaged install stamp ${installStamp.commit.slice(0, 12)}`
+          `[bootstrap] existing checkout at ${activeRoot}; pinning to packaged install stamp ` +
+          `${installStamp.commit.slice(0, 12)} (${installStamp.branch || 'branch'})`
       })
     }
 
