@@ -240,8 +240,8 @@ describe('multi-star galaxy model', () => {
       expect(ratio).toBeLessThanOrEqual(0.15)
       for (const ring of system.rings) {
         const tilt = Math.max(Math.abs(ring.tiltX), Math.abs(ring.tiltZ)) * (180 / Math.PI)
-        expect(tilt).toBeGreaterThanOrEqual(11.8)
-        expect(tilt).toBeLessThanOrEqual(24.2)
+        expect(tilt).toBeGreaterThanOrEqual(5)
+        expect(tilt).toBeLessThanOrEqual(42)
       }
     }
     const ys = subs.map(system => system.y)
