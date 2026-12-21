@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 # Total startup deadline a client waits for a cold daemon. A fresh runtime after
 # an update bootstraps its plugins/skills and can legitimately take longer than
-# a minute on Windows; a 120 s deadline rides out that cold start without
+# a minute on Windows; a 150 s deadline rides out that cold start without
 # turning it into a spurious "gateway ensure timed out" boot error.
-DEFAULT_ENSURE_TIMEOUT = 120.0
+DEFAULT_ENSURE_TIMEOUT = 150.0
 
 
 @dataclass(frozen=True)
