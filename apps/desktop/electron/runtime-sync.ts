@@ -249,6 +249,16 @@ export function cleanupStaleRuntimeDirs(hermesHome: string, log: (line: string) 
   }
 }
 
+function hasStaleRuntimeDirs(hermesHome: string): boolean {
+  try {
+    const parent = path.dirname(defaultRuntimeRoot(hermesHome))
+    const prefix = `${path.basename(defaultRuntimeRoot(hermesHome))}.stale-`
+    return fs.readdirSync(parent).some(name => name.startsWith(prefix))
+  } catch {
+    return false
+  }
+}
+
 /** Run at Electron startup before any backend is resolved. */
 export function reconcileRuntimeWithInstallStamp(options: {
   root: string
@@ -259,7 +269,6 @@ export function reconcileRuntimeWithInstallStamp(options: {
   log?: (line: string) => void
 }): RuntimeReconcileDecision & { resetPerformed: boolean; leftover?: string } {
   const log = options.log ?? (() => undefined)
-  cleanupStaleRuntimeDirs(options.hermesHome, log)
   const decision = evaluateRuntimeReconcile({
     root: options.root,
     hermesHome: options.hermesHome,
@@ -268,15 +277,18 @@ export function reconcileRuntimeWithInstallStamp(options: {
   })
   log(`[runtime] reconcile ${decision.action}: ${decision.reason} (target ${options.target.commit?.slice(0, 12) ?? 'none'})`)
 
-  if (decision.action === 'none') {
-    return { ...decision, resetPerformed: false }
+  const staleDirs = hasStaleRuntimeDirs(options.hermesHome)
+  // A previous reset can leave Python processes (PM/runtime servers) holding
+  // the renamed-aside tree, which then blocks removing it. Stop Savant-owned
+  // backend processes BEFORE sweeping stale trees, and before installing.
+  if (decision.action !== 'none' || staleDirs) {
+    killSavantRuntimeProcesses(options.hermesHome, { platform: options.platform, log })
+    sleepSync(500)
+    cleanupStaleRuntimeDirs(options.hermesHome, log)
   }
 
-  // Even a bootstrap with a reset marker may race a leftover backend holding
-  // locks/ports, so stop Savant-owned Python processes before installing.
-  if (decision.action === 'reset' || decision.reason.includes('marker')) {
-    killSavantRuntimeProcesses(options.hermesHome, { platform: options.platform, log })
-    sleepSync(400)
+  if (decision.action === 'none') {
+    return { ...decision, resetPerformed: false }
   }
   if (decision.action === 'bootstrap') {
     return { ...decision, resetPerformed: false }

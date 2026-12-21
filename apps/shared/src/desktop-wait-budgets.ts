@@ -24,7 +24,7 @@ export const BACKEND_BOOT_WAIT_TIMEOUT_MS = 360_000
  * installer stage that reports no progress for this long counts as a stall and fails the wait
  * instead of letting the boot screen sit forever. Every installer progress event re-arms it.
  */
-export const BACKEND_BOOT_STALL_TIMEOUT_MS = 300_000
+export const BACKEND_BOOT_STALL_TIMEOUT_MS = 900_000
 
 /**
  * Hard ceiling for the whole boot wait, pauses included. Mirrors the main-process

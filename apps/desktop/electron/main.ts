@@ -5249,7 +5249,23 @@ async function ensureRuntime(
       running: true
     })
 
-    const bootstrapResult = await runBootstrap({
+    // Installer stages can be silent for minutes (maintenance/network work)
+    // while still healthy. Keep the renderer's boot-wait stall guard re-armed
+    // with the current phase until the runner actually settles.
+    const bootstrapHeartbeat = setInterval(() => {
+      try {
+        updateBootProgress({
+          error: null,
+          running: true,
+          message: runtimeReconcilePending ? 'Обновление ядра Savant…' : bootProgressState.message || 'Installing Savant'
+        })
+      } catch {
+        void 0
+      }
+    }, 30_000)
+    let bootstrapResult
+    try {
+      bootstrapResult = await runBootstrap({
       installStamp: backend.installStamp,
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
@@ -5282,6 +5298,9 @@ async function ensureRuntime(
       writeMarker: writeBootstrapMarker,
       gitBinary: resolveGitBinary()
     })
+    } finally {
+      clearInterval(bootstrapHeartbeat)
+    }
 
     bootstrapAbortController = null
 
