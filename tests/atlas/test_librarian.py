@@ -325,3 +325,58 @@ def test_ingest_from_raw_and_slash_ingest_lint(tmp_path, monkeypatch):
     assert "Atlas ingest:" in text
     lint_text = slash.run_atlas_command("lint demo", hermes_home=home, vault=vault)
     assert "Atlas lint:" in lint_text and "demo:" in lint_text
+
+
+def _substantive_messages() -> list[dict]:
+    return [
+        {"role": "user", "content": "How does the quasar parser work?"},
+        {"role": "assistant", "content": "It tokenizes quasar input."},
+        {"role": "user", "content": "Why did we choose it?"},
+        {"role": "assistant", "content": "Because it is deterministic."},
+        {"role": "user", "content": "Any traps?"},
+        {"role": "assistant", "content": "Large files time out unless chunked."},
+    ]
+
+
+def test_ingest_falls_back_to_a_general_core_outside_a_project(tmp_path, monkeypatch):
+    """A session with no project core still writes: cards land in ``cores/general``."""
+    vault, home = _make_vault(tmp_path)
+    monkeypatch.setattr(
+        librarian, "get_librarian_config",
+        lambda hermes_home=None: dict(librarian.DEFAULT_LIBRARIAN_CONFIG))
+    aux, _ = _aux_returning(_cards())
+    result = librarian.run_ingest(
+        messages=_substantive_messages(), hermes_home=home, vault=vault,
+        aux_call=aux, respect_threshold=True)
+    assert result["ok"], result
+    assert result["core"] == "general"
+    assert (vault.root / "cores" / "general" / "INDEX.md").is_file()
+    notes = [i for i in vault.index.all_note_meta()
+             if i["core"] == "general" and "/wiki/" in i["path"]]
+    assert len(notes) == 3, notes
+
+
+def test_ingest_logs_a_core_resolution_failure_when_the_fallback_is_off(tmp_path, monkeypatch):
+    """A refused ingest must leave a journal line instead of failing silently."""
+    vault, home = _make_vault(tmp_path)
+    config = dict(librarian.DEFAULT_LIBRARIAN_CONFIG)
+    config["core_fallback"] = ""
+    monkeypatch.setattr(librarian, "get_librarian_config", lambda hermes_home=None: config)
+    result = librarian.run_ingest(
+        messages=[{"role": "user", "content": "hi"}], hermes_home=home, vault=vault)
+    assert result["ok"] is False, result
+    log = (vault.root / "_core" / "LOG.md").read_text(encoding="utf-8")
+    assert "librarian_ingest_error" in log, log
+
+
+def test_ingest_logs_a_too_short_noop(tmp_path, monkeypatch):
+    vault, home = _make_vault(tmp_path)
+    monkeypatch.setattr(
+        librarian, "get_librarian_config",
+        lambda hermes_home=None: dict(librarian.DEFAULT_LIBRARIAN_CONFIG))
+    result = librarian.run_ingest(
+        core="demo", messages=[{"role": "user", "content": "ok"}],
+        hermes_home=home, vault=vault, respect_threshold=True)
+    assert result["status"] == "noop", result
+    log = (vault.root / "cores" / "demo" / "LOG.md").read_text(encoding="utf-8")
+    assert "reason=too_short" in log, log

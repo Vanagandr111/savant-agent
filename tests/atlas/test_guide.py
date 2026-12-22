@@ -264,3 +264,23 @@ def test_guide_delegates_heavy_task_without_blocking(tmp_path, monkeypatch):
     assert submitted[0]["profile"] == "default"
     assert result["delegated"][0]["job_id"] == "job-123"
     assert "#job-123" in result["answer"]
+
+
+def test_guide_aux_timeout_follows_the_librarian_config(tmp_path, monkeypatch):
+    """The guide must not hardcode its own budget: one knob (``aux_timeout_seconds``) for the task."""
+    from atlas import librarian
+
+    vault = _vault(tmp_path)
+    seen: dict = {}
+
+    def fake_aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        seen.update(kwargs)
+        return json.dumps({"answer": "ok"})
+
+    monkeypatch.setattr(guide, "call_aux_model", fake_aux)
+    monkeypatch.setattr(
+        librarian, "get_librarian_config",
+        lambda hermes_home=None: dict(librarian.DEFAULT_LIBRARIAN_CONFIG))
+    result = guide.guide_answer(vault, "Что такое Omega protocol?")
+    assert result["ok"] is True, result
+    assert seen.get("timeout") == 120.0, seen

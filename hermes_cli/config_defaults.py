@@ -738,6 +738,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "oversized_notes": 60,
             "unused_auto_days": 7,
             "raw_max_bytes": 64000,
+            # Where an ingest lands when the session has no project core; "" refuses it (logged).
+            "core_fallback": "general",
         },
     },
     # Auxiliary model config — provider/model per side task. provider "auto" = auto-detect;

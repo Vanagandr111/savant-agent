@@ -456,10 +456,13 @@ def guide_answer(
         ensure_ascii=False,
     )
     try:
+        from atlas.librarian import aux_timeout
+
+        budget = aux_timeout()
         if aux_call is None:
-            raw = call_aux_model(system_prompt, user_prompt, max_tokens=1800, timeout=90.0)
+            raw = call_aux_model(system_prompt, user_prompt, max_tokens=1800, timeout=budget)
         else:
-            raw = aux_call(system_prompt, user_prompt, max_tokens=1800, timeout=90.0)
+            raw = aux_call(system_prompt, user_prompt, max_tokens=1800, timeout=budget)
     except Exception as exc:
         raise GuideError(f"ИИ-гид не смог получить ответ модели: {exc}") from exc
     parsed = _parse_json(raw)

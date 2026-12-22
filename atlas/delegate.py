@@ -54,6 +54,13 @@ def diff_snapshots(
     return {"added": added, "updated": updated, "deleted": deleted}
 
 
+def _aux_timeout() -> float:
+    """The shared atlas aux budget (``atlas.librarian.aux_timeout_seconds``)."""
+    from atlas.librarian import aux_timeout
+
+    return aux_timeout()
+
+
 def _handle_tool(name: str, args: dict[str, Any]) -> str:
     from tools import atlas_tool
 
@@ -64,6 +71,7 @@ def _handle_tool(name: str, args: dict[str, Any]) -> str:
         "atlas_links": atlas_tool._handle_links,
         "atlas_core_digest": atlas_tool._handle_core_digest,
         "atlas_upsert_note": atlas_tool._handle_upsert,
+        "atlas_delete_note": atlas_tool._handle_delete,
         "atlas_file_back": atlas_tool._handle_file_back,
     }
     handler = dispatch.get(name)
@@ -98,6 +106,8 @@ def run_guide_delegate(
         "atlas_links ({path}), atlas_core_digest ({core, limit?}) — one compact batch call with every "
         "note's metadata, headings, summary and link counts; prefer it for core-wide audits instead of "
         "reading files one by one, atlas_upsert_note ({core, category, slug, title, body, tags?, links?}), "
+        "atlas_delete_note ({path, confirmed: true, expected_version?}) for stale or duplicated notes "
+        "(moves them to trash, never unlinks), "
         "atlas_file_back ({title, content, core?, category?, links?, tags?}). "
         "Respond with strict JSON only: either {\"tool\": \"atlas_name\", \"args\": {...}} for one "
         "tool call, or {\"final\": \"concise Russian report of what was done and found\"} when done. "
@@ -112,7 +122,7 @@ def run_guide_delegate(
             ensure_ascii=False,
         )
         raw = guide.call_aux_model(
-            system_prompt, user_prompt, max_tokens=1400, timeout=90.0
+            system_prompt, user_prompt, max_tokens=1400, timeout=_aux_timeout()
         )
         parsed = guide._parse_json(raw)
         if not isinstance(parsed, dict):
