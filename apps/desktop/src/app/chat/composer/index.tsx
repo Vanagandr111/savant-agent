@@ -1535,6 +1535,14 @@ export function ChatBar({
             setupGuide={setupGuide}
             statusSessionId={statusSessionId}
           />
+          <CommandSuggestionBar
+            busyInputMode={busyInputMode}
+            hidden={inputDisabled || (Boolean(trigger) && !argStageEmpty)}
+            onRunCommand={runSuggestionCommand}
+            readDraft={readSuggestionDraft}
+            sessionId={statusSessionId}
+            writeDraft={writeSuggestionDraft}
+          />
           {/* Session-scoped status stack (todos, subagents, background tasks,
               queue). An in-flow dock child: the dock is bottom-anchored, so it
               grows upward over the thread and the dock's own measurement covers
@@ -1560,14 +1568,6 @@ export function ChatBar({
               sessionId={statusSessionId}
             />
           </SessionStatusDrawer>
-          <CommandSuggestionBar
-            busyInputMode={busyInputMode}
-            hidden={inputDisabled || (Boolean(trigger) && !argStageEmpty)}
-            onRunCommand={runSuggestionCommand}
-            readDraft={readSuggestionDraft}
-            sessionId={statusSessionId}
-            writeDraft={writeSuggestionDraft}
-          />
           <ComposerPrimitive.Root
             className={cn(
               'group/composer relative w-full overflow-visible rounded-2xl',
