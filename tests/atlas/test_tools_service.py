@@ -15,6 +15,7 @@ ATLAS_TOOLS = (
     "atlas_links",
     "atlas_core_digest",
     "atlas_upsert_note",
+    "atlas_delete_note",
     "atlas_file_back",
     "atlas_generate_architecture",
 )

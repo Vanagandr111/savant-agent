@@ -73,6 +73,15 @@ def _handle_upsert(args: dict[str, Any], **kw: Any) -> str:
     return _json(result)
 
 
+def _handle_delete(args: dict[str, Any], **kw: Any) -> str:
+    result = service.delete_note(
+        path=str(args.get("path") or ""),
+        confirmed=bool(args.get("confirmed", False)),
+        expected_version=str(args.get("expected_version") or ""),
+    )
+    return _json(result)
+
+
 def _handle_file_back(args: dict[str, Any], **kw: Any) -> str:
     result = service.atlas_file_back(
         title=str(args.get("title") or ""),
@@ -243,6 +252,43 @@ registry.register(
         },
     },
     handler=_handle_upsert,
+    requires_env=[],
+)
+
+registry.register(
+    name="atlas_delete_note",
+    toolset="atlas",
+    schema={
+        "name": "atlas_delete_note",
+        "description": (
+            "Move one Atlas note to trash (restorable, never a hard unlink). Use it on your own "
+            "initiative for stale, wrong or duplicated notes: read the note first, then delete it "
+            "by vault-relative path. System files INDEX.md, LOG.md and SCHEMA.md are refused."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Vault-relative note path (from atlas_search or atlas_read).",
+                },
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "Must be true: the delete is intentional (default false).",
+                },
+                "expected_version": {
+                    "type": "string",
+                    "description": (
+                        "Optional CAS token from atlas_read; when empty the note's current "
+                        "version is used, so a note edited meanwhile is refused."
+                    ),
+                },
+            },
+            "required": ["path", "confirmed"],
+            "additionalProperties": False,
+        },
+    },
+    handler=_handle_delete,
     requires_env=[],
 )
 
