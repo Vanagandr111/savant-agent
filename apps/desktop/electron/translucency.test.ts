@@ -516,7 +516,7 @@ describe('windowOpacityOptions', () => {
   })
 })
 
-// Linux gets the same 29% Clear default macOS does (`defaultTranslucencyValues`
+// Linux gets the same default macOS does (`defaultTranslucencyValues`
 // only distinguishes Windows), and `translucencySupportedOn` keeps the Settings
 // row away on the strength of Electron documenting `setOpacity` as a no-op
 // there. On Linux it is not a no-op on either backend: the X11 window carries
@@ -632,20 +632,24 @@ describe('what an update actually changes natively', () => {
   })
 })
 
-/** Fresh profiles share the sidebar treatment, with native frost per platform. */
+/** Fresh profiles land fully opaque; the tint/fade levers are opt-in. */
 describe('the defaults a fresh profile lands on', () => {
   const mac = (appearance: 'dark' | 'light') => defaultTranslucencyValues(appearance, false)
   const win = (appearance: 'dark' | 'light') => defaultTranslucencyValues(appearance, true)
 
-  it('ships glass on, not a lever resting at zero', () => {
+  it('ships opaque, not a tint resting at 29', () => {
     for (const values of [mac('light'), mac('dark'), win('light'), win('dark')]) {
-      expect(values.intensity).toBeGreaterThan(0)
-      expect(glassActive({ ...values, mode: 'glass' })).toBe(true)
+      expect(values.intensity).toBe(0)
+      expect(values.fade).toBe(0)
+      // mode may say 'glass', but glass needs intensity > 0 to paint anything.
+      expect(glassActive({ ...values, mode: 'glass' })).toBe(false)
+      expect(windowOpacityFor({ ...values, mode: 'clear' })).toBe(1)
     }
 
     for (const appearance of ['light', 'dark'] as const) {
       expect(defaultTranslucencyState(appearance, true, false).mode).toBe('glass')
       expect(defaultTranslucencyState(appearance, true, true).mode).toBe('glass')
+      expect(defaultTranslucencyState(appearance, true, false).intensity).toBe(0)
     }
   })
 

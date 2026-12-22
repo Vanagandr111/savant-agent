@@ -1,9 +1,10 @@
 import { useStore } from '@nanostores/react'
+import { atom } from 'nanostores'
 import { useMemo } from 'react'
 
 import { $workspaceIsPage } from '@/app/routes'
 import { findGroupOfPane } from '@/components/pane-shell/tree/model'
-import { $layoutTree, noteActiveTreeGroup, revealTreePane } from '@/components/pane-shell/tree/store'
+import { $layoutTree, closeTabPane, noteActiveTreeGroup, revealTreePane } from '@/components/pane-shell/tree/store'
 import type { SessionInfo } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { $activeConnectionId } from '@/store/connections'
@@ -11,6 +12,7 @@ import {
   $activeGatewayProfile,
   $newChatConnectionId,
   $newChatProfile,
+  $freshSessionRequest,
   $newChatRoute,
   type AgentProfileRoute,
   normalizeProfileKey,
@@ -23,11 +25,12 @@ import {
   $messagingSessions,
   $selectedStoredSessionId,
   $sessions,
-  $unlistedSessionOwnerRows
+  $unlistedSessionOwnerRows,
+  setUnlistedSessionOwnerRows
 } from '@/store/session'
 import { TILE_PANE_PREFIX } from '@/store/session-focus'
 import { $removedSessionIds } from '@/store/session-removal'
-import { $sessionTiles, type SessionTile } from '@/store/session-states'
+import { $sessionTiles, discardSessionTile, type SessionTile } from '@/store/session-states'
 
 import { sessionRowKey } from './simplified-session-identity'
 
@@ -35,6 +38,15 @@ import { sessionRowKey } from './simplified-session-identity'
  *  ids never start with this prefix, and nothing sends it to a backend: the row
  *  only focuses the main pane and vanishes when its first send mints a session. */
 export const NEW_SESSION_DRAFT_ID = '__hermes-new-session-draft__'
+
+/** Unsent draft rows the user hid from the sidebar; a fresh New chat request
+ *  clears the main draft's entry so a new draft paints again. Stub entries are
+ *  keyed like sidebar rows (owner-qualified), so twins can be hidden separately. */
+export const $hiddenProvisionalIds = atom<ReadonlySet<string>>(new Set())
+
+function provisionalRowKey(row: Pick<SessionInfo, 'connection_id' | 'id' | 'profile'>): string {
+  return row.id === NEW_SESSION_DRAFT_ID ? NEW_SESSION_DRAFT_ID : sessionRowKey(row)
+}
 
 interface DraftOwner {
   connectionId: string | null
@@ -46,6 +58,7 @@ interface ProvisionalChatInput {
   mainDraft: DraftOwner | null
   realIds: ReadonlySet<string>
   removed: ReadonlySet<string>
+  hidden: ReadonlySet<string>
   stubs: readonly SessionInfo[]
   tiles: readonly SessionTile[]
   /** The localized "Untitled chat" copy for this shell. */
@@ -80,7 +93,7 @@ export function collectProvisionalChats(input: ProvisionalChatInput): SessionInf
   const openTileIds = new Set(input.tiles.map(tile => tile.storedSessionId))
   const now = Date.now() / 1000
 
-  if (input.mainDraft) {
+  if (input.mainDraft && !input.hidden.has(NEW_SESSION_DRAFT_ID)) {
     rows.push({
       connection_id: input.mainDraft.connectionId || undefined,
       ended_at: null,
@@ -107,7 +120,12 @@ export function collectProvisionalChats(input: ProvisionalChatInput): SessionInf
       continue
     }
 
-    if (input.removed.has(stub.id) || input.removed.has(sessionRowKey(stub))) {
+    if (
+      input.removed.has(stub.id) ||
+      input.removed.has(sessionRowKey(stub)) ||
+      input.hidden.has(stub.id) ||
+      input.hidden.has(sessionRowKey(stub))
+    ) {
       continue
     }
 
@@ -150,6 +168,7 @@ export function mainDraftOwner(): DraftOwner | null {
 /** Live store snapshot for non-React callers and tests. */
 export function collectCurrentProvisionalChats(untitledLabel: string): SessionInfo[] {
   return collectProvisionalChats({
+    hidden: $hiddenProvisionalIds.get(),
     mainDraft: mainDraftOwner(),
     realIds: new Set(
       [...$sessions.get(), ...$cronSessions.get(), ...$messagingSessions.get()].map(row => row.id)
@@ -193,6 +212,7 @@ export function useProvisionalChats(): SessionInfo[] {
   const cron = useStore($cronSessions)
   const messaging = useStore($messagingSessions)
   const removed = useStore($removedSessionIds)
+  const hidden = useStore($hiddenProvisionalIds)
   const freshDraftReady = useStore($freshDraftReady)
   const selectedStoredSessionId = useStore($selectedStoredSessionId)
   const activeSessionId = useStore($activeSessionId)
@@ -205,6 +225,7 @@ export function useProvisionalChats(): SessionInfo[] {
       freshDraftReady && !selectedStoredSessionId && !activeSessionId && !workspaceIsPage ? draftOwner : null
 
     return collectProvisionalChats({
+      hidden,
       mainDraft,
       realIds: new Set([...sessions, ...cron, ...messaging].map(row => row.id)),
       removed,
@@ -217,6 +238,7 @@ export function useProvisionalChats(): SessionInfo[] {
     cron,
     draftOwner,
     freshDraftReady,
+    hidden,
     messaging,
     removed,
     selectedStoredSessionId,
@@ -252,3 +274,49 @@ export function openProvisionalChat(id: string): void {
     noteActiveTreeGroup(group.id)
   }
 }
+
+/** Hide a provisional row from the sidebar without touching any stored chat.
+ *  For a draft tab, the tab itself stays open; for the main fresh draft, the
+ *  row returns on the next explicit New chat request. */
+export function hideProvisionalChat(row: SessionInfo): void {
+  const key = provisionalRowKey(row)
+  const current = $hiddenProvisionalIds.get()
+
+  if (!current.has(key)) {
+    $hiddenProvisionalIds.set(new Set([...current, key]))
+  }
+}
+
+/** Destructive cleanup for an unsent provisional row. A draft tab is closed
+ *  and discarded (no history exists to lose); the sessionless main draft is
+ *  only hidden from the sidebar. */
+export function discardProvisionalChat(row: SessionInfo): void {
+  if (row.id === NEW_SESSION_DRAFT_ID) {
+    hideProvisionalChat(row)
+    return
+  }
+
+  closeTabPane(`${TILE_PANE_PREFIX}${row.id}`)
+  discardSessionTile(row.id)
+  setUnlistedSessionOwnerRows(prev => prev.filter(stub => stub.id !== row.id))
+
+  const key = provisionalRowKey(row)
+  const hidden = $hiddenProvisionalIds.get()
+
+  if (hidden.has(key)) {
+    const next = new Set(hidden)
+    next.delete(key)
+    $hiddenProvisionalIds.set(next)
+  }
+}
+
+// A deliberate New chat brings the main fresh draft back even if its row was hidden.
+$freshSessionRequest.listen(() => {
+  const hidden = $hiddenProvisionalIds.get()
+
+  if (hidden.has(NEW_SESSION_DRAFT_ID)) {
+    const next = new Set(hidden)
+    next.delete(NEW_SESSION_DRAFT_ID)
+    $hiddenProvisionalIds.set(next)
+  }
+})

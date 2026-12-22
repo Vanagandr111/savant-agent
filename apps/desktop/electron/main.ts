@@ -141,6 +141,11 @@ import {
   waitForStagedResourceUpdate
 } from './savant-resource-update'
 import { savantUpdateAvailability } from './updater/savant-feed'
+import {
+  cancelBootstrapForUpdate,
+  createUpdatePromptGate,
+  probePreBootstrapUpdate
+} from './update-prompt-gate'
 import { openUpdateProgressWindow, type UpdateProgressWindow } from './savant-update-window'
 import { CHALLENGE_PARTITION } from './challenge-window'
 import { registerChallengeWindowIpc } from './challenge-window-ipc'
@@ -1548,9 +1553,21 @@ nativeTheme.themeSource = readPersistedThemeSource()
 // macOS + Windows only, gated at the value itself (see nativeOpacityFor).
 const TRANSLUCENCY_CONFIG_PATH = path.join(app.getPath('userData'), 'translucency.json')
 
+/** The tint this build shipped before transparency went to 0 by default. */
+const LEGACY_DEFAULT_TRANSLUCENCY_INTENSITY = 29
+
 function readPersistedTranslucency() {
   try {
-    return normalizeTranslucency(JSON.parse(fs.readFileSync(TRANSLUCENCY_CONFIG_PATH, 'utf8')), GLASS_SUPPORTED)
+    const state = normalizeTranslucency(JSON.parse(fs.readFileSync(TRANSLUCENCY_CONFIG_PATH, 'utf8')), GLASS_SUPPORTED)
+    // Heal the old shipped default: builds before transparency went to 0 wrote
+    // their 29% tint into this file on EVERY load, so an untouched profile
+    // carries it and cannot be told apart from a deliberate pick of the same
+    // number. Transparency now defaults to off — 29 with fade 0 (the old
+    // default pair) resolves back to the new default instead.
+    if (state.intensity === LEGACY_DEFAULT_TRANSLUCENCY_INTENSITY && state.fade === 0) {
+      return defaultTranslucencyState(nativeTheme.shouldUseDarkColors ? 'dark' : 'light', GLASS_SUPPORTED, IS_WINDOWS)
+    }
+    return state
   } catch {
     // Nothing persisted yet — a first launch. Glass ships on, so the FIRST
     // window has to be created with the glass backing already: a window born
@@ -2025,7 +2042,16 @@ let backendStartFailure = null
 let remoteReauthFailure = null
 // Active first-launch install, so the renderer's Cancel button (and app quit)
 // can abort the in-flight install.sh/ps1 instead of leaving it running.
-let bootstrapAbortController = null
+let bootstrapAbortController: AbortController | null = null
+// Single owner of "may the update dialog appear right now?": the9-step bootstrap
+// screen and the startup auto-updater share one UI layer, so without this gate
+// the updater's 20s timer drops its modal over an in-flight install.ps1 (see
+// update-prompt-gate.ts for the rules and their unit tests).
+const updatePromptGate = createUpdatePromptGate()
+// Settles when the in-flight bootstrap exits; the updater awaits it before
+// spawning an installer so no install.ps1/git/uv tree survives under the swap.
+let bootstrapSettlePromise: Promise<void> | null = null
+let bootstrapSettleResolve: (() => void) | null = null
 // Explicit "the user asked for a repair" flag. Repair used to signal intent by
 // deleting the bootstrap marker, which stranded healthy installs whose only
 // problem was a transient backend error (#72166). Intent now lives here, so
@@ -5031,6 +5057,50 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
       // Any reconciled state (reset, missing runtime, reset marker, resume of
       // an interrupted target or a missing Savant provider) must bootstrap the
       // pinned checkout and must NOT fall through to an old published launcher.
+      //
+      // Before that bootstrap starts, offer a NEWER release first: cloning the
+      // pinned commit and downloading python deps for a version the feed
+      // already replaces is pure waste (this is the «Доступна версия 1.0.64»
+      // modal that used to land ON TOP of the running Repository step). The
+      // probe is bounded (3.5s) and silent offline — no feed, no dialog, the
+      //9-step install simply proceeds.
+      if (updatePromptGate.shouldPrompt()) {
+        const preOffer = await probePreBootstrapUpdate({
+          feedUrl: savantUpdateFeedUrl(),
+          current: app.getVersion()
+        })
+        if (preOffer && updatePromptGate.shouldPrompt()) {
+          updatePromptGate.notePromptShown()
+          const choice = await dialog.showMessageBox({
+            type: 'info',
+            buttons: ['Установить', 'Продолжить настройку'],
+            defaultId: 1,
+            cancelId: 1,
+            title: 'Доступно обновление Savant',
+            message: `Доступна версия ${preOffer.version}`,
+            detail:
+              `У вас ${app.getVersion()}. «Установить» применит обновление сейчас — ` +
+              'настройка не запустится. «Продолжить настройку» сначала соберёт текущую версию.'
+          })
+          if (choice.response === 0) {
+            rememberLog(
+              `[savant] pre-bootstrap update ${app.getVersion()} -> ${preOffer.version} accepted; skipping the9-step setup`
+            )
+            try {
+              await installUpdateAndQuit(preOffer)
+              // The installer quits this app within seconds; hold the boot flow
+              // so install.ps1 can never race it. If the process is somehow
+              // still alive after that, fall through to the bootstrap below —
+              // a live installer would already have failed to take the swap.
+              await new Promise(resolve => setTimeout(resolve, 15_000))
+            } catch (error) {
+              rememberLog(
+                `[savant] pre-bootstrap update failed: ${error instanceof Error ? error.message : String(error)}; falling back to the setup`
+              )
+            }
+          }
+        }
+      }
       runtimeReconcilePending = true
       updateBootProgress({
         error: null,
@@ -5257,6 +5327,13 @@ async function ensureRuntime(
 
     localBackendLifecycle.assertCanStart()
     bootstrapAbortController = new AbortController()
+    // From here the9-step setup owns the screen: the update gate closes until
+    // the settle promise below resolves, and the updater's cancel path awaits
+    // the same promise before spawning an installer.
+    updatePromptGate.beginBootstrap()
+    bootstrapSettlePromise = new Promise<void>(resolve => {
+      bootstrapSettleResolve = resolve
+    })
 
     // The repair request has been honoured by reaching the installer; clear it
     // so a later boot isn't forced through bootstrap again.
@@ -5323,6 +5400,13 @@ async function ensureRuntime(
     })
     } finally {
       clearInterval(bootstrapHeartbeat)
+      // Release the update gate and wake any updater waiting to install: the
+      // bootstrap settled (success, failure or cancel) either way, and leaving
+      // the gate closed here would silence update offers for the whole session.
+      updatePromptGate.endBootstrap()
+      bootstrapSettleResolve?.()
+      bootstrapSettleResolve = null
+      bootstrapSettlePromise = null
     }
 
     bootstrapAbortController = null
@@ -18639,16 +18723,62 @@ function rememberStampMismatch(): void {
 
 // One choice per launch: «Установить» or «Отложить». Nothing installs itself, and a postponed
 // update is offered again on the next start — the receipt below records attempts for the log
-// only, it never suppresses the question.
-let savantUpdatePrompted = false
+// only, it never suppresses the question. That per-session latch now lives in
+// updatePromptGate (notePromptShown) — the single owner of the dialog state.
+
+/**
+ * Apply an accepted update: resource swap first, NSIS installer as the fallback,
+ * then quit. Shared by the startup offer, the pre-bootstrap offer and the IPC
+ * install so every path gets the same progress window and swap-first order.
+ */
+async function installUpdateAndQuit(info: {
+  version?: string
+  url?: string
+  current?: string
+}): Promise<void> {
+  const version = info.version || 'update'
+  if (!info.url) throw new Error('no url')
+  const progress = openUpdateProgressWindow()
+  let handedOff = false
+  try {
+    try {
+      progress.show('Скачивание пакета обновления…', 0)
+      if (await savantApplyResourceUpdate(version, progress)) return
+    } catch (error) {
+      rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    progress.show('Скачивание установщика…', 0)
+    const file = await savantDownloadUpdate(info.url, version, progress)
+    rememberLog(`[savant] install ${info.current || app.getVersion()} -> ${version}; installing quietly`)
+    progress.show('Установка…')
+    handedOff = true
+    spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+    setTimeout(() => {
+      progress.close()
+      app.quit()
+    }, 500)
+  } finally {
+    if (!handedOff) progress.close()
+  }
+}
 
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
+  // The9-step setup owns the screen: never drop an update modal on top of it.
+  // The gate re-checks after every await, so a check that started while idle
+  // but resolves after the bootstrap began is dropped too.
+  if (!updatePromptGate.shouldPrompt()) {
+    rememberLog('[savant] update offer skipped: bootstrap owns the screen')
+    return
+  }
   rememberStampMismatch()
   const info = await savantCheckUpdate()
   if (!info.available || !info.url || !info.version) return
-  if (savantUpdatePrompted) return
-  savantUpdatePrompted = true
+  if (!updatePromptGate.shouldPrompt()) {
+    rememberLog('[savant] update offer dropped: bootstrap started during the check')
+    return
+  }
+  updatePromptGate.notePromptShown()
   // An update this app already handed off must not be offered a second time.
   if (await readLiveUpdateMarker(HERMES_HOME)) return
 
@@ -18683,45 +18813,35 @@ async function savantAutoUpdate(): Promise<void> {
     JSON.stringify({ at: now, version: info.version, attempts: attempts + 1 })
   )
 
-  // One modal window carries every phase of the install. Nothing about an
-  // update may run invisibly: a silent swap is indistinguishable from a hang,
-  // and the user cannot tell whether to wait or force-quit.
-  const progress = openUpdateProgressWindow()
-  let handedOff = false
-  try {
-    try {
-      progress.show('Скачивание пакета обновления…', 0)
-      if (await savantApplyResourceUpdate(info.version, progress)) return
-    } catch (error) {
-      rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
-    }
+  // The dialog can outlive its own check: while it was open a (re)pair or a
+  // reconcile may have started a bootstrap. Abort it and WAIT for the real
+  // settle before any installer touches the files — a live install.ps1/git/uv
+  // tree would otherwise keep locks on the runtime the swap needs.
+  const cancelled = await cancelBootstrapForUpdate({
+    abort: () => bootstrapAbortController?.abort(),
+    settle: bootstrapSettlePromise,
+    log: rememberLog
+  })
+  if (!cancelled) return
 
-    // No package on the feed (a release older than this updater) — fall back to
-    // the quiet installer, which is still automatic.
-    try {
-      progress.show('Скачивание установщика…', 0)
-      const file = await savantDownloadUpdate(info.url, info.version, progress)
-      rememberLog(`[savant] auto-update ${info.current} -> ${info.version}; installing quietly`)
-      progress.show('Установка…')
-      handedOff = true
-      spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
-      // The installer needs this process gone before it rewrites the files;
-      // quitting late let it race a live install and the relaunch never happened.
-      setTimeout(() => {
-        progress.close()
-        app.quit()
-      }, 500)
-    } catch (error) {
-      rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  } finally {
-    if (!handedOff) progress.close()
+  try {
+    await installUpdateAndQuit(info)
+  } catch (error) {
+    rememberLog(`[savant] auto-update failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
 ipcMain.handle('savant:update-check', async () => savantCheckUpdate())
 ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; version?: string } = {}) => {
   if (!payload?.url) return { ok: false, error: 'no url' }
+  // Same contract as the dialog path: never spawn an installer over a live
+  // bootstrap child tree (install.ps1/git/uv would keep the runtime locked).
+  const cancelled = await cancelBootstrapForUpdate({
+    abort: () => bootstrapAbortController?.abort(),
+    settle: bootstrapSettlePromise,
+    log: rememberLog
+  })
+  if (!cancelled) return { ok: false, error: 'bootstrap busy; retry after setup finishes' }
   const progress = openUpdateProgressWindow()
   let handedOff = false
   try {

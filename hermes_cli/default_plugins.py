@@ -65,6 +65,30 @@ def _live_catalog_unreachable() -> bool:
     return not (fetch_live_catalog() or {}).get("entries") or live_fetch_recently_failed()
 
 
+def live_catalog_owed(pending) -> bool:
+    """Whether an UNREACHABLE live catalog still withholds a settled verdict.
+
+    Savant ships its plugin catalog inside the checkout and publishes no live
+    mirror (the feed answers 404), so an unreachable live fetch is the normal
+    state here, not unfinished work — the install path already logs exactly
+    that instead of marking owed. The live read is only owed while the default
+    set itself cannot be proven from the checkout: no pending installs left and
+    the in-tree catalog resolves a default set means every home already has
+    what this machine can give it, and the boot must not re-run the install
+    tail forever (that loop is what the desktop showed as the installer
+    starting over).
+    """
+    if not _live_catalog_unreachable():
+        return False
+    if pending:
+        return True
+    try:
+        entries = default_entries()
+    except Exception:
+        entries = False
+    return not entries
+
+
 def _runs_here(entry) -> bool:
     from hermes_cli.plugins_cmd import PluginOperationError
     from hermes_cli.plugins_cmd_catalog import refuse_incompatible_catalog_entry

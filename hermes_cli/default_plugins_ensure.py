@@ -162,9 +162,11 @@ def _ensure_child_work(run_id: str, home: Optional[Path], *, say: Callable[[str]
         unreadable_homes = [str(h) for h, policy in policies.items() if policy == "unreadable"]
         entries = _dp.default_entries() if allowed_homes else []
         pending = _dp._pending_names(allowed_homes, entries)
-        if allowed_homes and _dp._live_catalog_unreachable():
+        if allowed_homes and _dp.live_catalog_owed(pending):
             # Offline: the live catalog read just failed, so every git/uv install would fail too,
             # each after its own network timeout. Fail open at once; the next start retries.
+            # (When nothing is pending and the in-tree catalog proves the default set — the
+            # normal state for Savant, whose feed 404s — this is not owed: see live_catalog_owed.)
             _dp._state(root, "settled").unlink(missing_ok=True)
             _note_failure(root, _dp._BACKOFF)
             if pending:
@@ -264,7 +266,7 @@ def _check_ensure_fast_path(
         if _dp._is_settled_for(root, entries) and _dp._all_recorded(allowed_homes, entries):
             return ENSURE_EXIT_OK, _ensure_payload("nothing-pending", [], [], [], t0)
         return None
-    if allowed_homes and _dp._live_catalog_unreachable():
+    if allowed_homes and _dp.live_catalog_owed(pending_before):
         _dp._state(root, "settled").unlink(missing_ok=True)
         return ENSURE_EXIT_OWED, _ensure_payload("owed", [], [], ["live catalog"], t0)
     if _dp._all_recorded(allowed_homes, entries):
@@ -333,7 +335,7 @@ def _record_settled_only(
             still_pending = _dp._pending_names(allowed, entries)
             if still_pending:
                 return "needs_install", still_pending
-            if allowed and _dp._live_catalog_unreachable():
+            if allowed and _dp.live_catalog_owed(still_pending):
                 owed.append("live catalog")
             for home in allowed:
                 failed_home = _record_settled_home(home, entries)

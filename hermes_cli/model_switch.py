@@ -1789,42 +1789,46 @@ def _build_switch_result(st: _Switch) -> ModelSwitchResult:
         model_info=model_info, is_global=st.is_global, alias_endpoint_applied=st.alias_endpoint_applied)
 
 
-def _prioritize_configured_custom_catalog(st: "_Switch") -> None:
-    """Normalise the provider a model pick carries, before PATH A resolves it.
+def normalize_picked_provider(
+    explicit_provider: str, model_name: str,
+    user_providers: Optional[dict] = None, custom_providers: Optional[list] = None,
+) -> str:
+    """The provider a (provider, model) pick really belongs to.
 
     The picker's catalog can attach a slug that only APPEARS to serve the model: a provider
     whose portal URL points at our own panel lists the panel's models, while its credential is
     not a usable inference token, so the switch later dies with ``model_resolution_failed``
     even though a configured custom provider declares the exact model. When one does, that
     provider owns the route; a registry slug keeps the pick only when its own catalog really
-    carries the model. ``auto`` means "no explicit choice" (PATH B), and a bare ``custom``
-    resolves to the declaring provider instead of the first custom entry.
+    carries the model. ``auto`` means "no explicit choice", and a bare ``custom`` resolves to
+    the declaring provider instead of the first custom entry.
+
+    Shared by the ``/model`` switch (:func:`_prioritize_configured_custom_catalog`) and the
+    session launch path (``gateway.session_policy._with_entry_pick``), which froze the picked
+    slug verbatim and then failed the first turn on the unusable credential.
     """
-    explicit = st.explicit_provider.strip().lower()
+    picked = str(explicit_provider or "")
+    explicit = picked.strip().lower()
     if not explicit:
-        return  # PATH B already matches the configured catalog (step d.5)
+        return picked  # PATH B already matches the configured catalog (step d.5)
     if explicit == "auto":
-        st.explicit_provider = ""
-        return
+        return ""
     if explicit == "moa":
-        return  # a MoA preset name may coincide with nothing here; never hijack it
-    model = (st.new_model or "").strip()
+        return picked  # a MoA preset name may coincide with nothing here: never hijack it
+    model = str(model_name or "").strip()
     if not model:
-        return
-    matches = _configured_provider_matches(model, st.user_providers, st.custom_providers)
+        return picked
+    matches = _configured_provider_matches(model, user_providers, custom_providers)
     if not matches:
-        return  # nobody configured declares it: the explicit choice stays untouched
+        return picked  # nobody configured declares it: the explicit choice stays untouched
     by_lower = {str(slug).lower(): str(slug) for slug in matches}
     owner = next((slug for slug in matches if str(slug).startswith("custom:")), None)
     if explicit == "custom":
-        if owner:
-            st.explicit_provider = owner
-        return
+        return owner or picked
     if explicit in by_lower:
-        st.explicit_provider = by_lower[explicit]  # canonical spelling from config
-        return
+        return by_lower[explicit]  # canonical spelling from config
     if owner is None:
-        return
+        return picked
     # The explicit provider does not declare this model in config: keep it only when its
     # own registry catalog carries the model, otherwise the pick came from a mislabelled
     # catalog row and the declaring custom provider must win.
@@ -1835,8 +1839,16 @@ def _prioritize_configured_custom_catalog(st: "_Switch") -> None:
     if model.lower() not in own_catalog:
         logger.debug(
             "Model switch: provider %r does not list '%s' in its own catalog; routing to %s",
-            st.explicit_provider, model, owner)
-        st.explicit_provider = owner
+            picked, model, owner)
+        return owner
+    return picked
+
+
+def _prioritize_configured_custom_catalog(st: "_Switch") -> None:
+    """Normalise the provider a model pick carries, before PATH A resolves it (see
+    :func:`normalize_picked_provider` for the rule)."""
+    st.explicit_provider = normalize_picked_provider(
+        st.explicit_provider, st.new_model, st.user_providers, st.custom_providers)
 
 
 def switch_model(

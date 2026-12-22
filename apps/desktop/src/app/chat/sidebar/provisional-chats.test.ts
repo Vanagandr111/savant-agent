@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { $workspaceIsPage } from '@/app/routes'
 import { $draftTitles } from '@/store/composer'
-import { $activeGatewayProfile, $newChatConnectionId, $newChatProfile, $newChatRoute } from '@/store/profile'
+import {
+  $activeGatewayProfile,
+  $newChatConnectionId,
+  $newChatProfile,
+  $newChatRoute,
+  requestFreshSession
+} from '@/store/profile'
 import {
   $sessions,
   $unlistedSessionOwnerRows,
@@ -20,7 +26,13 @@ import { $removedSessionIds } from '@/store/session-removal'
 import { $sessionTiles } from '@/store/session-states'
 import { makeSessionInfo } from '@/test/session-info'
 
-import { collectCurrentProvisionalChats, NEW_SESSION_DRAFT_ID, useProvisionalChats } from './provisional-chats'
+import {
+  $hiddenProvisionalIds,
+  collectCurrentProvisionalChats,
+  hideProvisionalChat,
+  NEW_SESSION_DRAFT_ID,
+  useProvisionalChats
+} from './provisional-chats'
 
 const LABEL = 'Untitled chat'
 
@@ -40,6 +52,7 @@ const reset = () => {
   $sessionTiles.set([])
   $draftTitles.set({})
   $removedSessionIds.set(new Set())
+  $hiddenProvisionalIds.set(new Set())
 }
 
 beforeEach(reset)
@@ -200,6 +213,18 @@ describe('provisional new-chat rows (HADESK-587)', () => {
     expect(collectCurrentProvisionalChats(LABEL)).toMatchObject([
       { connection_id: 'remote-y', profile: 'analyst', provisional: true }
     ])
+  })
+
+  it('hides a provisional row until the next explicit New chat request', () => {
+    setFreshDraftReady(true)
+    const draft = makeSessionInfo({ id: NEW_SESSION_DRAFT_ID, profile: 'default', provisional: true, title: LABEL })
+
+    expect(collectCurrentProvisionalChats(LABEL)).toHaveLength(1)
+    hideProvisionalChat(draft)
+    expect(collectCurrentProvisionalChats(LABEL)).toEqual([])
+
+    requestFreshSession()
+    expect(collectCurrentProvisionalChats(LABEL)).toHaveLength(1)
   })
 
   it('keeps its row subscribed to the captured connection and target profile', () => {

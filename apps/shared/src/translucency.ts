@@ -126,19 +126,22 @@ export type TranslucencyValues = Omit<TranslucencyState, 'mode'>
 export type Appearance = 'light' | 'dark'
 
 /**
- * Glass starts at 29% tint, confined to the sidebar in both appearances.
- * Fade stays off so the content column and text remain fully opaque.
- * Frost keeps its platform/appearance tuning: macOS uses header/titlebar,
- * while Windows uses under-window, the live acrylic backdrop.
+ * Opaque by default: intensity 0 in every appearance and on both platforms.
+ * An untouched profile must land on a fully painted window — no glass tint,
+ * no clear fade (glassActive is intensity > 0, so mode 'glass' with intensity
+ * 0 renders exactly like 'clear'). The levers stay in Settings for anyone who
+ * opts in; the default just never opts them in.
+ * Frost/material keeps its platform/appearance tuning so the moment the user
+ * raises the tint it lands on what that platform can render.
  */
 const DEFAULT_VALUES: Record<'mac' | 'windows', Record<Appearance, TranslucencyValues>> = {
   mac: {
-    light: { intensity: 29, fade: 0, material: 'header', scope: DEFAULT_GLASS_SCOPE },
-    dark: { intensity: 29, fade: 0, material: 'titlebar', scope: DEFAULT_GLASS_SCOPE }
+    light: { intensity: 0, fade: 0, material: 'header', scope: DEFAULT_GLASS_SCOPE },
+    dark: { intensity: 0, fade: 0, material: 'titlebar', scope: DEFAULT_GLASS_SCOPE }
   },
   windows: {
-    light: { intensity: 29, fade: 0, material: 'under-window', scope: DEFAULT_GLASS_SCOPE },
-    dark: { intensity: 29, fade: 0, material: 'under-window', scope: DEFAULT_GLASS_SCOPE }
+    light: { intensity: 0, fade: 0, material: 'under-window', scope: DEFAULT_GLASS_SCOPE },
+    dark: { intensity: 0, fade: 0, material: 'under-window', scope: DEFAULT_GLASS_SCOPE }
   }
 }
 
