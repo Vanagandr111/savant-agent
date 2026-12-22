@@ -560,6 +560,27 @@ def _keeps_profile_route(picked, config):
     return resolved_route({'provider': picked}, config)[0] == held_id
 
 
+def _declaring_provider_pick(params, config, picked):
+    """*picked* replaced by the configured provider that actually declares the picked model.
+
+    The Desktop picker offers the panel's models under a provider slug that only APPEARS to serve
+    them — its credential is an API key in an OAuth slot, so provider resolution on that slug dies
+    with the provider's own auth error. A ``/model`` switch already normalises such a pick
+    (:func:`hermes_cli.model_switch.normalize_picked_provider`), so the same click worked in an
+    older chat; the launch route froze the raw slug, so the first turn of a NEW chat failed until
+    the model was picked again. Same rule here.
+    """
+    model = str(params.get('model') or '').strip()
+    if not model:
+        return picked
+    from hermes_cli.config import get_compatible_custom_providers
+    from hermes_cli.model_switch import normalize_picked_provider
+    user_providers = config.get('providers')
+    return normalize_picked_provider(
+        picked, model, user_providers if isinstance(user_providers, dict) else {},
+        get_compatible_custom_providers(config)) or picked
+
+
 def _with_entry_pick(params, config):
     """*params* with a provider pick of the held entry's bare config key spelled as its ``custom:<key>``.
 
@@ -578,6 +599,9 @@ def _with_entry_pick(params, config):
     picked = params.get('provider')
     if not isinstance(picked, str):
         return params
+    declaring = _declaring_provider_pick(params, config, picked)
+    if declaring != picked:
+        params, picked = {**params, 'provider': declaring}, declaring
     identity = profile_route_identity(config)
     if picked.strip().lower() == 'custom':
         from hermes_cli.runtime_provider_custom import _route_key, routed_custom_identity
