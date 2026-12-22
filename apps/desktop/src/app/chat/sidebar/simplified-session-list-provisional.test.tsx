@@ -10,11 +10,18 @@ import { RootTooltipProvider } from '@/components/ui/tooltip'
 import type { SessionInfo } from '@/hermes'
 import { setInterfaceMode } from '@/store/interface-mode'
 import { $activeGatewayProfile } from '@/store/profile'
-import { $activeSessionId, $freshDraftReady, $selectedStoredSessionId, $sessions } from '@/store/session'
+import {
+  $activeSessionId,
+  $freshDraftReady,
+  $selectedStoredSessionId,
+  $sessions,
+  $unlistedSessionOwnerRows,
+  setUnlistedSessionOwnerRows
+} from '@/store/session'
 import { $sessionTiles, clearAllSessionStates } from '@/store/session-states'
 import { makeSessionInfo } from '@/test/session-info'
 
-import { NEW_SESSION_DRAFT_ID } from './provisional-chats'
+import { $hiddenProvisionalIds, NEW_SESSION_DRAFT_ID } from './provisional-chats'
 import { type SessionListCap, SimplifiedSessionList } from './simplified-session-list'
 
 const noop = () => {}
@@ -62,6 +69,8 @@ beforeEach(() => {
   $activeSessionId.set(null)
   $sessions.set([])
   $sessionTiles.set([])
+  $unlistedSessionOwnerRows.set([])
+  $hiddenProvisionalIds.set(new Set())
 })
 
 afterEach(() => {
@@ -70,11 +79,13 @@ afterEach(() => {
   $freshDraftReady.set(false)
   $sessions.set([])
   $sessionTiles.set([])
+  $unlistedSessionOwnerRows.set([])
+  $hiddenProvisionalIds.set(new Set())
   $apiRequestScope.set({ connectionId: null, profile: null })
 })
 
 describe('the provisional new-chat row', () => {
-  it('reads as a muted, selectable chat with no destructive row menu', () => {
+  it('offers hide and delete actions in its context menu, without a kebab', () => {
     const provisional = makeSessionInfo({
       id: NEW_SESSION_DRAFT_ID,
       profile: 'research',
@@ -86,9 +97,41 @@ describe('the provisional new-chat row', () => {
 
     expect(row).not.toBeNull()
     expect(row!.textContent).toContain('Untitled chat')
-    // No kebab or right-click actions on a chat that does not exist yet.
+    // No permanent kebab on a chat that does not exist yet; right-click offers cleanup.
     expect(within(row!).queryByRole('button', { name: /actions/i })).toBeNull()
     expect(row!.getAttribute('aria-current')).toBeNull()
+
+    fireEvent.contextMenu(row!)
+    expect(screen.getByRole('menuitem', { name: /hide|скрыть/i })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: /delete|удалить/i })).toBeTruthy()
+  })
+
+  it('hides a provisional row through the context menu', () => {
+    const provisional = makeSessionInfo({
+      id: NEW_SESSION_DRAFT_ID,
+      profile: 'research',
+      provisional: true,
+      title: 'Untitled chat'
+    })
+    const { container } = mount([provisional])
+
+    fireEvent.contextMenu(container.querySelector('.portal-session-row[data-provisional="true"]')!)
+    fireEvent.click(screen.getByRole('menuitem', { name: /hide|скрыть/i }))
+
+    expect($hiddenProvisionalIds.get().has(NEW_SESSION_DRAFT_ID)).toBe(true)
+  })
+
+  it('deletes an unsent draft tab and removes its row metadata', () => {
+    const stub = makeSessionInfo({ id: 'draft-1', profile: 'research' })
+    setUnlistedSessionOwnerRows([stub])
+    $sessionTiles.set([{ storedSessionId: 'draft-1' }])
+    const { container } = mount([{ ...stub, provisional: true, title: 'Untitled chat' }])
+
+    fireEvent.contextMenu(container.querySelector('.portal-session-row[data-provisional="true"]')!)
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete|удалить/i }))
+
+    expect($unlistedSessionOwnerRows.get().some(row => row.id === 'draft-1')).toBe(false)
+    expect($sessionTiles.get().some(tile => tile.storedSessionId === 'draft-1')).toBe(false)
   })
 
   it('leads back to its own draft tab when clicked', () => {

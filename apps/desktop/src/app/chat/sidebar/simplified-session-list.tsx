@@ -20,6 +20,14 @@ import { useStableNavigate } from '@/app/stable-navigate'
 import { formatMessageTimestamp } from '@/components/assistant-ui/thread/timestamp'
 import { queryVisible } from '@/components/pane-shell/pane-visibility'
 import { Button } from '@/components/ui/button'
+import { Codicon } from '@/components/ui/codicon'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import { RowButton } from '@/components/ui/row-button'
 import {
   isKeyboardFocusVisible,
@@ -80,7 +88,11 @@ import {
   subagentPopoverIdFor
 } from './portal/portal-subagent-popover'
 import { PortalTypeLabel } from './portal/portal-type-label'
-import { NEW_SESSION_DRAFT_ID } from './provisional-chats'
+import {
+  discardProvisionalChat,
+  hideProvisionalChat,
+  NEW_SESSION_DRAFT_ID
+} from './provisional-chats'
 import { type OutsideDrop, ReorderableList, shellOwnsPress, useSortableBindings } from './reorderable-list'
 import { SessionActionsMenu, SessionContextMenu } from './session-actions-menu'
 import { SessionRowSlot } from './session-row-slots'
@@ -827,29 +839,45 @@ function ProvisionalSessionRow({
   row: SessionInfo
   selected: boolean
 }) {
+  const { t } = useI18n()
   const title = sessionTitle(row)
 
   return (
-    <div
-      aria-current={selected ? 'page' : undefined}
-      className="portal-session-row"
-      data-provisional="true"
-      data-session-key={sessionRowKey(row)}
-      onClick={() => onResumeSession(row.id, row)}
-    >
-      <SessionRowMark row={row} state="idle" />
-      <span className="contents" data-slot="session-row-leading">
-        <SessionRowSlot area={SESSION_ROW_AREAS.leading} sessionId={sessionPinId(row)} />
-      </span>
-      <RowButton aria-current={selected ? 'page' : undefined} aria-label={title} className="portal-session-open">
-        <span className="portal-session-title" data-slot="session-title">
-          {title}
-        </span>
-      </RowButton>
-      <span className="contents" data-slot="session-row-trailing">
-        <SessionRowSlot area={SESSION_ROW_AREAS.trailing} sessionId={sessionPinId(row)} />
-      </span>
-    </div>
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          aria-current={selected ? 'page' : undefined}
+          className="portal-session-row"
+          data-provisional="true"
+          data-session-key={sessionRowKey(row)}
+          onClick={() => onResumeSession(row.id, row)}
+        >
+          <SessionRowMark row={row} state="idle" />
+          <span className="contents" data-slot="session-row-leading">
+            <SessionRowSlot area={SESSION_ROW_AREAS.leading} sessionId={sessionPinId(row)} />
+          </span>
+          <RowButton aria-current={selected ? 'page' : undefined} aria-label={title} className="portal-session-open">
+            <span className="portal-session-title" data-slot="session-title">
+              {title}
+            </span>
+          </RowButton>
+          <span className="contents" data-slot="session-row-trailing">
+            <SessionRowSlot area={SESSION_ROW_AREAS.trailing} sessionId={sessionPinId(row)} />
+          </span>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={t.sidebar.row.sessionActions}>
+        <ContextMenuItem onSelect={() => hideProvisionalChat(row)}>
+          <Codicon aria-hidden name="eye-closed" size="0.875rem" />
+          <span>{t.notifications.hide}</span>
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => discardProvisionalChat(row)} variant="destructive">
+          <Codicon aria-hidden name="trash" size="0.875rem" />
+          <span>{t.common.delete}</span>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
