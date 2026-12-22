@@ -3398,7 +3398,14 @@ function resolveGitBinary(): string | null {
     {
       localAppData,
       programFiles: process.env['ProgramFiles'] || 'C:\\Program Files',
-      programFilesX86: process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+      programFilesX86: process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+      // The installer's pinned PortableGit lives in the PM store — `HERMES_RUNTIME_DIR`
+      // when set, else `<hermesHome>/tools` — which is not `%LOCALAPPDATA%\hermes\tools`.
+      // Without these roots a home whose only git is the pinned copy resolved bare `git`,
+      // ENOENTed, and reconcile read a null HEAD (the 1.0.65 client loop).
+      runtimeRoots: [process.env['HERMES_RUNTIME_DIR'], HERMES_HOME].filter(
+        (root): root is string => typeof root === 'string' && root.length > 0
+      )
     },
     { existsSync: fileExists, readdirSync: dir => fs.readdirSync(dir) }
   )

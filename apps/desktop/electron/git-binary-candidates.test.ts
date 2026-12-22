@@ -6,6 +6,7 @@ import { describe, test } from 'vitest'
 import {
   type GitCandidateFs,
   managedGitBinaries,
+  managedGitBinariesAt,
   ugitGitBinaries,
   windowsGitCandidates,
   windowsGitEnv
@@ -197,5 +198,58 @@ describe('windowsGitEnv', () => {
       programFilesX86: 'C:\\Program Files (x86)',
       bundledToolsDir: undefined
     })
+  })
+})
+
+describe('the installer-pinned git in a PM store root', () => {
+  // The 1.0.65 client: install.ps1 provisions PortableGit from pm/lock.json into
+  // `Get-PmStoreRoot()` = `HERMES_RUNTIME_DIR` or `<hermesHome>/tools`, while the candidate
+  // list only knew `%LOCALAPPDATA%\hermes\tools`. That home had no git at all, so
+  // `git rev-parse HEAD` ENOENTed, HEAD read as null and reconcile wiped the runtime in a loop.
+  const home = path.join(LAD, 'Savant', 'home')
+  const toolsRoot = path.join(home, 'tools')
+  const pinned = path.join(toolsRoot, 'git-2.53.0+3-win32-x64', 'cmd', 'git.exe')
+
+  test('managedGitBinariesAt reads any tool store root, not only %LOCALAPPDATA%\\hermes', () => {
+    const fs = fakeFs({ [toolsRoot]: ['git-2.52.0+2-win32-x64', 'git-2.53.0+3-win32-x64'] }, [pinned])
+
+    assert.deepEqual(managedGitBinariesAt(toolsRoot, fs), [pinned])
+    // The old root is still served through managedGitBinaries.
+    assert.deepEqual(
+      managedGitBinaries(LAD, fakeFs({ [path.join(LAD, 'hermes', 'tools')]: ['git-2.53.0+3-win32-x64'] }, [
+        path.join(LAD, 'hermes', 'tools', 'git-2.53.0+3-win32-x64', 'cmd', 'git.exe')
+      ])),
+      [path.join(LAD, 'hermes', 'tools', 'git-2.53.0+3-win32-x64', 'cmd', 'git.exe')]
+    )
+  })
+
+  test('runtimeRoots makes the pinned copy the first candidate when nothing else exists', () => {
+    const fs = fakeFs({ [toolsRoot]: ['git-2.53.0+3-win32-x64'] }, [pinned])
+    const env = {
+      localAppData: LAD,
+      programFiles: path.join('C:', 'Program Files'),
+      programFilesX86: path.join('C:', 'Program Files (x86)'),
+      runtimeRoots: [home]
+    }
+
+    const candidates = windowsGitCandidates(env, fs)
+
+    assert.equal(candidates[0], pinned)
+    // resolveGitBinary's selection rule: the first existing candidate wins.
+    assert.equal(candidates.find(fs.existsSync), pinned)
+  })
+
+  test('an empty runtimeRoots list changes nothing', () => {
+    const fs = fakeFs({}, [])
+    const base = {
+      localAppData: LAD,
+      programFiles: path.join('C:', 'Program Files'),
+      programFilesX86: path.join('C:', 'Program Files (x86)')
+    }
+
+    assert.deepEqual(
+      windowsGitCandidates({ ...base, runtimeRoots: ['', undefined as unknown as string] }, fs),
+      windowsGitCandidates(base, fs)
+    )
   })
 })
