@@ -132,6 +132,16 @@ export function evaluateRuntimeReconcile(options: {
 
   const actualCommit = readHead(options.root)
   if (!actualCommit) {
+    // HEAD is unreadable: `.git` is gone (a copy-based publish) or `git` itself cannot
+    // answer (missing from PATH, a broken repo). Every stamp check above already passed —
+    // commit, branch and version all equal what this build installed — and the provider
+    // plugin on disk is the same sanity check the match path uses, so the runtime IS this
+    // build: wiping it restarts the 1.0.65 client loop (13× `reset: runtime-head-missing`
+    // → delete → 30k-file re-clone → unreadable HEAD again). A stale runtime cannot get
+    // here: its stamp was written for another commit and was rejected above.
+    if (runtimeHasCurrentSavantProvider(options.root)) {
+      return { action: 'none', reason: 'runtime-head-unreadable', recordedCommit }
+    }
     return { action: 'reset', reason: 'runtime-head-missing', recordedCommit }
   }
   if (actualCommit.toLowerCase() !== targetCommit.toLowerCase()) {

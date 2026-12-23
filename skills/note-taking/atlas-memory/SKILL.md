@@ -65,6 +65,11 @@ Before creating a note or ingesting new knowledge:
    `[[_core/patterns/name]]`).
 4. Record provenance in frontmatter: `id`, `type`, `core`, `tags`, `links`,
    `reviewed`, `source_session`, `commit`, `updated`.
+5. Keep the vault clean on your own initiative: when a note is stale, wrong or
+   duplicated, remove it with `atlas_delete_note` — it moves the note to
+   `.trash` (restorable), never unlinks it. Read the note first, merge what is
+   still true into the surviving note, and never touch `INDEX.md`, `LOG.md` or
+   `SCHEMA.md`.
 
 ## Token economy
 

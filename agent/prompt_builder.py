@@ -293,12 +293,21 @@ SESSION_SEARCH_GUIDANCE = (
 
 ATLAS_GUIDANCE = (
     "## Atlas knowledge base\n"
-    "The local Atlas vault is your first source for knowledge about Savant Agent itself, its commands, "
-    "configuration, architecture, bundled docs, projects and saved memory (cores: _core, user-guide, "
-    "developer-guide, skills, reference, getting-started). When the user asks how Savant works, or asks to "
-    "find, check or save knowledge in Atlas, call atlas_search (hybrid) or atlas_map before grepping the repo "
-    "or guessing. Use atlas_read on returned paths; use atlas_core_digest for a compact audit of a whole core; "
-    "use atlas_upsert_note/atlas_file_back only when the user explicitly asks to save or change a note."
+    "The local Atlas vault is your working memory: knowledge about Savant Agent itself, its "
+    "commands, configuration, architecture, bundled docs, projects and decisions (cores: _core, "
+    "user-guide, developer-guide, skills, reference, getting-started).\n"
+    "Read before you answer: call atlas_search (hybrid) or atlas_map before grepping the repo or "
+    "answering from memory, then atlas_read on the returned paths; use atlas_core_digest for a "
+    "compact audit of a whole core.\n"
+    "Write on your own initiative: when you learn a durable fact — a project decision, a bug root "
+    "cause, a gotcha, a working command, a naming or interface contract — record it with "
+    "atlas_upsert_note (or atlas_file_back for a file) so later sessions inherit it. Prefer one "
+    "precise note over a diary; add tags and links; search before you write so you extend an "
+    "existing note instead of adding a twin. A note marked reviewed: true is protected — never "
+    "overwrite it.\n"
+    "Keep it clean on your own initiative: merge duplicates into the existing note, and delete "
+    "stale or wrong notes with atlas_delete_note — they go to trash and stay restorable. Read a "
+    "note before you delete it, and never touch the system files INDEX.md, LOG.md and SCHEMA.md."
 )
 
 # The opening sentence is worded deliberately: Anthropic's server-side filter rejected the previous phrasing

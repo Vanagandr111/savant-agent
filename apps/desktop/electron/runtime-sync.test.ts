@@ -148,3 +148,37 @@ test('an identical per-user provider copy is left alone', () => {
   assert.equal(neutralizeStaleProviderOverride(root, { userPluginsDir: userPlugins }), false)
   assert.equal(fs.existsSync(targetDir), true)
 })
+
+test('a stamp-matched checkout without .git is trusted instead of wiped', () => {
+  // The 1.0.65 client loop: `reset: runtime-head-missing` deleted a runtime whose stamp
+  // matched every version check, bootstrap re-cloned it, HEAD stayed unreadable — forever.
+  const home = tempDir()
+  const root = path.join(home, 'hermes-agent')
+  fs.mkdirSync(root, { recursive: true })
+  seedSavantProvider(root)
+  writeRuntimeStamp(root, target)
+  const decision = evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => null })
+  assert.equal(decision.action, 'none')
+  assert.equal(decision.reason, 'runtime-head-unreadable')
+})
+
+test('an unreadable HEAD with a matching stamp does not reset, whether or not .git is there', () => {
+  const home = tempDir()
+  const root = path.join(home, 'hermes-agent')
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true })
+  seedSavantProvider(root)
+  writeRuntimeStamp(root, target)
+  const decision = evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => null })
+  assert.equal(decision.action, 'none')
+  assert.equal(decision.reason, 'runtime-head-unreadable')
+})
+
+test('a checkout without .git and without the provider plugin still resets', () => {
+  const home = tempDir()
+  const root = path.join(home, 'hermes-agent')
+  fs.mkdirSync(root, { recursive: true })
+  writeRuntimeStamp(root, target)
+  const decision = evaluateRuntimeReconcile({ root, hermesHome: home, target, readHead: () => null })
+  assert.equal(decision.action, 'reset')
+  assert.equal(decision.reason, 'runtime-head-missing')
+})

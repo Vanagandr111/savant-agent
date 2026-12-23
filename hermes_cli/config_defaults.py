@@ -738,6 +738,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "oversized_notes": 60,
             "unused_auto_days": 7,
             "raw_max_bytes": 64000,
+            # Where an ingest lands when the session has no project core; "" refuses it (logged).
+            "core_fallback": "general",
         },
     },
     # Auxiliary model config — provider/model per side task. provider "auto" = auto-detect;
@@ -1307,7 +1309,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "nudge_interval": 10,
         # One catalog-installed external provider (honcho, hindsight, supermemory, mem0,
         # openviking, holographic). Empty = built-in only.
-        "provider": "",
+        # The bundled Atlas vault is the default: a fresh install then reads recalled notes every
+        # turn and records facts on its own instead of starting with no external memory at all.
+        "provider": "atlas",
     },
     # Subagent delegation: `backend` = task-routing strategy ("default": keys below), `backends.<name>` = its settings.
     "delegation": {

@@ -58,6 +58,9 @@ DEFAULT_LIBRARIAN_CONFIG: dict[str, Any] = {
     "oversized_notes": 60,
     "unused_auto_days": 7,
     "raw_max_bytes": 64000,
+    # A session outside a project (desktop chats, home dir) still records its facts here instead of
+    # refusing the ingest; "" turns the refusal back on and is logged as librarian_ingest_error.
+    "core_fallback": "general",
 }
 
 GARBAGE_ROOT_NAMES = frozenset(
@@ -183,6 +186,27 @@ def ensure_core_for_project(
     }
 
 
+def _core_fallback_target(
+    hermes_home: Optional[str | Path], instance: AtlasVault, *, reason: str
+) -> dict[str, Any]:
+    """Where to ingest when the session resolved no project core.
+
+    Without a configured fallback the ingest is refused with *reason* (logged by the caller);
+    with one, the named core is ensured on demand and receives the cards, so a desktop chat in
+    a non-project folder still records its facts.
+    """
+    fallback = str(get_librarian_config(hermes_home).get("core_fallback") or "").strip()
+    if not fallback:
+        return {"ok": False, "error": reason}
+    try:
+        slug = validate_slug(fallback)
+    except ValueError as exc:
+        return {"ok": False, "error": f"invalid atlas.librarian.core_fallback {fallback!r}: {exc}"}
+    if slug != "_core" and not instance.core_exists(slug):
+        instance.ensure_core(slug, name=slug.replace("-", " ").capitalize(), root="")
+    return {"ok": True, "slug": slug, "root": "", "fallback": True}
+
+
 def _resolve_ingest_core(
     *,
     core: Optional[str] = None,
@@ -222,13 +246,13 @@ def _resolve_ingest_core(
                 ensured = ensure_core_for_project(root, slug=slug, name=active.get("name"), hermes_home=hermes_home, vault=instance)
                 if ensured.get("ok"):
                     return {"ok": True, "slug": slug, "root": root, "ensured": True}
+            reason = (
+                f"active core {slug} is not onboarded yet; run /atlas scan"
+                if root
+                else "no project root resolved for the active session"
+            )
             return {
-                "ok": False,
-                "error": (
-                    f"active core {slug} is not onboarded yet; run /atlas scan"
-                    if root
-                    else "no project root resolved for the active session"
-                ),
+                **_core_fallback_target(hermes_home, instance, reason=reason),
                 "hint": active.get("hint") or "",
             }
         return {"ok": True, "slug": slug, "root": str(active.get("root") or "")}
@@ -237,8 +261,12 @@ def _resolve_ingest_core(
         ensured = ensure_core_for_project(candidate, hermes_home=hermes_home, vault=instance)
         if ensured.get("ok"):
             return {"ok": True, "slug": ensured["slug"], "root": ensured["root"], "ensured": True}
-        return {"ok": False, "error": ensured.get("reason") or "no project core resolved"}
-    return {"ok": False, "error": "no Atlas core resolved; pass core or run inside a project session"}
+        return _core_fallback_target(
+            hermes_home, instance,
+            reason=str(ensured.get("reason") or "no project core resolved"))
+    return _core_fallback_target(
+        hermes_home, instance,
+        reason="no Atlas core resolved; pass core or run inside a project session")
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +439,19 @@ def mark_raw_processed(
 # ---------------------------------------------------------------------------
 # Auxiliary LLM call
 # ---------------------------------------------------------------------------
+
+def aux_timeout() -> float:
+    """The atlas aux budget (``atlas.librarian.aux_timeout_seconds``) for guide and delegate calls.
+
+    One knob for every atlas side-LLM call: the guide and the background delegate used to
+    hardcode 90s while ingest used the configured 120s, so the log's own hint to raise
+    ``auxiliary.atlas_librarian.timeout`` never matched the call that failed.
+    """
+    try:
+        return float(get_librarian_config().get("aux_timeout_seconds") or 120.0)
+    except Exception:
+        return 120.0
+
 
 def call_aux_model(
     system_prompt: str,
@@ -641,7 +682,15 @@ def run_ingest(
         vault=instance,
     )
     if not target.get("ok"):
-        return {"ok": False, "status": "error", "error": target.get("error") or "no core", "hint": target.get("hint") or ""}
+        error = str(target.get("error") or "no core")
+        with contextlib.suppress(Exception):
+            instance.append_log(
+                "librarian_ingest_error",
+                detail=f"source={source} core_unresolved error={error}",
+                core=None,
+                actor="librarian",
+            )
+        return {"ok": False, "status": "error", "error": error, "hint": target.get("hint") or ""}
     slug = target["slug"]
     commit = ""
     self_heal: dict[str, Any] = {}
@@ -675,6 +724,13 @@ def run_ingest(
         stats["user_turns"] >= int(config.get("ingest_min_user_turns") or 3)
         or stats["tool_calls"] >= int(config.get("ingest_min_tool_calls") or 2)
     ) and not transcript_parts:
+        with contextlib.suppress(Exception):
+            instance.append_log(
+                "librarian_ingest",
+                detail=f"source={source} core={slug} status=noop reason=too_short",
+                core=None if slug == "_core" else slug,
+                actor="librarian",
+            )
         return {"ok": True, "status": "noop", "reason": "too_short", "core": slug, "created": 0, "updated": 0, "skipped": 0}
     raw_changed: list[dict[str, Any]] = []
     raw_managed: list[dict[str, Any]] = []
@@ -710,6 +766,13 @@ def run_ingest(
         or stats["tool_calls"] >= int(config.get("ingest_min_tool_calls") or 2)
         or raw_changed
     ):
+        with contextlib.suppress(Exception):
+            instance.append_log(
+                "librarian_ingest",
+                detail=f"source={source} core={slug} status=noop reason=too_short",
+                core=None if slug == "_core" else slug,
+                actor="librarian",
+            )
         return {"ok": True, "status": "noop", "reason": "too_short", "core": slug, "created": 0, "updated": 0, "skipped": 0}
     try:
         cards = _extract_cards(transcript, core=slug, config=config, aux_call=aux_call)

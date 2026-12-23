@@ -449,6 +449,29 @@ def atlas_upsert_note(
     }
 
 
+def delete_note(
+    path: str,
+    *,
+    confirmed: bool = False,
+    expected_version: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+) -> dict[str, Any]:
+    """Model-facing delete: move one note into ``.trash`` (restorable), never a hard unlink.
+
+    ``expected_version`` defaults to the note's current sha256, so a note that changed between the
+    model's read and this call fails the CAS check instead of dropping newer content. Refusals
+    (unconfirmed, protected system note, path outside the vault) raise, like ``ops.delete_note``.
+    """
+    from atlas import ops
+
+    instance = _vault(hermes_home, vault)
+    rel = _clean_note_path(path)
+    info = ops.get_note(instance, rel)  # validates the path, its existence and its version
+    version = str(expected_version or "").strip() or str(info.get("version") or "")
+    return ops.delete_note(instance, rel, confirmed=confirmed, expected_version=version, source="agent")
+
+
 def atlas_file_back(
     title: str,
     content: str,

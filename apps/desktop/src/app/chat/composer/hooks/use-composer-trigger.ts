@@ -253,8 +253,12 @@ export function useComposerTrigger({
 
   // Suppress the "No matches" empty state once a slash command is past its name:
   // a no-arg command has nothing to offer, and a fully-typed arg commits on
-  // Space/Tab — neither should dead-end on a popover.
-  const argStageEmpty = trigger?.kind === '/' && slashArgStage(trigger.query) && !triggerLoading && !triggerItems.length
+  // Space/Tab — neither should dead-end on a popover. `triggerLoading` is deliberately
+  // NOT part of this: typing prose after a chosen command re-queries the completer on
+  // every keystroke, so a loading-dependent predicate flipped the arg stage empty →
+  // not empty → empty per key. That hidden-toggled the command suggestion bar, which
+  // unmounted and re-typed its chips each time and made the whole chat jump.
+  const argStageEmpty = trigger?.kind === '/' && slashArgStage(trigger.query) && !triggerItems.length
 
   const slashArgumentMode =
     trigger?.kind === '/' && slashArgStage(trigger.query)

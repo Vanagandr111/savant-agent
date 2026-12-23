@@ -11,6 +11,8 @@ export interface WindowsGitEnv {
   localAppData: string
   programFiles: string
   programFilesX86: string
+  /** PM store roots (`HERMES_RUNTIME_DIR`, the profile home) whose `tools/` holds the pinned git. */
+  runtimeRoots?: string[]
 }
 
 /** The dir prefix a UGit (https://github.com/ugit/UGit) install lives under. */
@@ -62,8 +64,19 @@ export function ugitGitBinaries(localAppData: string, fs: GitCandidateFs): strin
  * rather than assuming a particular Git release.
  */
 export function managedGitBinaries(localAppData: string, fs: GitCandidateFs): string[] {
-  const toolsRoot = path.join(localAppData, HERMES_TOOLS_DIR)
+  return managedGitBinariesAt(path.join(localAppData, HERMES_TOOLS_DIR), fs)
+}
 
+/**
+ * PM's pinned git inside one tool store root (`<store>/git-<version>-<target>/cmd/git.exe`).
+ *
+ * The installer provisions it from `pm/lock.json` — `Get-PmStoreRoot` is `HERMES_RUNTIME_DIR`
+ * when set and `<hermesHome>/tools` otherwise, so on a Savant home it lives under
+ * `...\Savant\home\tools`, NOT under `%LOCALAPPDATA%\hermes\tools`. A client whose only git is
+ * that pinned copy therefore resolved no git at all: `git rev-parse HEAD` ENOENTed, HEAD read
+ * as null, and reconcile wiped a perfectly stamped runtime in a loop (1.0.65).
+ */
+export function managedGitBinariesAt(toolsRoot: string, fs: GitCandidateFs): string[] {
   let entries: string[]
 
   try {
@@ -86,6 +99,11 @@ export function managedGitBinaries(localAppData: string, fs: GitCandidateFs): st
  */
 export function windowsGitCandidates(env: WindowsGitEnv, fs: GitCandidateFs): string[] {
   const candidates: string[] = []
+
+  // The pinned copy the installer guarantees, tried before every system location.
+  for (const root of env.runtimeRoots ?? []) {
+    if (root) candidates.push(...managedGitBinariesAt(path.join(root, 'tools'), fs))
+  }
 
   if (env.localAppData) {
     candidates.push(...managedGitBinaries(env.localAppData, fs))

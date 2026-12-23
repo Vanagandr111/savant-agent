@@ -89,3 +89,40 @@ def test_delegate_diff_snapshots():
         "updated": ["b.md"],
         "deleted": ["c.md"],
     }
+
+
+def test_delegate_aux_timeout_follows_the_librarian_config(tmp_path, monkeypatch):
+    from atlas import librarian
+
+    vault = _vault(tmp_path)
+    seen: dict = {}
+
+    def fake_aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        seen.update(kwargs)
+        return json.dumps({"final": "готово"})
+
+    monkeypatch.setattr(guide, "call_aux_model", fake_aux)
+    monkeypatch.setattr(
+        librarian, "get_librarian_config",
+        lambda hermes_home=None: dict(librarian.DEFAULT_LIBRARIAN_CONFIG))
+    result = delegate.run_guide_delegate("ничего не делать", "Тест", vault=vault)
+    assert seen.get("timeout") == 120.0, seen
+    assert result["ok"] is True, result
+
+
+def test_delegate_dispatches_atlas_delete_note(tmp_path, monkeypatch):
+    from atlas import service
+
+    vault = _vault(tmp_path)
+    vault_target = vault
+    created = ops.create_note(
+        vault, source="agent", core="demo", category="concepts",
+        slug="stale", title="Stale", body="# Stale\n\ndoomed note")
+    monkeypatch.setattr(
+        service, "_vault",
+        lambda hermes_home=None, vault=None: vault_target)  # noqa: ARG005
+    raw = delegate._handle_tool("atlas_delete_note", {"path": created["path"], "confirmed": True})
+    payload = json.loads(raw)
+    assert payload.get("ok"), payload
+    assert payload.get("trash_id")
+    assert not (vault.root / created["path"]).exists()

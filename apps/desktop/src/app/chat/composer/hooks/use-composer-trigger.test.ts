@@ -48,7 +48,7 @@ const item = (command: string, group = 'Skills'): Unstable_TriggerItem => ({
   metadata: { command, display: command, meta: '', group, action: '', rawText: command }
 })
 
-function mountTrigger(editor: HTMLDivElement, items: Unstable_TriggerItem[], slashOff = false) {
+function mountTrigger(editor: HTMLDivElement, items: Unstable_TriggerItem[], slashOff = false, slashLoading = false) {
   const editorRef = createRef<HTMLDivElement>() as { current: HTMLDivElement | null }
   editorRef.current = editor
 
@@ -69,7 +69,7 @@ function mountTrigger(editor: HTMLDivElement, items: Unstable_TriggerItem[], sla
       editorRef,
       requestMainFocus: vi.fn(),
       setComposerText,
-      slash: { adapter: slashOff ? null : adapter, loading: false }
+      slash: { adapter: slashOff ? null : adapter, loading: slashLoading }
     })
   )
 
@@ -333,5 +333,29 @@ describe('sameTriggerState', () => {
     expect(sameTriggerState(trigger, { ...trigger, kind: '/' })).toBe(false)
     expect(sameTriggerState(null, null)).toBe(true)
     expect(sameTriggerState(null, trigger)).toBe(false)
+  })
+})
+
+describe('useComposerTrigger — argument stage while the completer is loading', () => {
+  it('reports the argument stage as empty even while a completion request is in flight', () => {
+    // Typing the prompt after a chosen command (`/goal …`): every keystroke re-queries the
+    // completer. With `!triggerLoading` in the predicate the arg stage flips empty → not
+    // empty → empty per key, which unmounted and re-typed the command bar each time and
+    // made the whole chat jump.
+    const editor = mountEditor('/goal сделать отчёт')
+    const { hook } = mountTrigger(editor, [], false, true)
+
+    act(() => hook.result.current.refreshTrigger())
+
+    expect(hook.result.current.argStageEmpty).toBe(true)
+  })
+
+  it('still reports a completed empty arg stage as empty', () => {
+    const editor = mountEditor('/goal сделать отчёт')
+    const { hook } = mountTrigger(editor, [], false, false)
+
+    act(() => hook.result.current.refreshTrigger())
+
+    expect(hook.result.current.argStageEmpty).toBe(true)
   })
 })
