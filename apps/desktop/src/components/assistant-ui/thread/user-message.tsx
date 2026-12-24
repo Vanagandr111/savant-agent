@@ -24,6 +24,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
+import { isSlashCommandText } from '@/lib/chat-runtime'
 import { triggerHaptic } from '@/lib/haptics'
 import { StopFilled } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
@@ -45,14 +46,18 @@ export function hasTextSelection(): boolean {
 export function StickyHumanMessageContainer({
   attachments,
   children,
-  messageId
+  messageId,
+  pinned: pinnedOverride
 }: {
   attachments?: ReactNode
   children: ReactNode
   messageId?: string
+  /** Force a command/notice row out of the sticky pin. */
+  pinned?: boolean
 }) {
   // Unpinned (store/prompt-pin.ts), the prompt stays in flow and scrolls away with its turn.
-  const pinned = usePromptPinActive()
+  const promptPinned = usePromptPinActive()
+  const pinned = pinnedOverride ?? promptPinned
 
   return (
     // Fragment, not a wrapper: a wrapping element becomes the sticky's
@@ -164,7 +169,7 @@ export async function resolveAgentAvatar(handle: string): Promise<null | string>
         include_sessions: false
       })
 
-      const profiles = res?.profiles ?? []
+      const profiles: Array<{ has_avatar?: boolean; name: string }> = res?.profiles ?? []
       let profile = profiles.find(p => p.name.toLowerCase() === key)
 
       // 'hermes' is the conventional alias for the primary profile.
@@ -700,6 +705,7 @@ export const UserMessage: FC<{
   return (
     <MessagePrimitive.Root asChild>
       <StickyHumanMessageContainer
+        pinned={isSlashCommandText(messageText.trim()) ? false : undefined}
         attachments={
           // Attachments live BELOW the sticky bubble in normal flow, so they
           // scroll away behind the pinned bubble instead of riding along with

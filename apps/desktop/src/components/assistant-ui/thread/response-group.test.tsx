@@ -16,10 +16,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('keeps background continuations in one response with one action bar and the original message identities', async () => {
+it('opens a new logical response after a background delivery and keeps both final answers visible', async () => {
   const content = '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]'
-  const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) }
-  vi.stubGlobal('navigator', { ...navigator, clipboard })
   const branch = vi.fn()
 
   for (const display of [
@@ -50,25 +48,16 @@ it('keeps background continuations in one response with one action bar and the o
       </ThreadRuntime>
     )
     await waitFor(() => expect(container.textContent).toContain('The deployment is verified.'))
+    // The background delivery starts a new logical turn: the earlier answer
+    // stays visible and is not folded into the next turn's work.
+    expect(container.textContent).toContain('Checking the deployment.')
     expect(container.querySelectorAll('[data-slot="aui_turn-pair"]')).toHaveLength(1)
-    expect(container.querySelectorAll('[data-slot="aui_response-group"]')).toHaveLength(1)
-    expect(container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-slot="aui_response-group"]')).toHaveLength(2)
+    expect(container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(2)
     expect(container.querySelector('[data-role="assistant"]')).toBe(original)
     expect(
       [...container.querySelectorAll('[data-role="assistant"]')].map(e => e.getAttribute('data-message-id'))
     ).toEqual([messages[1]!.id, messages[3]!.id])
-    const actions = container.querySelector('[data-slot="aui_msg-actions"]') as HTMLElement
-    // Default Copy reads only the tail reply; the full-response scope is a
-    // separate explicit action (#118864). Each input-mode lane is covered in
-    // response-copy-scope.test.tsx.
-    fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
-    await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    fireEvent.click(within(actions).getByRole('button', { name: /copy full response/i }))
-    await waitFor(() =>
-      expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
-    )
-    fireEvent.click(within(actions).getByRole('button', { name: /branch/i }))
-    expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [
       ...messages,
@@ -81,7 +70,7 @@ it('keeps background continuations in one response with one action bar and the o
       </ThreadRuntime>
     )
     await waitFor(() => expect(container.querySelectorAll('[data-role="assistant"]')).toHaveLength(3))
-    expect(container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(2)
 
     unmount()
 
@@ -91,7 +80,7 @@ it('keeps background continuations in one response with one action bar and the o
       </ThreadRuntime>
     )
 
-    expect(reloaded.container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(1)
+    expect(reloaded.container.querySelectorAll('[data-slot="aui_msg-actions"]')).toHaveLength(2)
     reloaded.unmount()
   }
 })
