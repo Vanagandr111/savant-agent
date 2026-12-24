@@ -27,6 +27,68 @@ STARTUP_IMPORTS = (
 # the booted gateway's first writes. Below it the volume is too full to boot on at all.
 REBUILD_HEADROOM_BYTES = 256 * 1024 ** 2
 
+# What the cache may grow to before the oldest entries are spent. Two failures on a slow link
+# used to leave hundreds of MB behind with nothing but a full-volume sweep ever reclaiming it;
+# a budget keeps the recent entries (the ones a retry actually needs) and bounds the damage.
+UV_CACHE_QUOTA_BYTES = 2 * 1024 ** 3
+
+
+def uv_cache_path() -> Path:
+    """Re-exported so the quota and the tests can point at one cache.
+
+    pm.packages imports pm.recovery, so a module-level import here would be circular; the lazy
+    indirection keeps `recovery.uv_cache_path` patchable without one.
+    """
+    from pm.packages import uv_cache_path as _impl
+
+    return _impl()
+
+
+def enforce_uv_cache_quota(limit: int | None = None, *, cache: Path | None = None) -> int:
+    """Spend the oldest cache entries until the cache fits the budget. Returns entries removed.
+
+    Entries are ordered by mtime and dropped until the total is at or below `limit`, so the
+    newest -- the ones a retry reuses -- survive. A cache inside budget, a missing cache, or an
+    unreadable one leaves everything alone: this is a ceiling, never a reason to fail a build.
+    """
+    budget = UV_CACHE_QUOTA_BYTES if limit is None else limit
+    root = Path(cache) if cache is not None else uv_cache_path()
+    try:
+        if not root.is_dir():
+            return 0
+        entries: list[tuple[float, int, Path]] = []
+        for child in root.iterdir():
+            try:
+                stat = child.stat()
+                size = sum(
+                    f.stat().st_size for f in child.rglob("*") if f.is_file()
+                ) if child.is_dir() else stat.st_size
+            except OSError:
+                continue
+            entries.append((stat.st_mtime, size, child))
+    except OSError:
+        return 0
+
+    total = sum(size for _, size, _ in entries)
+    if total <= budget:
+        return 0
+
+    removed = 0
+    for _mtime, size, victim in sorted(entries):
+        if total <= budget:
+            break
+        try:
+            if victim.is_dir():
+                shutil.rmtree(victim, ignore_errors=True)
+            else:
+                victim.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"could not trim {victim}: {error}", file=sys.stderr)
+            continue
+        total -= size
+        removed += 1
+    return removed
+
 
 def validate_environment(python: Path | list[str], *, env: dict, cwd: Path) -> None:
     """Run startup import checks in the candidate, never the repairing process.
@@ -127,7 +189,6 @@ def _select_image_environment(root: Path) -> None:
     from hermes_cli.runtime_state import runtime_lock
     from pm.environments import runtime_facts_path
     from pm.lock import Facts
-    from pm.packages import uv_cache_path
 
     with runtime_lock(root, timeout=None):
         # Removed before the record is written: on a volume the cache already filled, that
@@ -163,7 +224,6 @@ def _free_a_full_volume(*, network: bool = False) -> None:
     warning says it is being kept; only a volume that really is short spends it.
     """
     from pm.environments import dependency_home_root
-    from pm.packages import uv_cache_path
 
     try:
         free = shutil.disk_usage(dependency_home_root()).free
@@ -226,6 +286,10 @@ def refresh_dependencies(project_root: Path) -> str:
     if not runtime_facts_path(root).is_file():
         return "base"
     missing = _baseline_gaps(root)
+    # Spend the oldest cache entries before the rebuild: a run of failures must not be able to
+    # outgrow the budget, which is what used to force the full-volume sweep below to throw the
+    # whole cache away. Newest entries -- the ones this retry reuses -- survive the trim.
+    enforce_uv_cache_quota()
     # Everything past the recorded selection's own validity ends in the fallback when it raises
     # (plugin discovery reads every enabled manifest): escaping here would leave the previous
     # image's generation selected under the new code.
