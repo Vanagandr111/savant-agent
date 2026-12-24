@@ -748,6 +748,18 @@ function Remove-PinnedGitTree([string]$Path) {
 # Provision git for this host from the pinned pm/lock.json artifact, into
 # the same store slot (<store>\git-<version>-<target>\) pm uses. Returns the
 # git.exe path, or $null when no pinned artifact exists for this target.
+# Is the pinned git already on disk? Read-only: unlike Get-PinnedGit this never
+# downloads or extracts, so a stage can ask "do we have git" without paying for
+# the answer. Stage-Prerequisites uses it to stay honest about a zip install.
+function Test-PinnedGitPresent {
+    $target = "win32-$(Get-WindowsArch)"
+    $pin = $script:GitPinFiles[$target]
+    if (-not $pin) { return $false }
+    $entry = Join-Path (Get-PmStoreRoot) "git-$($script:GitPinVersion)-$target"
+    $gitExe = Join-Path $entry "cmd\git.exe"
+    return [bool]((Test-Path -LiteralPath $gitExe) -and (Test-PinnedGitHttpsReady $gitExe))
+}
+
 function Get-PinnedGit {
     $target = "win32-$(Get-WindowsArch)"
     $pin = $script:GitPinFiles[$target]
@@ -1183,10 +1195,18 @@ $Stages = @(
 )
 $Stages += @{ name = "complete"; title = "Завершение установки"; category = "runtime"; needs_user_input = $false }
 function Stage-Prerequisites {
-    if (-not (Ensure-Git)) {
-        Fail "no pinned Git artifact for this Windows architecture" unsupported_platform
+    # Git is NOT a prerequisite of a runtime.zip install: the payload arrives as a
+    # verified archive, so the only thing that used to justify the 57 MB PortableGit
+    # download here was the clone in Stage-Repository. Ask for it lazily instead --
+    # Stage-Repository still calls Ensure-Git, which installs it on first real use,
+    # so a git-channel install behaves exactly as before while a zip install never
+    # spends the bandwidth.
+    if (Test-PinnedGitPresent) {
+        Write-Ok "prerequisites ok (git already present)"
+    } else {
+        Log "git not installed yet; it will be installed on demand by the stage that needs it"
+        Write-Ok "prerequisites ok (runtime payload needs no git)"
     }
-    Write-Ok "prerequisites ok (git)"
 }
 
 # A treeless checkout must never write a commit-graph: over a graph with changed-path
@@ -2014,7 +2034,18 @@ function Confirm-DesktopArtifact {
 function Stage-Complete {
     $commit = $Commit
     if (-not $commit) {
-        if (-not (Ensure-Git)) { Fail "no pinned Git artifact for this Windows architecture" unsupported_platform }
+        # A runtime.zip install has no git checkout to read a commit from, and paying 57 MB
+        # for a marker at the very end is exactly the "first run always downloads git" this
+        # split exists to remove. The desktop writes .hermes-bootstrap-complete itself once the
+        # payload is in place, so a missing git here is a warning, not a failure; a git-channel
+        # install already ran Ensure-Git in Stage-Repository and still pins its commit.
+        if (-not (Ensure-Git)) {
+            Write-Warn "no git available; the desktop records the completion marker instead"
+            Write-Ok "Hermes Agent install complete (runtime payload). Run: hermes"
+            if ($Channel) { Invoke-InstalledHermes @('update', '--set-channel', $Channel) }
+            Write-PathReloadHint
+            return
+        }
         $commit = Invoke-Native { git -C $InstallDir rev-parse HEAD 2>$null }
     }
     if ($commit) {
