@@ -1007,17 +1007,17 @@ function Write-InstallReceipt([string]$Outcome, [string]$FailedStage, [string]$C
 
 # --- Stage journal (install-state.json) --------------------------------------
 # The ladder used to restart at stage 1 on every run. install-state.json is
-# SHARED with the desktop's install-state.ts: that module owns version,
-# phase, stage, attempts, startedAt, lastError and hashes; this script only
-# reads the file and rewrites it with `stages` + `updatedAt` changed
-# (read-modify-write of the WHOLE object, foreign fields carried through
-# untouched). Shape follows install-state.ts: a stage record is
+# written ONLY by the desktop's install-state.ts: two writers on one file meant
+# a read-modify-write here could silently drop a field the desktop had just
+# written. This side only READS the journal to decide where to resume; a stage
+# that succeeds is reported to the desktop over stdout and TS records it.
+# Shape follows install-state.ts: a stage record is
 # {name, state, at} with at/updatedAt as epoch MILLISECONDS, and state
 # "done" is written only AFTER the stage returned successfully, so a crash
 # mid-stage simply leaves the stage not-done for the next run's resume.
-# Atomic write (tmp + rename), same as install-state.ts's atomicWrite, and
-# every failure here is swallowed: a journal the installer cannot write must
-# never fail the install itself.
+# Read-only: the desktop owns this file, so there is deliberately no write
+# function here. Every failure is swallowed: a journal the installer cannot
+# read must never fail the install itself.
 function Read-InstallStateJournal {
     try {
         $path = Join-Path $HermesHome 'install-state.json'
@@ -1026,42 +1026,6 @@ function Read-InstallStateJournal {
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json)
     } catch { return $null }
-}
-
-function Write-InstallStateJournal([object]$State) {
-    $tmp = $null
-    try {
-        $path = Join-Path $HermesHome 'install-state.json'
-        $dir = Split-Path -Parent $path
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        if ($State.PSObject.Properties['updatedAt']) { $State.updatedAt = $now }
-        else { $State | Add-Member -NotePropertyName updatedAt -NotePropertyValue $now }
-        $json = $State | ConvertTo-Json -Depth 16
-        $tmp = "$path.$PID.$([guid]::NewGuid().ToString('N')).tmp"
-        [IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding $false))
-        Move-Item -LiteralPath $tmp -Destination $path -Force
-    } catch {
-        # A leftover tmp is invisible to every reader (they read the real name).
-        if ($tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
-    }
-}
-
-# Record one stage as done; called only after the stage returned successfully.
-function Save-InstallStateStage([string]$Name) {
-    try {
-        $state = Read-InstallStateJournal
-        if ($null -eq $state) { $state = New-Object psobject }
-        $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $records = @()
-        if ($state.PSObject.Properties['stages'] -and $null -ne $state.stages) {
-            $records = @($state.stages | Where-Object { $_ -and "$($_.name)" -ne $Name })
-        }
-        $records += [pscustomobject]@{ name = $Name; state = 'done'; at = $now }
-        if ($state.PSObject.Properties['stages']) { $state.stages = $records }
-        else { $state | Add-Member -NotePropertyName stages -NotePropertyValue $records }
-        Write-InstallStateJournal $state
-    } catch { }
 }
 
 # Has the journal recorded this stage as finished? "skipped" counts too: the
@@ -2202,8 +2166,8 @@ if ($Stage) {
     }
     try {
         Invoke-StageByName $Stage
-        # Same journal as the ladder: an explicit stage that succeeded is done.
-        Save-InstallStateStage $Stage
+        # No journal write: install-state.json is the desktop's file, and the
+        # -Json frame below is how this side reports the stage so TS records it.
         if ($Json) { Emit-Frame $true $Stage $false $script:StageReason }
         exit 0
     } catch {
@@ -2255,10 +2219,8 @@ try {
         $script:InstallStage = $s.name
         $script:FailureClass = ""
         Invoke-StageByName $s.name
-        # Journal AFTER the stage succeeded (a crash mid-stage leaves it
-        # not-done, so the next run resumes exactly here). Re-read the file:
-        # the desktop side may have written it while the stage ran.
-        Save-InstallStateStage $s.name
+        # No journal write: the desktop records this stage from the frame the
+        # stage emits, so install-state.json has exactly one writer.
     }
     Write-InstallReceipt "success" "none" "none"
     Write-PathReloadHint

@@ -42,7 +42,7 @@ import path from 'node:path'
 import { stripAnsi } from '../../shared/src/ansi'
 
 import { pathEnvKey, storeFirstPath } from './backend-env'
-import { readInstallState } from './install-state'
+import { readInstallState, recordStage } from './install-state'
 import { hiddenWindowsChildOptions } from './windows-child-options'
 
 const IS_WINDOWS = process.platform === 'win32'
@@ -1130,18 +1130,18 @@ async function runBootstrap(opts) {
       })
 
       if (ev.state === 'failed') {
-        // No journal write here on purpose: install-state.json has TWO writers
-        // (this side and install.ps1), and `failAttempt` in main.ts already
-        // records the failed stage the moment this returns. Writing it here as
-        // well was a read-modify-write race on the same `stages` field.
+        // The failure is journaled by `failAttempt` in main.ts the moment this
+        // returns (attempts was already written ahead by beginAttempt), so
+        // writing it here too would only duplicate the single writer's record.
         emit({ type: 'failed', stage: name, error: (ev as any).error || 'stage failed' })
 
         return { ok: false, failedStage: name, error: (ev as any).error }
       }
 
-      // Stage success is journaled by install.ps1 (Save-InstallStateStage),
-      // which owns the `stages` field alongside this module's failure records.
-      // Duplicating it here raced the PowerShell writer for no benefit.
+      // install.ps1 reports the stage over its -Json frame and never writes
+      // install-state.json itself, so this module is the ONLY writer of the
+      // journal — the record has to happen here or resume loses the stage.
+      recordStage(hermesHome, name, 'done')
     }
 
     // 4. Write the bootstrap-complete marker. Fallback (all-zero) stamps are
