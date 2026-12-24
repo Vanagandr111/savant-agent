@@ -46,7 +46,18 @@ export const attachmentTolerantUserText = (value: string): string =>
 /** Either side showing attachment evidence: real refs or rewrite markers. */
 const carriesAttachmentEvidence = (message: ChatMessage): boolean =>
   (message.attachmentRefs ?? []).some(ref => ref.trim().length > 0) ||
-  carriesAttachmentRewrite(chatMessageText(message))
+  carriesAttachmentRewrite(chatMessageText(message)) ||
+  carriesAttachmentPart(message)
+
+/**
+ * The local half can also be an EMBEDDED attachment: a pasted clipboard image
+ * carries no `attachmentRefs` (there is no path to ref) and its text has no
+ * rewrite marker (only the backend stamps those), so refs/markers alone left
+ * every image paste unmatched — its committed twin then painted twice for the
+ * whole turn. A non-text part on a user row is that attachment.
+ */
+const carriesAttachmentPart = (message: ChatMessage): boolean =>
+  (message.parts ?? []).some(part => part.type !== 'text')
 
 /**
  * Same attachment turn, tolerantly: the stored row carries rewrite markers,
@@ -74,10 +85,11 @@ export const sameAttachmentTurn = (stored: ChatMessage, local: ChatMessage): boo
   // A captionless paste strips to the empty caption on both sides, and empty
   // cannot identify a turn: every markers-only stored row would compare equal
   // against any captionless local row, folding one turn's error onto another
-  // paste's reply. Empty matches nothing; such rows take the conservative
-  // preserve path instead.
+  // paste's reply. Empty matches nothing for a text-only row — but a local row
+  // that carries an actual attachment part IS the paste this stored row names,
+  // so the captionless image pair matches (both evidence gates already passed).
   if (!storedTolerant || !localTolerant) {
-    return false
+    return !storedTolerant && !localTolerant && carriesAttachmentPart(local)
   }
 
   return storedTolerant === localTolerant

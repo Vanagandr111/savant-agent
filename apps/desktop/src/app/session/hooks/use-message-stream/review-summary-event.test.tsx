@@ -55,4 +55,25 @@ describe('review.summary event', () => {
 
     expect(stream.state(SID).messages).toHaveLength(0)
   })
+
+  it('a redelivered review.summary does not paint the identical row twice', () => {
+    // The gateway can publish the same summary twice (re-publish, reconnect replay);
+    // each delivery mints a fresh Date.now() id, so the rows are not id-deduped.
+    emit('review.summary', { text: "💾 Self-improvement review: Skill 'linear' created" })
+    emit('review.summary', { text: "💾 Self-improvement review: Skill 'linear' created" })
+
+    const rows = stream.state(SID).messages.filter(message => message.role === 'system')
+
+    expect(rows).toHaveLength(1)
+    expect(stream.text()).toBe("review:Self-improvement review: Skill 'linear' created")
+  })
+
+  it('a different review still gets its own row right after another', () => {
+    emit('review.summary', { text: "💾 Self-improvement review: Skill 'alpha' created" })
+    emit('review.summary', { text: "💾 Self-improvement review: Skill 'beta' created" })
+
+    const rows = stream.state(SID).messages.filter(message => message.role === 'system')
+
+    expect(rows).toHaveLength(2)
+  })
 })
