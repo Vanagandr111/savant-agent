@@ -181,7 +181,9 @@ module.exports = {
   // app.asar.unpacked against the digests recorded in install-state.json.
   // Leave this on and every payload update bricks the install; turn it off
   // without that check and a rewritten asar loads unannounced.
-  fuses: {
+  // The key is `electronFuses` (not `fuses`) -- electron-builder's schema
+  // rejects the latter outright.
+  electronFuses: {
     enableEmbeddedAsarIntegrityValidation: false
   },
   mac: {
