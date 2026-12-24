@@ -76,6 +76,21 @@ describe('swapRuntime', () => {
     expect(listDirs('.old-')).toEqual([])
   })
 
+  test('a hand-written .env survives the swap', () => {
+    // The payload never ships .env, but hermes_cli/main.py reads it as the
+    // project env: losing it to a rename would silently drop the user's config.
+    makeRuntime(runtimeDir(home))
+    fs.writeFileSync(path.join(runtimeDir(home), '.env'), 'MY_TOKEN=keep-me\n', 'utf8')
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    const result = swapRuntime({ home, staging, now: 3_000 })
+
+    expect(result.ok).toBe(true)
+    expect(fs.readFileSync(path.join(runtimeDir(home), '.env'), 'utf8')).toBe('MY_TOKEN=keep-me\n')
+    expect(listDirs('.old-')).toEqual([])
+  })
+
   test('a rename failure leaves both trees for recovery instead of deleting', () => {
     makeRuntime(runtimeDir(home))
     const staging = stagingDir(home, '1.0.67')

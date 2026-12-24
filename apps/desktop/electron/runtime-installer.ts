@@ -143,11 +143,54 @@ function siblings(home: string, prefix: string): string[] {
 }
 
 /**
+ * Files the shipped payload never contains but a live checkout may carry.
+ *
+ * Kept in step with hermes_cli/update_cmd_zip.py's _ZIP_PRESERVED_TOP_LEVEL:
+ * that module owns `hermes update` on a Windows box with broken git and already
+ * decided these are not the payload's to discard. This list exists so a
+ * runtime.zip swap does not silently regress it -- .env is the one that bites,
+ * because the backend reads it as the project env (hermes_cli/main.py) and a
+ * user who set it by hand would lose it to a rename.
+ */
+const PRESERVED_TOP_LEVEL = ['.env'] as const
+
+/**
+ * Copy the previous runtime's preserved files into the freshly promoted tree.
+ *
+ * Runs after staging has become `hermes-agent` and BEFORE `.old-<ts>` is
+ * removed, so the source still exists. Best effort by design: a file we cannot
+ * copy must not fail a swap that already succeeded -- the old tree stays
+ * readable until the caller deletes it.
+ */
+function carryPreservedFiles(from: string, to: string): string[] {
+  const carried: string[] = []
+  for (const name of PRESERVED_TOP_LEVEL) {
+    const source = path.join(from, name)
+    if (!exists(source)) continue
+    try {
+      fs.cpSync(source, path.join(to, name), { recursive: true, force: true })
+      carried.push(name)
+    } catch (error) {
+      console.error(
+        `[hermes] could not carry ${name} into the new runtime: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+  return carried
+}
+
+/**
  * Swap `staging` in as the live runtime, keeping the old one until the end.
  *
  * The old tree is renamed, never deleted first: a crash between the two renames
  * leaves `.old-<ts>` for `recoverSwap` to restore, which is the whole point of
  * the dance.
+ *
+ * Requires the backend to be stopped first: on Windows a rename over a tree a
+ * process has open files in fails with EPERM/EBUSY, and the gateway executes
+ * code out of `hermes-agent/hermes_cli/main.py` (gateway_state.json). The
+ * caller owns that teardown -- main.ts already has teardownPrimaryBackendAndWait
+ * -- this function only refuses rather than half-renaming.
  */
 export function swapRuntime(opts: { home: string; staging: string; now?: number }): SwapOutcome {
   const { home, staging } = opts
@@ -163,6 +206,11 @@ export function swapRuntime(opts: { home: string; staging: string; now?: number 
   try {
     if (exists(live)) fs.renameSync(live, outgoing)
     fs.renameSync(staging, live)
+    // Before the old tree goes: this is the only copy of a hand-written .env.
+    const carried = exists(outgoing) ? carryPreservedFiles(outgoing, live) : []
+    if (carried.length > 0) {
+      console.log(`[hermes] carried from the previous runtime: ${carried.join(', ')}`)
+    }
     if (exists(outgoing)) removeTree(outgoing)
   } catch (error) {
     // The rename failed half-way: leave both trees for recoverSwap, which runs
