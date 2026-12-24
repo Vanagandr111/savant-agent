@@ -533,6 +533,11 @@ def quarantine(path: Path) -> Path | None:
     earlier attempt already left is replaced. A rename that cannot happen only warns -- the
     original failure is what the caller still raises -- and the collector reclaims a ``.failed``
     tree a day later like any other unselected generation.
+
+    Only the LAST failure is worth its disk. Every attempt builds a fresh ``<uuid>`` generation, so
+    replacing the same-named target was not enough: two failures on a slow link left two trees and
+    the daily GC was the only thing that ever reclaimed them. Older ``.failed`` siblings in the
+    same parent are dropped here, which bounds a run of failures to one tree's worth of space.
     """
     target = path.with_name(path.name + FAILED_SUFFIX)
     try:
@@ -542,4 +547,25 @@ def quarantine(path: Path) -> Path | None:
     except OSError as error:
         print(f"could not keep {path} for diagnosis: {error}", file=sys.stderr)
         return None
+    _drop_older_failed_siblings(target)
     return target
+
+
+def _drop_older_failed_siblings(keep: Path) -> None:
+    """Keep only `keep`; sweep the other ``.failed`` trees in its parent.
+
+    Best effort by design: a diagnostic tree we cannot delete is not a reason to
+    fail a build that already failed once.
+    """
+    parent = keep.parent
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry == keep or not entry.name.endswith(FAILED_SUFFIX):
+            continue
+        try:
+            remove_tree(entry)
+        except OSError as error:
+            print(f"could not reclaim stale {entry}: {error}", file=sys.stderr)
