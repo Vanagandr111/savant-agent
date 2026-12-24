@@ -518,3 +518,28 @@ def remove_tree(path: Path) -> None:
 
     handler = {"onexc": _retry_writable} if sys.version_info >= (3, 12) else {"onerror": _retry_writable}
     shutil.rmtree(long_root(path), **handler)
+
+
+# What a build that died keeps its tree under, so it can still be read afterwards.
+FAILED_SUFFIX = ".failed"
+
+
+def quarantine(path: Path) -> Path | None:
+    """Rename a failed build to ``<name>.failed`` instead of deleting it.
+
+    The tree is the diagnosis: a partial generation shows where the build stopped, and an install
+    that lost it to a dropped connection starts the next attempt from nothing. The rename stays in
+    the path's own parent, so it costs what rmtree would have cost the other way round; a target an
+    earlier attempt already left is replaced. A rename that cannot happen only warns -- the
+    original failure is what the caller still raises -- and the collector reclaims a ``.failed``
+    tree a day later like any other unselected generation.
+    """
+    target = path.with_name(path.name + FAILED_SUFFIX)
+    try:
+        if target.exists():
+            remove_tree(target)
+        shutil.move(long_root(path), long_root(target))
+    except OSError as error:
+        print(f"could not keep {path} for diagnosis: {error}", file=sys.stderr)
+        return None
+    return target

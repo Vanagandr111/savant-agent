@@ -12,14 +12,13 @@ from dataclasses import dataclass, replace
 import io
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from typing import TextIO
 
-from pm.filesystem import long_root, native
+from pm.filesystem import native, quarantine
 from pm.index_config import TIMEOUT_HINT, bridged_index_settings, is_forwarded, is_index_redirect
 from pm.package import InstallError
 from pm.progress import LiveTail, TextSink, verbose_output
@@ -404,7 +403,11 @@ def managed_environment(destination: Path, *, python: Path | None = None,
 
 @contextmanager
 def _fresh_build(environment: PythonEnvironment, *, sealed: bool, lock: Path | None = None) -> Iterator[None]:
-    """Own only the output claimed by this build, including failed validation."""
+    """Own only the output claimed by this build, including failed validation.
+
+    A build that dies keeps its tree as ``<name>.failed`` for diagnosis instead of losing it:
+    a retry starts from the destination this invocation claimed, never from the failed one.
+    """
     out = environment.destination
     # A concurrent creator wins intact: never enter cleanup before mkdir succeeds.
     out.mkdir(parents=True)
@@ -415,7 +418,7 @@ def _fresh_build(environment: PythonEnvironment, *, sealed: bool, lock: Path | N
         if sealed:
             prune_site_pth(out)
     except BaseException:
-        shutil.rmtree(long_root(out), ignore_errors=True)
+        quarantine(out)
         raise
 
 

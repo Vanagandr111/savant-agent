@@ -810,7 +810,9 @@ def test_live_apply_keeps_selection_on_failed_union(locked_project, tmp_path, mo
         Venv().apply(["chosen"], plugin_dirs=[source / "member"])
     assert selected_venv(source) == prepared["environment"]
     assert facts.path.read_bytes() == prior_facts
-    assert set(generations.iterdir()) == prior_generations
+    leftover = set(generations.iterdir()) - prior_generations
+    assert len(leftover) == 1 and next(iter(leftover)).name.endswith(".failed"), \
+        "the failed build is kept as <uuid>.failed and nothing else is created"
     assert (source / "uv.lock").read_bytes() == source_lock
     assert env == original_env
 
