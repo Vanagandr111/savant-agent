@@ -113,6 +113,27 @@ canonical_method("session.mutate", params=SessionMutateParams, result=SessionMut
                      "delete, rewind, reset, model, reasoning, workspace, edit_policy, compress, import).")
 
 
+class SessionPickDeclineParams(Params):
+    """A viewer's answer "keep the current model" to the pending guarded-model ask
+    (``session.updated`` with ``status: confirmation_required``): it clears the session's
+    ``awaiting_confirm`` deferred-pick slot so re-attaching that chat never re-asks the same
+    question. ``confirm`` must be the ask's own token — a decline carrying a superseded token is
+    answered ``stale`` and clears nothing, so a stale decline can never drop a newer ask."""
+
+    session_id: str
+    confirm: str
+
+
+class SessionPickDeclineResult(Result):
+    session_id: str
+    status: Literal["declined", "stale", "absent"]
+
+
+canonical_method("session.pick.decline", params=SessionPickDeclineParams, result=SessionPickDeclineResult,
+                 doc="Clear the session's pending guarded model pick the viewer declined (keep the "
+                     "current model); re-attach stops re-asking it.")
+
+
 class SessionPruneParams(Params):
     """Exactly one of ``filters`` (``older_than_days``, ``source`` and ``PruneCriteria`` fields, as
     ``hermes sessions prune`` builds them), ``never_active_days`` (``--never-active``), ``ids`` (the

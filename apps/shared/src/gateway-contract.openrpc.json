@@ -11037,7 +11037,8 @@
                 "enum": [
                   "native",
                   "aux_fast",
-                  "aux_detailed"
+                  "aux_detailed",
+                  "off"
                 ],
                 "type": "string"
               },
@@ -26523,16 +26524,9 @@
             "type": "boolean"
           },
           "supports_vision": {
-            "default": null,
+            "default": false,
             "title": "Supports Vision",
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "boolean"
           },
           "can_disable_reasoning": {
             "anyOf": [
@@ -40750,7 +40744,8 @@
                 "enum": [
                   "native",
                   "aux_fast",
-                  "aux_detailed"
+                  "aux_detailed",
+                  "off"
                 ],
                 "type": "string"
               },
@@ -41804,7 +41799,8 @@
                 "enum": [
                   "native",
                   "aux_fast",
-                  "aux_detailed"
+                  "aux_detailed",
+                  "off"
                 ],
                 "type": "string"
               },
@@ -42222,6 +42218,50 @@
           "session_id"
         ],
         "title": "SessionParams",
+        "type": "object"
+      },
+      "SessionPickDeclineParams": {
+        "additionalProperties": false,
+        "description": "A viewer's answer \"keep the current model\" to the pending guarded-model ask\n(``session.updated`` with ``status: confirmation_required``): it clears the session's\n``awaiting_confirm`` deferred-pick slot so re-attaching that chat never re-asks the same\nquestion. ``confirm`` must be the ask's own token \u2014 a decline carrying a superseded token is\nanswered ``stale`` and clears nothing, so a stale decline can never drop a newer ask.",
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "confirm": {
+            "title": "Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "confirm"
+        ],
+        "title": "SessionPickDeclineParams",
+        "type": "object"
+      },
+      "SessionPickDeclineResult": {
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "declined",
+              "stale",
+              "absent"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "status"
+        ],
+        "title": "SessionPickDeclineResult",
         "type": "object"
       },
       "SessionPruneParams": {
@@ -54172,6 +54212,24 @@
         "name": "result",
         "schema": {
           "$ref": "#/components/schemas/SessionMutateResult"
+        }
+      }
+    },
+    {
+      "name": "session.pick.decline",
+      "summary": "Clear the session's pending guarded model pick the viewer declined (keep the current model); re-attach stops re-asking it.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/SessionPickDeclineParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/SessionPickDeclineResult"
         }
       }
     },

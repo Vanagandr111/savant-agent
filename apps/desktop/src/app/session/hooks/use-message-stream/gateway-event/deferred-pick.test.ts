@@ -127,4 +127,48 @@ describe('handleDeferredPickEvent', () => {
     expect(requestGatewayForAgent).toHaveBeenCalledWith(null, 'default', 'session.model', {
       confirm: 'token', payload: { model: 'guarded', provider: 'custom', reasoning: 'high' }, session_id: 's' })
   })
+
+  it("a background session's guarded ask never opens a dialog over the open chat", () => {
+    const { ctx } = context({ confirm: 'token', confirm_message: 'Costly', operation: 'model',
+      payload: { model: 'quasar-v0.2' }, session_id: 'other', status: 'confirmation_required',
+      target_model: 'quasar-v0.2' }, { isActiveEvent: false, sessionId: 'other' })
+
+    // Handled (the event is consumed), but quietly: no dialog, no toast, no request.
+    expect(handleDeferredPickEvent(ctx)).toBe(true)
+    expect(surfaceModelSwitchConfirm).not.toHaveBeenCalled()
+    expect(notifyError).not.toHaveBeenCalled()
+    expect(requestGatewayForAgent).not.toHaveBeenCalled()
+    expect((ctx.deps.queryClient.invalidateQueries as ReturnType<typeof vi.fn>)).toHaveBeenCalled()
+  })
+
+  it("a background session's refusal updates state without a toast over the open chat", () => {
+    const { ctx } = context({ model: 'frozen', operation: 'model', provider: 'openrouter',
+      reason: 'model_resolution_failed', session_id: 's', status: 'refused', target_model: 'picked' },
+    { isActiveEvent: false })
+
+    expect(handleDeferredPickEvent(ctx)).toBe(true)
+    expect(notifyError).not.toHaveBeenCalled()
+    expect((ctx.deps.queryClient.invalidateQueries as ReturnType<typeof vi.fn>)).toHaveBeenCalled()
+  })
+
+  it('declining the guarded ask tells the gateway to clear the pending slot', async () => {
+    setCurrentModelTransient('guarded')
+    setCurrentProviderTransient('custom')
+    surfaceModelSwitchConfirm.mockImplementationOnce((async (options: { onDecline?: () => void }) => {
+      options.onDecline?.()
+
+      return false
+    }) as never)
+
+    const { ctx } = context({ committed_model: 'frozen', committed_provider: 'openrouter', confirm: 'token',
+      operation: 'model', payload: { model: 'guarded', provider: 'custom' }, session_id: 's',
+      status: 'confirmation_required', target_model: 'guarded' })
+
+    expect(handleDeferredPickEvent(ctx)).toBe(true)
+    await vi.waitFor(() => expect(requestGatewayForAgent).toHaveBeenCalledWith(
+      null, 'default', 'session.pick.decline', { confirm: 'token', session_id: 's' }))
+    expect(surfaceModelSwitchConfirm).toHaveBeenCalledWith(expect.objectContaining({ onDecline: expect.any(Function) }))
+    // The confirmed resend is a separate call: declining never applies the pick.
+    expect(requestGatewayForAgent).not.toHaveBeenCalledWith(null, 'default', 'session.model', expect.anything())
+  })
 })

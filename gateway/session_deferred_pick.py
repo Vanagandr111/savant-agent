@@ -50,6 +50,33 @@ async def reask_on_attach(authority, ref, live):
         authority._schedule(ref)
 
 
+async def decline_pick(authority, ref, params):
+    """A viewer answered the guarded ask with "keep the current model": clear the slot's
+    ``awaiting_confirm`` so the next attach of that chat never re-asks the same question — the
+    desktop's decline used to be client-only, and ``reask_on_attach`` re-armed the ask forever.
+
+    The decline carries the ask's own token: a decline for an ask that was superseded (a fresh
+    token) answers ``stale`` and clears nothing, so a stale answer can never drop a newer ask.
+    ``forget_deferred_pick`` is compare-and-set on the raw slot text, so a boundary commit racing
+    this clear keeps whichever write lands second. Blocking SQLite off the loop, like the rest of
+    this module's slot writes."""
+    import asyncio
+    from gateway.session_persistence import authority_persistence
+    from persistence.core.errors import AuthorityRefusal
+    confirm = params.get('confirm')
+    if not isinstance(confirm, str) or not confirm.strip():
+        raise AuthorityRefusal('invalid_params', field='confirm')
+    store = authority_persistence(authority)
+    stored = await asyncio.to_thread(store.runtime.deferred_pick, ref.session_id)
+    if stored is None:
+        return {'session_id': ref.session_id, 'status': 'absent'}
+    if stored.pick.get('awaiting_confirm') != confirm:
+        return {'session_id': ref.session_id, 'status': 'stale'}
+    await asyncio.to_thread(store.runtime.forget_deferred_pick, ref.session_id, stored=stored.stored)
+    logger.info('deferred model pick on %s declined by a viewer: slot cleared', ref.session_id)
+    return {'session_id': ref.session_id, 'status': 'declined'}
+
+
 async def _commit(authority, ref, entry, operation):
     """Commit the deferred *entry* as an *operation* mutation. Returns None while a worker still holds
     the transcript (the pick waits for the next boundary), else the mutation's result."""
@@ -120,6 +147,25 @@ async def apply_deferred_pick(authority, ref, live):
         # that still applies mints a fresh token (the stored one is never replayed as consent).
         pick = {k: v for k, v in pick.items() if k != 'awaiting_confirm'}
     live.reask_pick = False
+    # A slot whose target IS the session's model asks a question with no answer to give: the switch
+    # it was waiting for already landed the same selection (a stale ask survives a restart or an
+    # owner that never answered). Clear it instead of re-asking on every attach.
+    payload = pick.get('payload')
+    if isinstance(payload, dict) and isinstance(payload.get('model'), str) and payload['model'].strip():
+        target = payload['model'].strip()
+        try:
+            from gateway.session_mutation_model import configured_default, is_model_reset
+            if is_model_reset(payload):  # a reset's target is the default it adopts, not "reset"
+                target = str(configured_default(authority)[0] or '').strip()
+        except Exception:
+            pass
+        row = await asyncio.to_thread(store.sessions.get, ref.session_id)
+        current = str(getattr(row, 'model', '') or '').strip() if row is not None else ''
+        if target and current and target.casefold() == current.casefold():
+            await asyncio.to_thread(store.runtime.forget_deferred_pick, ref.session_id, stored=raw)
+            logger.info('deferred model pick on %s cleared: %s is already the session model',
+                        ref.session_id, target)
+            return
     result = await _commit(authority, ref, pick, 'model')
     if result is None:
         return
@@ -131,6 +177,17 @@ async def apply_deferred_pick(authority, ref, live):
                                 confirm=result['confirm'])
         current = await asyncio.to_thread(store.sessions.get, ref.session_id)
         provider = current.model_config.get('provider') if current else None
+        # Source of the ask, always visible in the log: which pick (principal/request) a viewer is
+        # being asked to confirm, and which guards flagged it (a quasar ask is never anonymous).
+        try:
+            from gateway.session_mutation_model import is_model_reset
+            is_reset = bool(is_model_reset(pick['payload']))
+        except Exception:
+            is_reset = False
+        logger.info('guarded model pick ask on %s: target=%s reset=%s principal=%s request_id=%s guards=%s',
+                    ref.session_id, pick['payload'].get('model'), is_reset,
+                    pick.get('principal_id'), pick.get('request_id'),
+                    ','.join(result.get('guards') or []))
         # The committed selection rides along, so a viewer that declines paints it back.
         live.event_stream.publish(ref.session_id, {
             **result, 'payload': pick['payload'], 'committed_model': current.model if current else None,
