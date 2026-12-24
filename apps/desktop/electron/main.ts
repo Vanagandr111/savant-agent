@@ -355,6 +355,8 @@ import { createHudSnapShortcut } from './hud-snap-shortcut'
 import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
 import { INSTALL_STAMP, installShape } from './install-stamp'
+import { isInstallInProgress, readInstallState, beginAttempt, cancelAttempt, completeAttempt, failAttempt, isTerminal, migrateLegacyInstallState, resetAttempts, type InstallState } from './install-state'
+import { downloadResumable } from './downloader'
 import type { InstallStamp } from './install-stamp'
 import { createKeepAwakeController } from './keep-awake-controller'
 import { launchBuildIdentity } from './launch-build-identity'
@@ -1300,6 +1302,19 @@ if (INSTALL_STAMP) {
 const DESKTOP_PROFILE_CONFIG_PATH: string = path.join(app.getPath('userData'), 'active-profile.json')
 
 const HERMES_HOME: string = resolveMainSavantHome(app.getPath('home'))
+
+// Translate the legacy four-marker layout into install-state.json exactly once,
+// before anything reads it. A home that already finished installing must come
+// up `ready` with zero attempts — otherwise the new attempt cap would treat a
+// healthy existing install as a first failure and walk it to the terminal
+// screen on the next two launches.
+try {
+  if (migrateLegacyInstallState(HERMES_HOME)) {
+    console.log('[hermes] install-state.json migrated from legacy bootstrap markers')
+  }
+} catch {
+  // Migration is best-effort: a failure here must not stop the app from booting.
+}
 
 // #77311: `desktop.electron_flags` and the renderer heap ceiling
 // (`desktop.renderer_max_old_space_mb`) used to reach Chromium only through
@@ -5342,6 +5357,38 @@ async function ensureRuntime(
       bootstrapSettleResolve = resolve
     })
 
+    // Write-ahead attempt: `attempts` is incremented and flushed BEFORE any
+    // stage runs, so a crash mid-install still counts. That is what makes the
+    // terminal screen reachable instead of a silent forever-retry — and the
+    // lock it takes is the same one every update check consults, so nothing
+    // offers to update a half-installed app.
+    //
+    // The cap is checked BEFORE counting: reading the state first means a
+    // launch onto an already-terminal install does not keep incrementing
+    // `attempts` forever, it just stops.
+    const beforeAttempt = readInstallState(HERMES_HOME)
+    if (isTerminal(beforeAttempt)) {
+      // Two attempts already burned: stop, name the stage and offer the log
+      // instead of burning a third try on the same failure.
+      const terminalError = new Error(describeTerminalInstall(beforeAttempt)) as any
+      terminalError.isBootstrapFailure = true
+      terminalError.installTerminal = true
+      throw terminalError
+    }
+
+    const attempt = beginAttempt(HERMES_HOME, {
+      version: app.getVersion(),
+      stage: 'prerequisites'
+    })
+    if (!attempt.ok) {
+      const lockedError = new Error(
+        `Savant install already running (pid ${attempt.holder?.pid ?? 'unknown'}). Wait for it to finish, then retry.`
+      ) as any
+      lockedError.isBootstrapFailure = true
+      lockedError.bootstrapLocked = true
+      throw lockedError
+    }
+
     // The repair request has been honoured by reaching the installer; clear it
     // so a later boot isn't forced through bootstrap again.
     bootstrapRepairRequested = false
@@ -5405,6 +5452,16 @@ async function ensureRuntime(
       writeMarker: writeBootstrapMarker,
       gitBinary: resolveGitBinary()
     })
+    } catch (unexpected) {
+      // runBootstrap normally RETURNS its failure; an exception escaping it
+      // (spawn blew up, the manifest could not be parsed) would otherwise
+      // leave the write-ahead attempt counted AND the lock held, and a held
+      // lock is a dead end for every update check until the stale timeout.
+      failAttempt(HERMES_HOME, {
+        stage: null,
+        message: unexpected instanceof Error ? unexpected.message : String(unexpected)
+      })
+      throw unexpected
     } finally {
       clearInterval(bootstrapHeartbeat)
       // Release the update gate and wake any updater waiting to install: the
@@ -5419,6 +5476,10 @@ async function ensureRuntime(
     bootstrapAbortController = null
 
     if (bootstrapResult.cancelled) {
+      // A cancel is a choice, not a failure: hand the counted attempt back and
+      // drop the lock, otherwise two deliberate cancels reach the terminal
+      // screen and the held lock silences every update check.
+      cancelAttempt(HERMES_HOME)
       const cancelledError = new Error('Savant install was cancelled.') as any
       cancelledError.isBootstrapFailure = true
       cancelledError.bootstrapCancelled = true
@@ -5427,6 +5488,13 @@ async function ensureRuntime(
     }
 
     if (!bootstrapResult.ok) {
+      // Write-ahead counter makes this the moment the cap is checked: the
+      // second failure flips `phase` to `terminal`, which the next launch reads
+      // before spawning anything.
+      failAttempt(HERMES_HOME, {
+        stage: bootstrapResult.failedStage || null,
+        message: bootstrapResult.error || 'stage failed'
+      })
       // Plain lead sentence + trailing "Details:" line; the install overlay
       // shows this verbatim and offers Reload and retry / Open logs itself.
       const bootstrapError = new Error(
@@ -5442,6 +5510,9 @@ async function ensureRuntime(
       throw bootstrapError
     }
 
+    // Full success: reset the write-ahead counter and release the lock so the
+    // next launch starts from zero instead of inheriting this run's attempts.
+    completeAttempt(HERMES_HOME, { version: app.getVersion() })
     rememberLog('[bootstrap] bootstrap complete; marker written. Re-resolving backend.')
 
     // Resolve the newly published launcher after the installer completes.
@@ -14170,6 +14241,11 @@ ipcMain.handle('hermes:bootstrap:reset', async () => {
   bootstrapFailure = null
   backendStartFailure = null
   remoteReauthFailure = null
+  // The terminal screen exists to stop the AUTOloop; «Повторить» is the
+  // explicit human override, so it hands the attempts back and lets a fresh
+  // run start from zero. Without this the button would be a no-op — the cap
+  // would still read 2 and the next launch would stop again immediately.
+  resetAttempts(HERMES_HOME)
   getFirstRunSetupGate().resetForRetry()
   resetBootstrapSnapshot()
 
@@ -18379,11 +18455,23 @@ function isDevBuild(): boolean {
   return INSTALL_STAMP?.branch === 'dev' || packagedReleaseChannel(INSTALL_STAMP) === 'dev'
 }
 
-async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
+async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<SavantUpdateInfo> {
   const current = app.getVersion()
+  // Zero-self-update: while an install owns the home, no path may even ask the
+  // feed. This one check guards all three callers (the 20s startup timer,
+  // `savant:update-check`, `hermes:updates:check`) — they all funnel here.
+  if (isInstallInProgress(HERMES_HOME)) {
+    rememberLog('[savant] update check suppressed: installInProgress lock is held')
+    return { available: false, current, error: 'install-in-progress' }
+  }
   try {
     const feedUrl = savantUpdateFeedUrl()
-    const response = await fetch(feedUrl, { headers: { 'cache-control': 'no-cache' } })
+    // Bounded: a hung feed must never hold the UI (or a bootstrap) hostage.
+    // 10s is a stall bound on one small JSON document, not a total budget.
+    const response = await fetch(feedUrl, {
+      headers: { 'cache-control': 'no-cache' },
+      signal: AbortSignal.timeout(10_000)
+    })
     if (!response.ok) {
       // A dev-feed failure must be nameable: the user opted into dev builds, and a silent
       // available:false would stop every update with nothing in the log to explain it.
@@ -18405,7 +18493,17 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     // older than the running build, and that is the point of the switch.
     const savedChannel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
     const rollback = savedChannel !== 'main' && isDevBuild()
-    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed, rollback })
+    // `target` is the version install-state says we are installing: a feed that
+    // merely matches it is not news, it is the thing already in flight.
+    const target = readInstallState(HERMES_HOME).version ?? undefined
+    const verdict = savantUpdateAvailability({
+      feedVersion: feed.version,
+      current,
+      skewed,
+      target,
+      manual: opts.manual === true,
+      rollback
+    })
 
     // A feed older than the install is never offered; say so in the log so a
     // "why is there no update" report shows the cause instead of silence.
@@ -18430,63 +18528,90 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
   }
 }
 
+/**
+ * Text for the terminal screen: two failed attempts, no automatic third.
+ *
+ * Names the stage that broke and the attempt count, because the only useful
+ * next step for the user is "look at the log for that stage" — not another
+ * silent retry of the same 135 MB download.
+ */
+function describeTerminalInstall(state: InstallState): string {
+  const stage = state.stage ? ` (stage «${state.stage}»)` : ''
+  const reason = state.lastError ? ` Last error: ${state.lastError.message}` : ''
+  return (
+    `Savant could not complete the installation after ${state.attempts} attempts${stage}.` +
+    ` Automatic retries are stopped.` +
+    `${reason} Open the install log to see the failing stage, then press «Повторить».`
+  )
+}
+
 async function savantDownloadUpdate(
   url: string,
   version: string,
   progress?: UpdateProgressWindow
 ): Promise<string> {
-  const dir = path.join(app.getPath('temp'), 'savant-update')
+  // Downloads live under the app's own cache, not %TEMP%: Windows Defender
+  // quarantines fresh `*.exe.part` files it sees there (see the old error text
+  // below), and a stable `<key>.dl` is what makes a retry resume.
+  const dir = path.join(app.getPath('userData'), 'cache', 'downloads')
   fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, `Savant-${version}-setup.exe`)
-  // Three paths can download at once — the silent auto-update, the prompt
-  // dialog and a hand-clicked install — and they share this file name. One
-  // shared .part made the second rename fail with ENOENT after the first
-  // claimed the file, so every download gets its own staging name.
-  const part = `${file}.${process.pid}.${Date.now()}.part`
   rememberLog(`[savant] download start: ${url}`)
-  await new Promise<void>((resolve, reject) => {
-    const out = fs.createWriteStream(part)
-    let settled = false
-    const fail = (error: Error) => {
-      if (settled) return
-      settled = true
-      out.destroy()
-      fs.rmSync(part, { force: true })
-      reject(error)
+
+  const mirrors = [url, ...GITHUB_MIRRORS_FOR(url, version)]
+  const result = await downloadResumable({
+    urls: mirrors,
+    destDir: dir,
+    // The feed carries a digest only after Phase 6 ships it; until then the
+    // version names the file and the digest is reported after the fact.
+    ...(version ? { key: `Savant-${version}-setup.exe` } : {}),
+    stallMs: 30_000,
+    onProgress: p => {
+      if (!progress) return
+      if (p.status === 'retrying') {
+        progress.show(p.message ?? 'Переподключение…', p.total ? (p.received / p.total) * 100 : 0)
+        rememberLog(`[savant] download ${p.message ?? 'retrying'} (mirror ${p.mirror + 1}/${mirrors.length})`)
+        return
+      }
+      const percent = p.total ? (p.received / p.total) * 100 : 0
+      const mbps = (p.bytesPerSecond / (1024 * 1024)).toFixed(1)
+      progress.show(
+        p.status === 'verifying' ? 'Проверка целостности…' : `Скачивание… ${mbps} МБ/с`,
+        percent
+      )
     }
-    https
-      .get(url, { headers: { 'user-agent': `Savant-Updater/${app.getVersion()}` } }, response => {
-        if (response.statusCode !== 200) {
-          fail(new Error(`HTTP ${response.statusCode}`))
-          return
-        }
-        const total = Number(response.headers['content-length'] ?? 0)
-        let seen = 0
-        response.on('data', (chunk: Buffer) => {
-          seen += chunk.length
-          if (total > 0) progress?.show('Скачивание установщика…', (seen / total) * 100)
-        })
-        response.pipe(out)
-        out.on('finish', () =>
-          out.close(() => {
-            settled = true
-            resolve()
-          })
-        )
-        out.on('error', fail)
-      })
-      .on('error', fail)
   })
-  if (!fs.existsSync(part)) {
-    // A staged file that vanished mid-download is almost always an endpoint
-    // (Defender quarantines fresh .exe.part files in Temp) — say so instead of
-    // surfacing the raw rename error from the next call.
-    throw new Error('файл скачивания исчез, пока он шёл — проверьте антивирус')
+
+  if (!result.ok) {
+    rememberLog(`[savant] download failed after ${result.attempts} attempt(s): ${result.error}`)
+    throw new Error(`не удалось скачать обновление: ${result.error}`)
   }
-  fs.renameSync(part, file)
+
+  // The verifier's own name (`<key>.dl`) is not something an .exe should keep:
+  // rename to the expected installer name only once the bytes are in place.
+  const file = path.join(dir, `Savant-${version}-setup.exe`)
+  if (result.path !== file) {
+    fs.rmSync(file, { force: true })
+    fs.renameSync(result.path, file)
+  }
   const size = fs.statSync(file).size
-  rememberLog(`[savant] download ready: ${file} (${size} bytes)`)
+  rememberLog(
+    `[savant] download ready: ${file} (${size} bytes, sha256 ${result.sha256.slice(0, 12)}…, ${result.attempts} attempt(s), ${result.fromCache ? 'cached' : 'fresh'})`
+  )
   return file
+}
+
+/**
+ * Mirrors for a feed URL: the primary host plus the GitHub release asset, so a
+ * slow or dead primary does not hold the whole update hostage. Both are tried
+ * in order; two consecutive failures on one flip to the other.
+ */
+function GITHUB_MIRRORS_FOR(url: string, version: string): string[] {
+  const asset = /([^/]+\.exe)$/.exec(url)?.[1] ?? (version ? `Savant-${version}-win-x64.exe` : null)
+  if (!asset) return []
+  const tag = version ? `v${version}` : null
+  if (!tag) return []
+  const mirror = `https://github.com/Vanagandr111/savant-agent/releases/download/${tag}/${asset}`
+  return mirror === url ? [] : [mirror]
 }
 
 async function savantPromptUpdate(): Promise<void> {
@@ -18771,6 +18896,12 @@ async function installUpdateAndQuit(info: {
 
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
+  // Zero-self-update: the install lock wins over everything below, including
+  // the dialog. A refused check must not even reach the feed.
+  if (isInstallInProgress(HERMES_HOME)) {
+    rememberLog('[savant] update offer skipped: installInProgress lock is held')
+    return
+  }
   // The9-step setup owns the screen: never drop an update modal on top of it.
   // The gate re-checks after every await, so a check that started while idle
   // but resolves after the bootstrap began is dropped too.
