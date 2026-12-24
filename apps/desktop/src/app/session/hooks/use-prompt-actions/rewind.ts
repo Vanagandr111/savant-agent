@@ -700,6 +700,43 @@ export function appendMidTurnUserMessage<State extends LiveStreamState>(state: S
   return { ...sealed, messages: [...sealed.messages, message] }
 }
 
+/**
+ * A kickoff notice (`/goal`'s `⊙ Цель задана …`) belongs ABOVE the reply it started, never at
+ * the tail after that reply and the review row that follows it. Insert it before the live
+ * bubble while the turn streams; otherwise walk back from the tail past system rows (the
+ * review) to the trailing assistant reply and insert there — a newer user turn means there is
+ * nothing to precede, so the notice appends. Unlike `appendMidTurnUserMessage` this never seals
+ * the stream: the kickoff's deltas keep streaming below the inserted row, and `streamId` stays.
+ */
+export function appendNoticeBeforeReply<State extends LiveStreamState>(state: State, message: ChatMessage): State {
+  const messages = [...state.messages]
+  const liveIndex = state.streamId ? messages.findIndex(candidate => candidate.id === state.streamId) : -1
+  let at = liveIndex
+
+  if (at < 0) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const role = messages[index].role
+
+      if (role === 'user') {
+        break
+      }
+
+      if (role === 'assistant') {
+        at = index
+        break
+      }
+    }
+  }
+
+  if (at < 0) {
+    messages.push(message)
+  } else {
+    messages.splice(at, 0, message)
+  }
+
+  return { ...state, messages }
+}
+
 interface LiveStreamState {
   interimBoundaryPending: boolean
   messages: ChatMessage[]

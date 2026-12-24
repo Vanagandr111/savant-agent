@@ -42,6 +42,7 @@ import path from 'node:path'
 import { stripAnsi } from '../../shared/src/ansi'
 
 import { pathEnvKey, storeFirstPath } from './backend-env'
+import { readInstallState, recordStage } from './install-state'
 import { hiddenWindowsChildOptions } from './windows-child-options'
 
 const IS_WINDOWS = process.platform === 'win32'
@@ -245,6 +246,53 @@ function hasExistingGitCheckout(activeRoot) {
     return fs.existsSync(path.join(activeRoot, '.git'))
   } catch {
     return false
+  }
+}
+
+/**
+ * Do the on-disk facts a stage promises still hold?
+ *
+ * The journal says "this finished once"; it cannot say "it is still true".
+ * A stage may be marked done and yet its output be gone (a wiped checkout, a
+ * deleted venv), so skipping on the journal alone would restart the app on a
+ * half-built runtime — the very failure this resume exists to prevent.
+ *
+ * Unknown stage names return `false`: a stage this code has no model of must
+ * re-run rather than be trusted blindly.
+ */
+function stagePreconditionsHold(stageName: string, activeRoot: string, hermesHome: string): boolean {
+  const exists = (target: string): boolean => {
+    try {
+      return fs.existsSync(target)
+    } catch {
+      return false
+    }
+  }
+
+  switch (stageName) {
+    case 'prerequisites':
+      // The stage's own promise: its tools are in the PM store.
+      return exists(path.join(hermesHome, 'tools'))
+    case 'repository':
+      // A repo dir without a readable HEAD is not a checkout we can trust.
+      return hasExistingGitCheckout(activeRoot)
+    case 'venv':
+    case 'python-deps':
+      // PM owns the environment; its generations live under installs/<key>.
+      return exists(path.join(hermesHome, 'installs'))
+    case 'config':
+      return exists(path.join(hermesHome, 'logs')) || exists(path.join(hermesHome, 'config.yaml'))
+    case 'products':
+      // The TUI/web/desktop products land in the checkout's ui-tui/ui-web.
+      return exists(path.join(activeRoot, 'ui-tui')) || exists(path.join(activeRoot, 'ui-web'))
+    case 'gateway':
+    case 'setup':
+    case 'complete':
+      // These are state changes with no durable artifact we can cheaply prove;
+      // re-running them is idempotent, so never skip on the journal alone.
+      return false
+    default:
+      return false
   }
 }
 
@@ -1040,11 +1088,33 @@ async function runBootstrap(opts) {
     //    invoked -- install.ps1's own -NonInteractive handler in those stages
     //    emits skipped=true. We trust the protocol rather than filtering
     //    client-side.
+    //
+    //    Resume: a stage already recorded `done` in install-state.json is
+    //    SKIPPED, so a failure on stage 5 does not re-run stages 1-4. The
+    //    journal alone is not trusted — `stagePreconditionsHold` re-checks the
+    //    on-disk facts each stage promises (repo dir, python, venv), because a
+    //    journal can outlive the files it describes.
+    const journal = readInstallState(hermesHome)
+    const alreadyDone = new Set(journal.stages.filter(s => s.state === 'done').map(s => s.name))
+
+    if (alreadyDone.size > 0) {
+      emit({
+        type: 'log',
+        line: `[bootstrap] journal has ${alreadyDone.size} completed stage(s); verifying preconditions before skipping`
+      })
+    }
+
     for (const stage of manifest.stages) {
       if (abortSignal && abortSignal.aborted) {
         emit({ type: 'failed', error: 'bootstrap cancelled by user' })
 
         return { ok: false, cancelled: true }
+      }
+
+      const name = String(stage.name)
+      if (alreadyDone.has(name) && stagePreconditionsHold(name, activeRoot, hermesHome)) {
+        emit({ type: 'stage', name, state: 'skipped' })
+        continue
       }
 
       const ev = await runStage({
@@ -1060,10 +1130,18 @@ async function runBootstrap(opts) {
       })
 
       if (ev.state === 'failed') {
-        emit({ type: 'failed', stage: stage.name, error: (ev as any).error || 'stage failed' })
+        // The failure is journaled by `failAttempt` in main.ts the moment this
+        // returns (attempts was already written ahead by beginAttempt), so
+        // writing it here too would only duplicate the single writer's record.
+        emit({ type: 'failed', stage: name, error: (ev as any).error || 'stage failed' })
 
-        return { ok: false, failedStage: stage.name, error: (ev as any).error }
+        return { ok: false, failedStage: name, error: (ev as any).error }
       }
+
+      // install.ps1 reports the stage over its -Json frame and never writes
+      // install-state.json itself, so this module is the ONLY writer of the
+      // journal — the record has to happen here or resume loses the stage.
+      recordStage(hermesHome, name, 'done')
     }
 
     // 4. Write the bootstrap-complete marker. Fallback (all-zero) stamps are
@@ -1130,5 +1208,7 @@ export {
   resolveInstallScript,
   resolveLocalInstallScript,
   resolveMarkerPinnedCommit,
-  runBootstrap
+  runBootstrap,
+  // Exposed for testability: resume must re-check facts, not trust the journal
+  stagePreconditionsHold
 }

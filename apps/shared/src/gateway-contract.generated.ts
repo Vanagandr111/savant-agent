@@ -907,7 +907,7 @@ export interface ModelCapabilities {
   daybreak?: boolean
   context_window?: number | null
   reasoning: boolean
-  supports_vision?: boolean | null
+  supports_vision?: boolean
   can_disable_reasoning?: boolean | null
   reasoning_efforts?: string[] | null
 }
@@ -5062,6 +5062,15 @@ export interface SessionMutateResult {
   revision?: number | null
   [key: string]: unknown
 }
+/** A viewer's answer "keep the current model" to the pending guarded-model ask (``session.updated`` with ``status: confirmation_required``): it clears the session's ``awaiting_confirm`` deferred-pick slot so re-attaching that chat never re-asks the same question. ``confirm`` must be the ask's own token — a decline carrying a superseded token is answered ``stale`` and clears nothing, so a stale decline can never drop a newer ask. */
+export interface SessionPickDeclineParams {
+  session_id: string
+  confirm: string
+}
+export interface SessionPickDeclineResult {
+  session_id: string
+  status: 'declined' | 'stale' | 'absent'
+}
 /** Exactly one of ``filters`` (``older_than_days``, ``source`` and ``PruneCriteria`` fields, as ``hermes sessions prune`` builds them), ``never_active_days`` (``--never-active``), ``ids`` (the dashboard's bulk delete: hand-picked rows, compression chains whole) or ``empty`` (the dashboard's delete-empty sweep). */
 export interface SessionPruneParams {
   filters?: Record<string, unknown> | null
@@ -7649,6 +7658,8 @@ export interface CanonicalRpcMethods {
   'session.list': { params: CanonicalListParams; result: CanonicalListResult }
   /** Revision-fenced, retry-idempotent session edit (rename, archive, sidebar, branch, delete, rewind, reset, model, reasoning, workspace, edit_policy, compress, import). */
   'session.mutate': { params: SessionMutateParams; result: SessionMutateResult }
+  /** Clear the session's pending guarded model pick the viewer declined (keep the current model); re-attach stops re-asking it. */
+  'session.pick.decline': { params: SessionPickDeclineParams; result: SessionPickDeclineResult }
   /** Local operator only: the owner deletes the ended sessions `hermes sessions prune` selected, skipping busy sessions and retained reset owners; or the dashboard's bulk delete of named sessions, or its sweep of empty ones. */
   'session.prune': { params: SessionPruneParams; result: SessionPruneResult }
   'session.redirect': { params: CanonicalCorrectionParams; result: CanonicalCorrectionResult }
@@ -7719,6 +7730,7 @@ export const CANONICAL_RPC_METHODS = [
   'session.interrupt',
   'session.list',
   'session.mutate',
+  'session.pick.decline',
   'session.prune',
   'session.redirect',
   'session.resume',

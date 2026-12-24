@@ -344,7 +344,7 @@ describe('self-improvement review entrance (HADESK-590)', () => {
     expect(root.getAttribute('data-role')).toBe('system')
     expect(root.getAttribute('data-slot')).toBe('aui_system-message-root')
 
-    for (const token of ['flex', 'w-full', 'min-w-0', 'max-w-full', 'items-start', 'gap-1.5', 'self-start', 'py-0.5']) {
+    for (const token of ['flex', 'flex-wrap', 'w-full', 'min-w-0', 'max-w-full', 'items-start', 'gap-1.5', 'self-start', 'py-0.5']) {
       expect(root.classList.contains(token)).toBe(true)
     }
 
@@ -355,8 +355,16 @@ describe('self-improvement review entrance (HADESK-590)', () => {
     expect(title.classList.contains('tool-memory-legendary-title')).toBe(true)
     expect(title.classList.contains('shrink-0')).toBe(true)
     expect(title.classList.contains('text-transparent')).toBe(true)
+    // Narrow-width contract: the title is capped at the row (and wraps inside it) instead of
+    // pushing the detail into a squeezed right-hand column, which then clipped long paths.
+    expect(title.classList.contains('max-w-full')).toBe(true)
+    expect(title.classList.contains('break-words')).toBe(true)
     expect(detail.classList.contains('tool-memory-legendary-meta')).toBe(true)
     expect(detail.classList.contains('wrap-anywhere')).toBe(true)
+    // The detail sits inline while the row has 16rem to spare, else wraps to its own line.
+    expect(detail.classList.contains('basis-64')).toBe(true)
+    expect(detail.classList.contains('grow')).toBe(true)
+    expect(detail.classList.contains('break-words')).toBe(true)
     expect(root.children).toHaveLength(3)
   })
 

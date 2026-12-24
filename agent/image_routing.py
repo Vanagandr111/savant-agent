@@ -413,6 +413,53 @@ def _canonical_provider(provider: str) -> str:
     return low
 
 
+def _vision_by_model_name(model: str, cfg: Optional[dict[str, Any]]) -> Optional[bool]:
+    """Vision verdict inherited by canonical model id when the exact (provider, model) pair is
+    unknown to every probe (relays and portal ids absent from models.dev: ``nous``, ``router``,
+    ``savant`` … still serve stock models).
+
+    Delegates each candidate to :func:`get_model_capabilities` so overrides, fill-gap defaults
+    and field derivation stay in ONE place — this never re-implements catalog reading. Matched
+    case-insensitively on the full id and on a ``vendor/``-prefixed form (``deepseek/…``), so a
+    proxy row inherits the stock model's capability instead of staying ``None`` forever.
+    Only reached when no probe answered, so an explicit ``supports_vision: false`` (checked
+    first in :func:`_lookup_supports_vision`) is never overridden here.
+    """
+    if not model:
+        return None
+    try:
+        from agent.models_dev import fetch_models_dev, get_model_capabilities
+    except Exception:  # pragma: no cover - defensive
+        return None
+    wanted = model.strip().lower()
+    if not wanted:
+        return None
+    try:
+        registry = fetch_models_dev(allow_network=False) or {}
+    except Exception:  # pragma: no cover - defensive
+        return None
+    for provider_id in sorted(registry):
+        entry = registry.get(provider_id)
+        models = entry.get("models") if isinstance(entry, dict) else None
+        if not isinstance(models, dict):
+            continue
+        hit = next(
+            (key for key in models
+             if isinstance(key, str)
+             and (key.lower() == wanted or key.lower().endswith("/" + wanted))),
+            None,
+        )
+        if hit is None:
+            continue
+        try:
+            caps = get_model_capabilities(provider_id, hit, config=cfg)
+        except Exception:  # pragma: no cover - defensive
+            continue
+        if caps is not None and caps.supports_vision is not None:
+            return bool(caps.supports_vision)
+    return None
+
+
 def _lookup_supports_vision(
     provider: str,
     model: str,
@@ -460,6 +507,12 @@ def _lookup_supports_vision(
             continue
         if verdict is not None:
             return verdict
+    # Every probe is provider-scoped, so a relay/portal id they don't know (nous, router,
+    # savant …) would stay None forever while serving a stock model. Inherit the verdict
+    # by canonical model id; explicit overrides already ran above and always win.
+    verdict = _vision_by_model_name(model, cfg)
+    if verdict is not None:
+        return verdict
     return None
 
 

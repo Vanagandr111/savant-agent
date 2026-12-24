@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -834,3 +835,77 @@ def test_model_overrides_custom_pulsar_supports_vision():
     cfg = {"model_overrides": {"custom": {"pulsar-v0.2": {"supports_vision": True}}}}
     assert _supports_vision_override(cfg, "custom", "pulsar-v0.2", requested_provider="Client.subagent.bond") is True
     assert _lookup_supports_vision("custom", "pulsar-v0.2", cfg, requested_provider="Client.subagent.bond") is True
+
+
+# ─── _vision_by_model_name (fallback по каноническому имени модели) ─────────
+
+
+def _stub_vision_catalog(monkeypatch, registry: dict, caps: dict) -> None:
+    """Оффлайн-каталог: probes выключены, models.dev отдаёт фиксированный реестр."""
+    from agent import image_routing
+    from agent import models_dev
+
+    monkeypatch.setattr(image_routing, "_VISION_PROBES", ())
+    monkeypatch.setattr(models_dev, "fetch_models_dev", lambda allow_network=False: registry)
+    monkeypatch.setattr(
+        models_dev, "get_model_capabilities",
+        lambda provider, model, **kw: caps.get((provider, model)))
+
+
+class TestVisionByNameFallback:
+
+    def test_relay_provider_inherits_stock_vision(self, monkeypatch):
+        """nous не знает models.dev, но deepseek-v4.1-flash там есть у opencode-go → True."""
+        _stub_vision_catalog(
+            monkeypatch,
+            {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}},
+            {("opencode-go", "deepseek-v4.1-flash"):
+             SimpleNamespace(supports_reasoning=True, supports_vision=True)})
+        assert _lookup_supports_vision("nous", "deepseek-v4.1-flash", {}) is True
+
+    def test_vendor_prefixed_catalog_key_matches(self, monkeypatch):
+        """Каталожный id с префиксом вендора (openrouter/…) совпадает по хвосту."""
+        _stub_vision_catalog(
+            monkeypatch,
+            {"openrouter": {"models": {"deepseek/deepseek-v4.1-flash": {}}}},
+            {("openrouter", "deepseek/deepseek-v4.1-flash"):
+             SimpleNamespace(supports_reasoning=True, supports_vision=True)})
+        assert _lookup_supports_vision("router", "deepseek-v4.1-flash", {}) is True
+
+    def test_text_only_model_inherits_false(self, monkeypatch):
+        """Заведомо text-only модель наследует False, а не None."""
+        _stub_vision_catalog(
+            monkeypatch,
+            {"opencode-go": {"models": {"text-only-model": {}}}},
+            {("opencode-go", "text-only-model"):
+             SimpleNamespace(supports_reasoning=True, supports_vision=False)})
+        assert _lookup_supports_vision("nous", "text-only-model", {}) is False
+
+    def test_unknown_model_stays_none(self, monkeypatch):
+        """Модели нет ни у кого → None (unknown), а не угаданный False."""
+        _stub_vision_catalog(monkeypatch, {"opencode-go": {"models": {"known-model": {}}}}, {})
+        assert _lookup_supports_vision("nous", "definitely-missing-model", {}) is None
+
+    def test_explicit_false_wins_over_name_fallback(self, monkeypatch):
+        """Явный оверрайд false не перебивается наследованием по имени."""
+        _stub_vision_catalog(
+            monkeypatch,
+            {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}},
+            {("opencode-go", "deepseek-v4.1-flash"):
+             SimpleNamespace(supports_reasoning=True, supports_vision=True)})
+        cfg = {"model_overrides": {"nous": {"deepseek-v4.1-flash": {"supports_vision": False}}}}
+        assert _lookup_supports_vision("nous", "deepseek-v4.1-flash", cfg) is False
+
+    def test_name_fallback_never_runs_before_probes(self, monkeypatch):
+        """Probe-ответ важнее наследования: первый непустой probe выигрывает."""
+        from agent import image_routing
+
+        _stub_vision_catalog(
+            monkeypatch,
+            {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}},
+            {("opencode-go", "deepseek-v4.1-flash"):
+             SimpleNamespace(supports_reasoning=True, supports_vision=True)})
+        monkeypatch.setattr(
+            image_routing, "_VISION_PROBES",
+            (("stub probe", lambda provider, model, cfg: False),))
+        assert _lookup_supports_vision("nous", "deepseek-v4.1-flash", {}) is False

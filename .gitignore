@@ -357,3 +357,9 @@ apps/desktop/release-new/
 apps/desktop/dist/
 .lab-home/
 .lab-userdata/
+
+# An interpreter a test run materialises in the checkout: PyManager/uv resolve a
+# version from the working directory and install it there. Never payload, never
+# committed -- scripts/package-runtime.py ships an allowlist and refuses it too.
+Python/
+apps/desktop/Python/

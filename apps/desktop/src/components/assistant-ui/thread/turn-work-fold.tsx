@@ -1,10 +1,12 @@
-import { useAui, useAuiState } from '@assistant-ui/react'
+import { useAuiState } from '@assistant-ui/react'
 import { createContext, type ReactNode, use } from 'react'
 
 import { ranOnUserDevice, UserDeviceMark } from '@/components/assistant-ui/tool/user-device-badge'
 import { SCAFFOLD_LABEL_CLASS, ScaffoldRow } from '@/components/chat/scaffold-row'
 import { useI18n } from '@/i18n'
 import { isSilentTool, isVisibleWhenWorkFolded } from '@/lib/tool-render-class'
+
+import { contentHasVisibleText } from './content'
 
 /**
  * A finished turn's work folds into one line.
@@ -220,6 +222,7 @@ export function FoldedMessageMark(): ReactNode {
   const keepsSomething = useAuiState(
     s =>
       s.message.status?.type === 'incomplete' ||
+      contentHasVisibleText(s.message.content) ||
       s.message.content.some(part => part.type === 'tool-call' && isVisibleWhenWorkFolded(part.toolName))
   )
 
@@ -227,16 +230,13 @@ export function FoldedMessageMark(): ReactNode {
 }
 
 /**
- * A text part's own index; assistant-ui hands it only to group components. A
- * part rendered outside an indexed provider (a quote, a standalone text) has
- * none and is never work.
+ * Assistant prose is never work: only reasoning and tool calls fold. Keeping
+ * every text part outside the fold also keeps live/interrupted bubbles aligned
+ * with hydrated history, where a final answer can sit before a trailing tool
+ * call in the same persisted row.
  */
-export function useTextPartFolded(messageId: string): boolean {
-  const part = useAui().part
-  const query = part.source ? (part.query as { index?: unknown } | null) : null
-  const index = typeof query?.index === 'number' ? query.index : Number.POSITIVE_INFINITY
-
-  return useWorkFolded(messageId, index)
+export function useTextPartFolded(_messageId: string): boolean {
+  return false
 }
 
 /** The single line a finished turn's work folds into. */

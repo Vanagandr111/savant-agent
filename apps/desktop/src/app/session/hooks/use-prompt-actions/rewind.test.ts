@@ -103,6 +103,24 @@ describe('appendMidTurnUserMessage', () => {
     expect(next.interimBoundaryPending).toBe(false)
   })
 
+  it('seals an active reply before a slash status notice so later output lands below it', () => {
+    const state: MidTurnState = {
+      interimBoundaryPending: false,
+      streamId: 'assistant-stream-1',
+      messages: [
+        row('user-1', 'user', 'long task'),
+        row('assistant-stream-1', 'assistant', 'visible partial answer', { pending: true })
+      ]
+    }
+
+    const next = appendMidTurnUserMessage(state, row('system-1', 'system', 'slash:/pause\npaused'))
+
+    expect(next.messages.map(message => message.id)).toEqual(['user-1', 'assistant-stream-1', 'system-1'])
+    expect(next.messages[1]).toMatchObject({ pending: false, interim: true })
+    expect(next.streamId).toBeNull()
+    expect(next.interimBoundaryPending).toBe(true)
+  })
+
   it('drops an empty pending stream placeholder instead of sealing it', () => {
     const state: MidTurnState = {
       interimBoundaryPending: false,

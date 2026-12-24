@@ -51,7 +51,7 @@ function queuedPickScope(ownSource: boolean, event: GatewayEventContext['event']
 }
 
 export function handleDeferredPickEvent(ctx: GatewayEventContext): boolean {
-  const { deps, event, payload, sessionId, fromActiveSource } = ctx
+  const { deps, event, payload, sessionId, fromActiveSource, isActiveEvent } = ctx
   const update = payload as Record<string, unknown> | undefined
 
   // Receipt broadcasts are not in the generated event map; the dispatch fence passes them through.
@@ -76,13 +76,27 @@ export function handleDeferredPickEvent(ctx: GatewayEventContext): boolean {
     }
 
     invalidate()
-    notifyError(new Error(String(update.reason ?? 'refused')), translateNow('desktop.modelSwitchFailed'))
+    // The refusal names THIS session's pick: surfacing it over another chat the user is reading
+    // reads as "this chat's model just failed". State and cache are updated either way.
+    if (isActiveEvent) {
+      notifyError(new Error(String(update.reason ?? 'refused')), translateNow('desktop.modelSwitchFailed'))
+    }
 
     return true
   }
 
   if (update.status === 'confirmation_required' && typeof update.confirm === 'string') {
     const pick = (update.payload ?? {}) as { model?: string; provider?: string; reasoning?: string }
+
+    // A background chat's pending ask is not this chat's business: the dialog would name another
+    // session's target as if it were a switch of the open chat. The ask stays pending server-side
+    // and `reask_on_attach` puts it to the viewer when that chat is actually opened.
+    if (!isActiveEvent) {
+      invalidate()
+
+      return true
+    }
+
     const connectionId = event.connectionId ?? activeGatewayConnectionId()
     const before = { model: $currentModel.get(), provider: $currentProvider.get() }
     const target = String(update.target_model ?? pick.model ?? '')
@@ -95,6 +109,15 @@ export function handleDeferredPickEvent(ctx: GatewayEventContext): boolean {
       // A newer pick replaced this one while the dialog was open: confirming it would undo that pick.
       isStale: () => $currentModel.get() !== before.model || $currentProvider.get() !== before.provider,
       model: target,
+      // Declining is a decision the GATEWAY must keep: the ask lives in the session's deferred
+      // slot and `reask_on_attach` re-arms it on every open until it is cleared. Without this the
+      // same dialog returned on every chat switch.
+      onDecline: () => {
+        void requestGatewayForAgent(connectionId, profile, 'session.pick.decline', {
+          confirm: update.confirm,
+          session_id: sessionId
+        }).catch(() => undefined)
+      },
       // The whole selection the owner asked about (its reasoning level included) with the owner's
       // token: the same canonical model mutation the TUI resends.
       requestConfirmed: () =>

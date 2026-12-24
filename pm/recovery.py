@@ -27,6 +27,68 @@ STARTUP_IMPORTS = (
 # the booted gateway's first writes. Below it the volume is too full to boot on at all.
 REBUILD_HEADROOM_BYTES = 256 * 1024 ** 2
 
+# What the cache may grow to before the oldest entries are spent. Two failures on a slow link
+# used to leave hundreds of MB behind with nothing but a full-volume sweep ever reclaiming it;
+# a budget keeps the recent entries (the ones a retry actually needs) and bounds the damage.
+UV_CACHE_QUOTA_BYTES = 2 * 1024 ** 3
+
+
+def uv_cache_path() -> Path:
+    """Re-exported so the quota and the tests can point at one cache.
+
+    pm.packages imports pm.recovery, so a module-level import here would be circular; the lazy
+    indirection keeps `recovery.uv_cache_path` patchable without one.
+    """
+    from pm.packages import uv_cache_path as _impl
+
+    return _impl()
+
+
+def enforce_uv_cache_quota(limit: int | None = None, *, cache: Path | None = None) -> int:
+    """Spend the oldest cache entries until the cache fits the budget. Returns entries removed.
+
+    Entries are ordered by mtime and dropped until the total is at or below `limit`, so the
+    newest -- the ones a retry reuses -- survive. A cache inside budget, a missing cache, or an
+    unreadable one leaves everything alone: this is a ceiling, never a reason to fail a build.
+    """
+    budget = UV_CACHE_QUOTA_BYTES if limit is None else limit
+    root = Path(cache) if cache is not None else uv_cache_path()
+    try:
+        if not root.is_dir():
+            return 0
+        entries: list[tuple[float, int, Path]] = []
+        for child in root.iterdir():
+            try:
+                stat = child.stat()
+                size = sum(
+                    f.stat().st_size for f in child.rglob("*") if f.is_file()
+                ) if child.is_dir() else stat.st_size
+            except OSError:
+                continue
+            entries.append((stat.st_mtime, size, child))
+    except OSError:
+        return 0
+
+    total = sum(size for _, size, _ in entries)
+    if total <= budget:
+        return 0
+
+    removed = 0
+    for _mtime, size, victim in sorted(entries):
+        if total <= budget:
+            break
+        try:
+            if victim.is_dir():
+                shutil.rmtree(victim, ignore_errors=True)
+            else:
+                victim.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"could not trim {victim}: {error}", file=sys.stderr)
+            continue
+        total -= size
+        removed += 1
+    return removed
+
 
 def validate_environment(python: Path | list[str], *, env: dict, cwd: Path) -> None:
     """Run startup import checks in the candidate, never the repairing process.
@@ -127,7 +189,6 @@ def _select_image_environment(root: Path) -> None:
     from hermes_cli.runtime_state import runtime_lock
     from pm.environments import runtime_facts_path
     from pm.lock import Facts
-    from pm.packages import uv_cache_path
 
     with runtime_lock(root, timeout=None):
         # Removed before the record is written: on a volume the cache already filled, that
@@ -151,15 +212,18 @@ def _rebuild_shortfall() -> str:
     return "" if free >= need else f"{free >> 20} MB free on the data volume, a rebuild needs {need >> 20} MB"
 
 
-def _free_a_full_volume() -> None:
+def _free_a_full_volume(*, network: bool = False) -> None:
     """Delete the uv cache when the volume is too full to boot on, before the fallback record.
 
     Otherwise that record is the write that fails, and every boot fails the same way. Nothing
     reads the cache at boot, every generation holds its own links or copies of its files, and
     the next build merges the image's part back; a plugin's own wheels download again.
+
+    Not when the refresh failed on transport: there the cache is exactly what makes the retry
+    cheap, and dropping it is what made a late network failure restart the whole install. A
+    warning says it is being kept; only a volume that really is short spends it.
     """
     from pm.environments import dependency_home_root
-    from pm.packages import uv_cache_path
 
     try:
         free = shutil.disk_usage(dependency_home_root()).free
@@ -167,9 +231,34 @@ def _free_a_full_volume() -> None:
         # Unknown is not full: keep the cache, and still record the fallback below.
         print(f"could not measure free space; keeping the uv cache: {exc}", file=sys.stderr)
         return
-    if free < REBUILD_HEADROOM_BYTES:
-        print(f"{free >> 20} MB free on the data volume: removing the uv cache", file=sys.stderr)
-        shutil.rmtree(uv_cache_path(), ignore_errors=True)
+    if free >= REBUILD_HEADROOM_BYTES:
+        return
+    if network:
+        print(f"{free >> 20} MB free on the data volume after a network failure: "
+              "keeping the uv cache so the retry stays cheap", file=sys.stderr)
+        return
+    print(f"{free >> 20} MB free on the data volume: removing the uv cache", file=sys.stderr)
+    shutil.rmtree(uv_cache_path(), ignore_errors=True)
+
+
+# uv's transport wording: a sync's network failure reaches here as an InstallError carrying uv's
+# own tail, so the class is read from the message as well as from the exception type. Deliberately
+# not OSError -- that is what a full volume raises, and that one must still spend the cache.
+_TRANSPORT_MARKERS = (
+    "connection", "network", "timed out", "timeout", "unreachable", "name resolution",
+    "getaddrinfo", "broken pipe", "reset by peer", "failed to fetch", "error sending request",
+    "temporarily unavailable", "ssl", "tls", "proxy",
+)
+
+
+def _network_failure(exc: Exception) -> bool:
+    """True when the refresh died because the network went away, not because this volume is full."""
+    from pm.network import is_transient
+
+    if is_transient(exc):
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _TRANSPORT_MARKERS)
 
 
 def refresh_dependencies(project_root: Path) -> str:
@@ -179,7 +268,9 @@ def refresh_dependencies(project_root: Path) -> str:
     generation resolved against the previous lock must never boot the new code. A selection the
     image environment already is boots that environment. Anything else is rebuilt, or, on
     failure or without room for the rebuild, the image's own environment boots while the
-    selection stays recorded, so the next boot or install rebuilds it. A recorded selection
+    selection stays recorded, so the next boot or install rebuilds it. A rebuild after the
+    network went away keeps the uv cache, which is what makes that retry cheap; only a volume
+    that really is short spends it. A recorded selection
     missing extras the image ships gets them back. Returns what happened.
     """
     from hermes_cli.runtime_state import runtime_lock
@@ -195,9 +286,14 @@ def refresh_dependencies(project_root: Path) -> str:
     if not runtime_facts_path(root).is_file():
         return "base"
     missing = _baseline_gaps(root)
+    # Spend the oldest cache entries before the rebuild: a run of failures must not be able to
+    # outgrow the budget, which is what used to force the full-volume sweep below to throw the
+    # whole cache away. Newest entries -- the ones this retry reuses -- survive the trim.
+    enforce_uv_cache_quota()
     # Everything past the recorded selection's own validity ends in the fallback when it raises
     # (plugin discovery reads every enabled manifest): escaping here would leave the previous
     # image's generation selected under the new code.
+    network = False
     try:
         if not missing and venv_is_current(project_root=root):
             return "current"
@@ -214,8 +310,10 @@ def refresh_dependencies(project_root: Path) -> str:
             return f"restored {', '.join(missing)}" if missing else "rebuilt"
     except Exception as exc:
         print(f"dependency refresh failed: {exc}", file=sys.stderr)
+        # A dropped connection must not spend the cache the retry needs; a full volume still may.
+        network = _network_failure(exc)
     with runtime_lock(root, timeout=None):
-        _free_a_full_volume()
+        _free_a_full_volume(network=network)
         facts = Facts(runtime_facts_path(root), strict=True)
         fact = facts.get("venv") or {}
         # Keep the restored extras recorded too: a lazy install before the next boot

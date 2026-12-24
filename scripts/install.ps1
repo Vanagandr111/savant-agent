@@ -412,6 +412,14 @@ function Invoke-VerifiedDownload {
     )
     $urls = @($Url)
     if ($MirrorUrl -and $MirrorUrl -ne $Url) { $urls += $MirrorUrl }
+    # An artifact an earlier run already finished needs no network: the pin's
+    # own digest is the proof. A PARTIAL file never matches, so it falls
+    # through and gets Range-resumed by Invoke-DownloadWithProgress (whose
+    # digest check after the transfer still guards the bytes).
+    if (Test-Path -LiteralPath $OutFile -PathType Leaf) {
+        $digest = (Get-FileHash -Path $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($digest -eq $Sha256.ToLowerInvariant()) { return }
+    }
     $httpFailure = ""
     foreach ($candidate in $urls) {
         try {
@@ -452,7 +460,9 @@ function Invoke-VerifiedDownload {
 # abort a download that Invoke-WebRequest itself would still complete.
 function Get-RemoteContentLength([string]$Uri) {
     try {
-        $resp = Invoke-WebRequest -Uri $Uri -Method Head -UseBasicParsing -ErrorAction Stop
+        # -TimeoutSec bounds connect/response on PS 5.1 (measured); a HEAD has
+        # no body, so even a total-timeout host cannot cut a healthy probe short.
+        $resp = Invoke-WebRequest -Uri $Uri -Method Head -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
         $len = $resp.Headers['Content-Length']
         if ($len) { return [long]([string]$len -split ',' | Select-Object -First 1) }
     } catch {
@@ -461,65 +471,177 @@ function Get-RemoteContentLength([string]$Uri) {
     return 0
 }
 
-# Runs the same Invoke-WebRequest call the direct version made, on a
-# separate runspace, so the main thread can drive Write-Progress off
-# $OutFile's size on disk while it downloads. This preserves the exact
-# exception TYPE Invoke-VerifiedDownload's catch block dispatches on for
-# both PS 5.1 and pwsh 7 -- EndInvoke's terminating error is unwrapped via
-# .InnerException before it is rethrown, so the caller sees the same
-# WebException / HttpRequestException / HttpResponseException it would
-# have gotten from a direct call.
+# Downloads $Uri into $OutFile, KEEPING every byte already on disk.
+# Replaces the old runspace + Invoke-WebRequest version, which could do
+# neither of the two things an interrupted download needs (all timings below
+# were measured on this host's Windows PowerShell 5.1.22621):
+#   * PS 5.1's Invoke-WebRequest REFUSES Range in -Headers ("must be
+#     specified using the appropriate property"); only HttpWebRequest's
+#     AddRange can ask for bytes=<have>-;
+#   * its -TimeoutSec only bounds connect/response HEADERS -- a 45 s silent
+#     mid-body stall SURVIVES -TimeoutSec 3, while a 6.4 s trickle under the
+#     same budget completes. So a slow-but-alive stream must never be cut by
+#     a total-file budget, and a dead one must be cut without waiting for the
+#     framework's 300 s default ReadWriteTimeout.
+# The stall rule is therefore enforced per read: ReadAsync().Wait(stallMs) --
+# no new byte for 60 s -> abort with a retryable WebException(Timeout), so
+# Invoke-VerifiedDownload tries the mirror and the NEXT run resumes the
+# partial file instead of starting over. HttpWebRequest.Timeout (connect +
+# response headers) and ReadWriteTimeout (framework backstop) are set to the
+# same 60 s.
+# Resume: Range is requested while bytes are on disk; a 206 appends, a 200
+# (Range unsupported) and a 416 (partial no longer a prefix of the artifact)
+# restart the file from zero. The sha256 check stays in Invoke-VerifiedDownload
+# and runs only after the transfer completed.
+# Exceptions surface UNWRAPPED (WebException/IOException -- the same types the
+# old runspace rethrew via .InnerException), so the caller's catch classifies
+# them unchanged.
 function Invoke-DownloadWithProgress {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][string]$OutFile
     )
-    if (Test-Path $OutFile) { Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue }
+    $connectTimeoutMs = 60000
+    $stallMs = 60000
 
+    # What is already on disk is kept. Only a file that already carries the
+    # whole artifact can never be repaired by appending; that one goes.
+    $have = [long]0
+    if (Test-Path -LiteralPath $OutFile -PathType Leaf) { $have = (Get-Item -LiteralPath $OutFile).Length }
     $totalBytes = Get-RemoteContentLength $Uri
+    if ($have -gt 0 -and $totalBytes -gt 0 -and $have -ge $totalBytes) {
+        Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+        $have = 0
+    }
+
     $activity = "Downloading $(Split-Path -Leaf $Uri)"
-
-    $ps = [powershell]::Create()
-    $ps.AddScript({
-        param($Uri, $OutFile)
-        # Invoke-WebRequest's own progress bar fights ours (and is a known
-        # throughput killer); we're rendering progress from outside, so
-        # turn it off inside the runspace.
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
-    }).AddArgument($Uri).AddArgument($OutFile) | Out-Null
-
-    $handle = $ps.BeginInvoke()
-    try {
-        while (-not $handle.IsCompleted) {
-            Start-Sleep -Milliseconds 200
-            $haveBytes = if (Test-Path $OutFile) { (Get-Item $OutFile).Length } else { 0 }
-            if ($totalBytes -gt 0) {
-                $pct = [math]::Min(100, [math]::Round(($haveBytes / $totalBytes) * 100))
-                $haveMb = [math]::Round($haveBytes / 1MB, 1)
-                $totalMb = [math]::Round($totalBytes / 1MB, 1)
-                Write-Progress -Activity $activity -Status "$haveMb MB / $totalMb MB" -PercentComplete $pct
-            } else {
-                # Unknown size: PercentComplete -1 draws an indeterminate/marquee
-                # bar in hosts that support it, and is simply ignored elsewhere.
-                $haveMb = [math]::Round($haveBytes / 1MB, 1)
-                Write-Progress -Activity $activity -Status "$haveMb MB (size unknown)" -PercentComplete -1
-            }
+    $response = $null
+    $append = $false
+    $rangeAsked = $false
+    while ($true) {
+        $request = [System.Net.HttpWebRequest]::CreateHttp($Uri)
+        $request.Method = 'GET'
+        $request.Timeout = $connectTimeoutMs
+        # Backstop ONLY: strictly above the stall budget so the per-read
+        # stall rule (Wait($stallMs)) is always what fires first, with the
+        # retryable Timeout class we control.
+        $request.ReadWriteTimeout = $stallMs + 300000
+        $request.AllowAutoRedirect = $true
+        if ($have -gt 0 -and -not $rangeAsked) {
+            $request.AddRange($have)
+            $rangeAsked = $true
+            $append = $true
         }
-        $ps.EndInvoke($handle) | Out-Null
-        # Invoke-WebRequest's HTTP/DNS failures are non-terminating inside the
-        # runspace: EndInvoke returns normally and the error sits in the stream.
-        $streamError = if ($ps.Streams.Error.Count) { $ps.Streams.Error[0].Exception } else { $null }
+        try {
+            $response = $request.GetResponse()
+        } catch {
+            $e = $_.Exception
+            while ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+            $code = 0
+            if ($e -is [System.Net.WebException] -and $e.Response) {
+                try { $code = [int]$e.Response.StatusCode; $e.Response.Close() } catch { }
+            }
+            if ($append -and $code -eq 416) {
+                # Our bytes are no longer a prefix of this artifact: drop them
+                # and take the whole body from scratch ($rangeAsked keeps the
+                # next iteration from asking for Range again).
+                Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+                $have = 0
+                $append = $false
+                continue
+            }
+            throw $e
+        }
+        if ($append -and [int]$response.StatusCode -ne 206) {
+            # The server ignored Range and answered 200: its body IS the whole
+            # artifact, so the partial file is replaced, not appended to.
+            $response.Close()
+            $response = $null
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            $have = 0
+            $append = $false
+            continue
+        }
+        break
+    }
+
+    try {
+        $stream = $response.GetResponseStream()
+        $startLen = [long]0
+        $mode = [IO.FileMode]::Create
+        if ($append) { $mode = [IO.FileMode]::Append; $startLen = $have }
+        if ($response.ContentLength -ge 0) { $totalBytes = $startLen + $response.ContentLength }
+        $fs = New-Object System.IO.FileStream($OutFile, $mode, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        $written = [long]0
+        $buf = New-Object byte[] 262144
+        $lastReport = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            while ($true) {
+                $task = $stream.ReadAsync($buf, 0, $buf.Length)
+                $hasData = $true
+                try { $hasData = $task.Wait($stallMs) } catch {
+                    $e = $_.Exception
+                    if ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+                    while ($e -is [System.AggregateException] -and $e.InnerException) { $e = $e.InnerException }
+                    throw $e
+                }
+                if (-not $hasData) {
+                    # Silent stream: closing the response kills the socket, and
+                    # Timeout is the class the caller retries on the mirror.
+                    throw (New-Object System.Net.WebException(
+                        "download stalled: no data for $($stallMs / 1000)s from $Uri",
+                        [System.Net.WebExceptionStatus]::Timeout))
+                }
+                $n = $task.Result
+                if ($n -le 0) { break }
+                $fs.Write($buf, 0, $n)
+                $written += $n
+                if ($lastReport.ElapsedMilliseconds -ge 200) {
+                    Write-DownloadProgress $activity ($startLen + $written) $totalBytes
+                    $lastReport.Restart()
+                }
+            }
+        } finally { $fs.Dispose() }
+        Write-DownloadProgress $activity ($startLen + $written) $totalBytes
     } catch {
-        $inner = $_.Exception.InnerException
-        if ($inner) { throw $inner } else { throw }
+        # Unwrap method-invocation wrappers so the caller sees the raw
+        # WebException/IOException it classifies (the old runspace did the
+        # same through EndInvoke's InnerException).
+        $e = $_.Exception
+        if ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
+        while ($e -is [System.AggregateException] -and $e.InnerException) { $e = $e.InnerException }
+        throw $e
     } finally {
         Write-Progress -Activity $activity -Completed
-        $ps.Dispose()
+        if ($response) { $response.Close() }
     }
-    # Rethrown as-is (outside the unwrapping catch) so the caller classifies it
-    # and tries the next candidate.
-    if ($streamError) { throw $streamError }
+}
+
+function Write-DownloadProgress([string]$Activity, [long]$HaveBytes, [long]$TotalBytes) {
+    if ($TotalBytes -gt 0) {
+        $pct = [math]::Min(100, [math]::Round(($HaveBytes / $TotalBytes) * 100))
+        $haveMb = [math]::Round($HaveBytes / 1MB, 1)
+        $totalMb = [math]::Round($TotalBytes / 1MB, 1)
+        Write-Progress -Activity $Activity -Status "$haveMb MB / $totalMb MB" -PercentComplete $pct
+    } else {
+        # Unknown size: PercentComplete -1 draws an indeterminate/marquee bar
+        # in hosts that support it, and is simply ignored elsewhere.
+        $haveMb = [math]::Round($HaveBytes / 1MB, 1)
+        Write-Progress -Activity $Activity -Status "$haveMb MB (size unknown)" -PercentComplete -1
+    }
+}
+
+# Shared home for the bootstrap artifacts across runs (uv.zip, PortableGit
+# sfx). Deliberately NOT a per-PID temp dir: a download an interrupted run
+# left half-done must be where the next run finds it, to Range-resume. The
+# file name carries the pin's sha256, so a partial can only ever be a prefix
+# of the exact artifact the next run asks for. Best effort: an unwritable
+# temp must not fail the install (the caller's digest check is what guards
+# correctness).
+function Get-BootstrapDownloadDir {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) 'hermes-downloads'
+    try { New-Item -ItemType Directory -Force -Path $dir | Out-Null } catch { }
+    return $dir
 }
 
 # Provision uv for this host from the pinned pm/lock.json artifact. Stages
@@ -542,10 +664,14 @@ function Get-Uv {
         Remove-Item -Path $uvExe -Force
     }
     Log "downloading uv $($script:UvPinVersion) ($target)"
+    # The zip lives in the SHARED download dir, not this per-PID temp dir:
+    # a run that dies mid-download must leave its partial bytes where the
+    # next run finds them (the digest in the name pins it to THIS artifact).
+    # Removed only once uv is staged and runs -- never on a failure path.
+    $zipPath = Join-Path (Get-BootstrapDownloadDir) "uv-$($pin.Sha256).zip"
     $tmpDir = Join-Path ([IO.Path]::GetTempPath()) "hermes-uv-bootstrap-$PID"
     try {
         New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-        $zipPath = Join-Path $tmpDir "uv.zip"
         Invoke-VerifiedDownload -Url $pin.Url -MirrorUrl $pin.MirrorUrl -Sha256 $pin.Sha256 -OutFile $zipPath
         $extractDir = Join-Path $tmpDir "unpacked"
         Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
@@ -561,6 +687,8 @@ function Get-Uv {
         Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if (-not (Test-UvAtLeastPin $uvExe)) { Fail "pinned uv staged but does not run on this host" uv_unusable }
+    # Staged and runnable: the cached bytes are no longer worth keeping.
+    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
     return $uvExe
 }
 
@@ -620,6 +748,18 @@ function Remove-PinnedGitTree([string]$Path) {
 # Provision git for this host from the pinned pm/lock.json artifact, into
 # the same store slot (<store>\git-<version>-<target>\) pm uses. Returns the
 # git.exe path, or $null when no pinned artifact exists for this target.
+# Is the pinned git already on disk? Read-only: unlike Get-PinnedGit this never
+# downloads or extracts, so a stage can ask "do we have git" without paying for
+# the answer. Stage-Prerequisites uses it to stay honest about a zip install.
+function Test-PinnedGitPresent {
+    $target = "win32-$(Get-WindowsArch)"
+    $pin = $script:GitPinFiles[$target]
+    if (-not $pin) { return $false }
+    $entry = Join-Path (Get-PmStoreRoot) "git-$($script:GitPinVersion)-$target"
+    $gitExe = Join-Path $entry "cmd\git.exe"
+    return [bool]((Test-Path -LiteralPath $gitExe) -and (Test-PinnedGitHttpsReady $gitExe))
+}
+
 function Get-PinnedGit {
     $target = "win32-$(Get-WindowsArch)"
     $pin = $script:GitPinFiles[$target]
@@ -634,14 +774,16 @@ function Get-PinnedGit {
         }
     }
     Log "installing git $($script:GitPinVersion) ($target)"
-    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) "hermes-git-bootstrap-$PID"
+    # The sfx goes to the SHARED download dir (no $PID), so a partial an
+    # interrupted run left behind is Range-resumed by the next one; the
+    # digest in the name pins it to THIS artifact. Removed only after the
+    # extracted tree is verified -- never on a failure path.
+    $sfxPath = Join-Path (Get-BootstrapDownloadDir) "portable-git-$($pin.Sha256).7z.exe"
     # Extract beside the entry, not in %TEMP%: the final step must be a
     # rename on one volume. Created only after the download verifies, so
     # rejected bytes never touch the store.
     $extractDir = Join-Path (Split-Path -Parent $entry) ".staging-git-bootstrap-$PID"
     try {
-        New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-        $sfxPath = Join-Path $tmpDir "portable-git.7z.exe"
         Invoke-VerifiedDownload -Url $pin.Url -MirrorUrl $pin.MirrorUrl -Sha256 $pin.Sha256 -OutFile $sfxPath
         New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
         # PortableGit's self-extracting 7z carries its own extractor: stock
@@ -650,7 +792,7 @@ function Get-PinnedGit {
         # A GUI-subsystem exe: `&` would not wait for it. Under -y it reports
         # nothing, so the exit code is all there is. Bound the wait like pm's
         # timeout; kill the whole tree, since the stub's post-install children
-        # would otherwise keep $tmpDir held past the cleanup below.
+        # would otherwise keep $extractDir held past the cleanup below.
         $sfx = [System.Diagnostics.Process]::Start($sfxPath, "-o`"$extractDir`" -y")
         if (-not $sfx.WaitForExit(600000)) {
             Invoke-Native { taskkill.exe /T /F /PID $sfx.Id 2>&1 | Out-Null }
@@ -667,8 +809,9 @@ function Get-PinnedGit {
             Remove-PinnedGitTree $entry
             Fail "pinned git extracted without git-remote-https" git_extract_failed
         }
+        # Extracted and verified: the cached sfx is no longer worth keeping.
+        Remove-Item -LiteralPath $sfxPath -Force -ErrorAction SilentlyContinue
     } finally {
-        Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     return $gitExe
@@ -874,6 +1017,151 @@ function Write-InstallReceipt([string]$Outcome, [string]$FailedStage, [string]$C
     }
 }
 
+# --- Stage journal (install-state.json) --------------------------------------
+# The ladder used to restart at stage 1 on every run. install-state.json is
+# written ONLY by the desktop's install-state.ts: two writers on one file meant
+# a read-modify-write here could silently drop a field the desktop had just
+# written. This side only READS the journal to decide where to resume; a stage
+# that succeeds is reported to the desktop over stdout and TS records it.
+# Shape follows install-state.ts: a stage record is
+# {name, state, at} with at/updatedAt as epoch MILLISECONDS, and state
+# "done" is written only AFTER the stage returned successfully, so a crash
+# mid-stage simply leaves the stage not-done for the next run's resume.
+# Read-only: the desktop owns this file, so there is deliberately no write
+# function here. Every failure is swallowed: a journal the installer cannot
+# read must never fail the install itself.
+function Read-InstallStateJournal {
+    try {
+        $path = Join-Path $HermesHome 'install-state.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+        return ($raw | ConvertFrom-Json)
+    } catch { return $null }
+}
+
+# Has the journal recorded this stage as finished? "skipped" counts too: the
+# desktop side writes it for stages it bypassed.
+function Test-InstallStateStageDone([object]$State, [string]$Name) {
+    if ($null -eq $State) { return $false }
+    if (-not $State.PSObject.Properties['stages'] -or $null -eq $State.stages) { return $false }
+    foreach ($record in @($State.stages)) {
+        if ($null -eq $record) { continue }
+        if ("$($record.name)" -eq $Name -and "$($record.state)" -in @('done', 'skipped')) { return $true }
+    }
+    return $false
+}
+
+# On-disk preconditions, stage by stage -- the same rule install-state.ts
+# nextResumeStage applies: the journal says what FINISHED, these say what is
+# still TRUE. $null = no disk rule (the stage is then skipped only when the
+# journal says done). Every check is READ-ONLY and never downloads: a false
+# only costs a re-run, a wrong true would skip work the install still needs.
+function Test-StagePrecondition([string]$Name) {
+    switch ($Name) {
+        'prerequisites' {
+            # Both bootstrap tools the ladder provisions must be staged.
+            try {
+                $target = "win32-$(Get-WindowsArch)"
+                if (-not $script:GitPinFiles[$target]) { return $false }
+                $gitExe = Join-Path (Join-Path (Get-PmStoreRoot) "git-$($script:GitPinVersion)-$target") 'cmd\git.exe'
+                if (-not (Test-PinnedGitHttpsReady $gitExe)) { return $false }
+                $uvExe = Join-Path (Join-Path (Get-PmStoreRoot) "uv-$($script:UvPinVersion)-$target") 'uv.exe'
+                return (Test-Path -LiteralPath $uvExe -PathType Leaf)
+            } catch { return $false }
+        }
+        'repository' {
+            # The checkout exists AND git resolves a commit inside it. Probed
+            # with the pinned binary: this check can run before this process
+            # has ever put git on PATH (the prerequisites stage may be
+            # skipped), and `git` on PATH would then be an unrelated system
+            # install or nothing at all.
+            try {
+                if (-not (Test-Path -LiteralPath (Join-Path $InstallDir '.git'))) { return $false }
+                $target = "win32-$(Get-WindowsArch)"
+                if (-not $script:GitPinFiles[$target]) { return $false }
+                $gitExe = Join-Path (Join-Path (Get-PmStoreRoot) "git-$($script:GitPinVersion)-$target") 'cmd\git.exe'
+                if (-not (Test-PinnedGitHttpsReady $gitExe)) { return $false }
+                $global:LASTEXITCODE = 1
+                $ceiling = $env:GIT_CEILING_DIRECTORIES
+                try {
+                    $env:GIT_CEILING_DIRECTORIES = Split-Path -Parent (Get-RealDirectoryPath $InstallDir)
+                    Invoke-Native { & $gitExe -C $InstallDir rev-parse --verify --quiet "HEAD^{commit}" 2>$null } | Out-Null
+                } finally { $env:GIT_CEILING_DIRECTORIES = $ceiling }
+                return ($LASTEXITCODE -eq 0)
+            } catch { return $false }
+        }
+        'venv' { return (Test-BootstrapPythonPresent -and (Test-DependencyVenvPresent)) }
+        'python-deps' { return (Test-BootstrapPythonPresent -and (Test-DependencyVenvPresent)) }
+        'config' {
+            foreach ($d in @('cron', 'sessions', 'logs', 'pairing', 'hooks', 'image_cache', 'audio_cache', 'memories', 'skills')) {
+                if (-not (Test-Path -LiteralPath (Join-Path $HermesHome $d))) { return $false }
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $HermesHome '.env'))) { return $false }
+            if (Test-Path -LiteralPath (Join-Path $HermesHome 'config.yaml')) { return $true }
+            # The stage copies the example only when the checkout carries one.
+            return (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'cli-config.yaml.example')))
+        }
+        'products' {
+            # Publish-UserCommand is the last thing Stage-Products writes, and
+            # it only runs after the build succeeded.
+            $binDir = Join-Path $HermesHome 'bin'
+            foreach ($launcher in @('hermes.cmd', 'hermes.exe', 'hermes.ps1')) {
+                if (Test-Path -LiteralPath (Join-Path $binDir $launcher)) { return $true }
+            }
+            return $false
+        }
+        'gateway' { return [bool](Test-GatewayServiceEnabled) }
+        'complete' { return (Test-Path -LiteralPath (Join-Path $InstallDir '.hermes-bootstrap-complete')) }
+        default { return $null }
+    }
+}
+
+# Is the bootstrap interpreter already present? The same lookup the venv
+# stage runs (`uv python find`), but read-only: a precondition must never
+# install anything.
+function Test-BootstrapPythonPresent {
+    try {
+        $target = "win32-$(Get-WindowsArch)"
+        $uvExe = Join-Path (Join-Path (Get-PmStoreRoot) "uv-$($script:UvPinVersion)-$target") 'uv.exe'
+        if (-not (Test-Path -LiteralPath $uvExe -PathType Leaf)) { return $false }
+        $lockPath = Join-Path $InstallDir 'pm\lock.json'
+        if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) { return $false }
+        $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json
+        $pyPin = $lock.packages.python
+        $pyVersion = if ($pyPin) { ($pyPin.version -split '\+')[0] -replace '^(\d+\.\d+).*', '$1' } else { '3.14' }
+        $pyArch = if ((Get-WindowsArch) -eq 'arm64') { 'aarch64' } else { 'x86_64' }
+        $pyRequest = "cpython-$pyVersion-windows-$pyArch-none"
+        $global:LASTEXITCODE = 1
+        $found = Invoke-Native { & $uvExe python find --managed-python --no-project $pyRequest 2>$null }
+        return (-not $LASTEXITCODE -and $found)
+    } catch { return $false }
+}
+
+# Does this install's dependency environment exist? PM records the committed
+# venv in <home>\installs\<key>\facts.json and writes that record only after
+# a successful sync, so it -- not a venv directory that happens to lie around
+# -- is the truthful "python-deps finished" marker. The in-tree venv/.venv
+# layouts are the pre-PM fallback (hermes_constants.project_venv_dir).
+function Test-DependencyVenvPresent {
+    $installs = Join-Path $HermesHome 'installs'
+    if (Test-Path -LiteralPath $installs) {
+        foreach ($dir in @(Get-ChildItem -LiteralPath $installs -Directory -Force -ErrorAction SilentlyContinue)) {
+            $facts = Join-Path $dir.FullName 'facts.json'
+            if (-not (Test-Path -LiteralPath $facts -PathType Leaf)) { continue }
+            try {
+                $data = Get-Content -LiteralPath $facts -Raw -Encoding UTF8 | ConvertFrom-Json
+                $environment = $data.packages.venv.environment
+                if ($environment -and (Test-Path -LiteralPath (Join-Path $environment 'Scripts\python.exe') -PathType Leaf)) { return $true }
+            } catch { }
+        }
+    }
+    foreach ($name in @('venv', '.venv')) {
+        if (Test-Path -LiteralPath (Join-Path (Join-Path $InstallDir $name) 'Scripts\python.exe') -PathType Leaf) { return $true }
+    }
+    return $false
+}
+
 # The receipt class for a ladder stage that threw. A native child Ctrl-C ended
 # (130, or Windows STATUS_CONTROL_C_EXIT 0xC000013A) is a user abort even when
 # the host did not stop the pipeline first; it beats the stage's own class.
@@ -907,10 +1195,18 @@ $Stages = @(
 )
 $Stages += @{ name = "complete"; title = "Завершение установки"; category = "runtime"; needs_user_input = $false }
 function Stage-Prerequisites {
-    if (-not (Ensure-Git)) {
-        Fail "no pinned Git artifact for this Windows architecture" unsupported_platform
+    # Git is NOT a prerequisite of a runtime.zip install: the payload arrives as a
+    # verified archive, so the only thing that used to justify the 57 MB PortableGit
+    # download here was the clone in Stage-Repository. Ask for it lazily instead --
+    # Stage-Repository still calls Ensure-Git, which installs it on first real use,
+    # so a git-channel install behaves exactly as before while a zip install never
+    # spends the bandwidth.
+    if (Test-PinnedGitPresent) {
+        Write-Ok "prerequisites ok (git already present)"
+    } else {
+        Log "git not installed yet; it will be installed on demand by the stage that needs it"
+        Write-Ok "prerequisites ok (runtime payload needs no git)"
     }
-    Write-Ok "prerequisites ok (git)"
 }
 
 # A treeless checkout must never write a commit-graph: over a graph with changed-path
@@ -1065,6 +1361,29 @@ function Get-RealDirectoryPath([string]$Path) {
         $real = [IO.Path]::GetFullPath([IO.Path]::Combine((Split-Path -Parent $real), $target)).TrimEnd('\', '/')
     }
     return $real
+}
+
+# Can an interrupted clone's tree be reused? Yes only when git resolves a
+# commit INSIDE it: that means its fetch finished, so the tree holds the
+# objects the fetch/checkout steps below need. Anything else (a half-fetched
+# .git, a gitdir file pointing nowhere) is the "битое дерево" case and the
+# caller deletes it. Read-only: never fetches, never repairs.
+function Test-ReusableCloneTree([string]$Tree) {
+    if (-not $Tree) { return $false }
+    if (-not (Test-Path -LiteralPath (Join-Path $Tree '.git'))) { return $false }
+    $target = "win32-$(Get-WindowsArch)"
+    if (-not $script:GitPinFiles[$target]) { return $false }
+    $gitExe = Join-Path (Join-Path (Get-PmStoreRoot) "git-$($script:GitPinVersion)-$target") 'cmd\git.exe'
+    if (-not (Test-PinnedGitHttpsReady $gitExe)) { return $false }
+    $global:LASTEXITCODE = 1
+    $ceiling = $env:GIT_CEILING_DIRECTORIES
+    try {
+        # The same ceiling guard Stage-Repository applies to $InstallDir: a
+        # .git git cannot read must not walk up into some other repository.
+        $env:GIT_CEILING_DIRECTORIES = Split-Path -Parent (Get-RealDirectoryPath $Tree)
+        Invoke-Native { & $gitExe -C $Tree rev-parse --verify --quiet "HEAD^{commit}" 2>$null } | Out-Null
+    } finally { $env:GIT_CEILING_DIRECTORIES = $ceiling }
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Stage-Repository {
@@ -1273,12 +1592,37 @@ function Stage-Repository {
         }
         $parent = Split-Path $InstallDir
         New-Item -ItemType Directory -Force -Path $parent | Out-Null
-        # Clone into a sibling staging dir and publish only a complete,
-        # materialized checkout: a clone that dies half-way must not leave a
-        # .git behind that the next rerun would try to update.
-        $staged = Join-Path $parent ".hermes-clone-$PID-$(Get-Random)"
-        $tree = Join-Path $staged "tree"
-        New-Item -ItemType Directory -Force -Path $staged | Out-Null
+        # A run that died AFTER fetching keeps its tree as .incomplete-<ts>
+        # (see the finally below). Adopt the newest one git can still resolve
+        # HEAD in and redo fetch/checkout INSIDE it -- never re-download what
+        # is already on disk. Leftovers git cannot read are deleted here:
+        # they hold nothing worth keeping. The name pattern is ours alone, so
+        # a foreign .incomplete-* directory is never touched.
+        $staged = $null
+        $tree = $null
+        $reused = $false
+        $leftovers = @(Get-ChildItem -LiteralPath $parent -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\.incomplete-\d{8}-\d{6}$' } | Sort-Object Name -Descending)
+        foreach ($leftover in $leftovers) {
+            $candidateTree = Join-Path $leftover.FullName 'tree'
+            if (Test-ReusableCloneTree $candidateTree) {
+                $staged = $leftover.FullName
+                $tree = $candidateTree
+                $reused = $true
+                Log "found the clone an interrupted run kept at $($leftover.FullName); reusing the downloaded tree"
+                break
+            }
+            Write-Warn "discarding the unusable interrupted clone $($leftover.FullName)"
+            Remove-Item -LiteralPath $leftover.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $reused) {
+            # Clone into a sibling staging dir and publish only a complete,
+            # materialized checkout: a clone that dies half-way must not leave
+            # a .git behind that the next rerun would try to update.
+            $staged = Join-Path $parent ".hermes-clone-$PID-$(Get-Random)"
+            $tree = Join-Path $staged "tree"
+            New-Item -ItemType Directory -Force -Path $staged | Out-Null
+        }
         # Phase lines ("Receiving objects: 42%") feed the status line; git
         # prints none to a pipe unless asked.
         $progress = @()
@@ -1304,8 +1648,13 @@ function Stage-Repository {
         # "Filename too long". --config lands before checkout and stays for `hermes update`.
         $longPaths = @('--config', 'core.longpaths=true')
         try {
-            $cloned = $false
+            # A reused tree already carries its objects: skip the clone
+            # attempts (and, through `if (-not $cloned)`, the mirror fallback)
+            # and fall through to the fetch/checkout steps, which run against
+            # $tree either way.
+            $cloned = $reused
             foreach ($attempt in 1..3) {
+                if ($cloned) { break }
                 $cloneLabel = "Cloning $RepoUrl ($cloneRef) into $InstallDir"
                 if ($attempt -gt 1) { $cloneLabel += " (attempt $attempt of 3)" }
                 Invoke-Logged $cloneLabel { git @gitHttp clone @progress @longPaths --depth 1 --branch $cloneRef $RepoUrl $tree }
@@ -1329,6 +1678,15 @@ function Stage-Repository {
                 }
             }
             if (-not $cloned) { Fail "git clone failed; no checkout published$(Get-NativeDetail)" git_clone_failed }
+            if ($reused -and -not $Commit -and -not $release) {
+                # A reused tree holds whatever its interrupted run fetched:
+                # fetch the branch again and reset onto it, the way a fresh
+                # clone gets it from `git clone --branch`.
+                Invoke-Logged "Fetching origin/$Branch" { git -C $tree @gitHttp fetch origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" }
+                if ($LASTEXITCODE) { Fail "git fetch failed$(Get-NativeDetail)" git_fetch_failed }
+                Invoke-Logged "Checking out $Branch" { git -C $tree checkout --force -B $Branch "origin/$Branch" }
+                if ($LASTEXITCODE) { Fail "git checkout failed$(Get-NativeDetail)" git_checkout_failed }
+            }
             if ($Commit) {
                 # Shallow pin: the clone only carries the branch tip, so the pinned commit
                 # may be missing; fetch it at depth 1 (its tree comes with it). A commit the
@@ -1339,9 +1697,11 @@ function Stage-Repository {
                     if ($LASTEXITCODE) { Fail "commit $Commit is not on branch $Branch" commit_not_on_branch }
                 }
             }
-            # A failure here leaves only the staging dir, which finally removes. The clone
-            # above checked the release out, so its tag is already local; fetch it only when
-            # missing (a mirror rescue keeps origin at GitHub, which may still be down).
+            # A failure here leaves only the staging dir, which the finally
+            # below keeps as .incomplete-<ts> for the next run to reuse. The
+            # clone above checked the release out, so its tag is already local;
+            # fetch it only when missing (a mirror rescue keeps origin at
+            # GitHub, which may still be down).
             $haveRelease = $release -and (Invoke-Native { git -C $tree rev-parse --verify --quiet "refs/tags/$release" 2>$null })
             if ($release -and -not $haveRelease -and -not (Receive-StableRelease $tree $release)) { Confirm-StableUnreachable "could not fetch $release" }
             if ($Commit -or $release) {
@@ -1366,7 +1726,21 @@ function Stage-Repository {
             Disable-TreelessGraphWrites $InstallDir
             Write-Ok "Hermes Agent cloned"
         } finally {
-            Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+            if ($staged -and $tree -and (Test-Path -LiteralPath $tree)) {
+                # Publish did not happen: keep the downloaded tree for the next
+                # run (it is adopted by the scan at the top of this branch)
+                # instead of deleting it here -- deleting it is why every
+                # retry used to start from zero.
+                $keep = Join-Path $parent ".incomplete-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+                try {
+                    Move-Item -LiteralPath $staged -Destination $keep -Force
+                    Log "kept the interrupted clone at $keep for the next run"
+                } catch {
+                    Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            } elseif ($staged) {
+                Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     if ($Commit -and -not $pinned) {
@@ -1660,7 +2034,18 @@ function Confirm-DesktopArtifact {
 function Stage-Complete {
     $commit = $Commit
     if (-not $commit) {
-        if (-not (Ensure-Git)) { Fail "no pinned Git artifact for this Windows architecture" unsupported_platform }
+        # A runtime.zip install has no git checkout to read a commit from, and paying 57 MB
+        # for a marker at the very end is exactly the "first run always downloads git" this
+        # split exists to remove. The desktop writes .hermes-bootstrap-complete itself once the
+        # payload is in place, so a missing git here is a warning, not a failure; a git-channel
+        # install already ran Ensure-Git in Stage-Repository and still pins its commit.
+        if (-not (Ensure-Git)) {
+            Write-Warn "no git available; the desktop records the completion marker instead"
+            Write-Ok "Hermes Agent install complete (runtime payload). Run: hermes"
+            if ($Channel) { Invoke-InstalledHermes @('update', '--set-channel', $Channel) }
+            Write-PathReloadHint
+            return
+        }
         $commit = Invoke-Native { git -C $InstallDir rev-parse HEAD 2>$null }
     }
     if ($commit) {
@@ -1812,6 +2197,8 @@ if ($Stage) {
     }
     try {
         Invoke-StageByName $Stage
+        # No journal write: install-state.json is the desktop's file, and the
+        # -Json frame below is how this side reports the stage so TS records it.
         if ($Json) { Emit-Frame $true $Stage $false $script:StageReason }
         exit 0
     } catch {
@@ -1828,10 +2215,43 @@ $script:InstallStage = "prerequisites"
 $script:InstallReceiptWritten = $false
 try {
     Write-Banner
-    foreach ($s in $Stages) {
+    # Resume, mirroring install-state.ts nextResumeStage(): the journal says
+    # what finished, the disk says what is still true, and the ladder
+    # restarts at the first stage that is neither. Stages before it are
+    # logged and skipped; everything from it on RUNS -- a broken repository
+    # has to redo the dependency stages after it even when the journal says
+    # they finished. An explicit -Branch/-Channel/-Commit/... rerun exists
+    # to CHANGE the install, which the journal cannot answer: run it all.
+    $resumeIndex = $Stages.Count
+    $shaping = @('Branch', 'Channel', 'Commit', 'IncludeDesktop', 'SkipBrowser', 'SkipComputerUse', 'InstallGatewayService', 'NoGatewayService')
+    $changesInstall = $false
+    foreach ($parameter in $shaping) {
+        if ($script:BoundParams.ContainsKey($parameter)) { $changesInstall = $true; break }
+    }
+    if ($changesInstall) {
+        $resumeIndex = 0
+        Log "explicit install parameters passed; running every stage"
+    } else {
+        $journal = Read-InstallStateJournal
+        for ($i = 0; $i -lt $Stages.Count; $i++) {
+            $name = $Stages[$i].name
+            $precondition = $null
+            try { $precondition = Test-StagePrecondition $name } catch { $precondition = $false }
+            if ($null -ne $precondition -and -not $precondition) { $resumeIndex = $i; break }
+            if (-not (Test-InstallStateStageDone $journal $name)) { $resumeIndex = $i; break }
+        }
+        for ($i = 0; $i -lt $resumeIndex; $i++) {
+            Log "$($Stages[$i].name) is done and its files are in place; skipping"
+        }
+        if ($resumeIndex -ge $Stages.Count) { Log "install already complete; nothing to do" }
+    }
+    for ($i = $resumeIndex; $i -lt $Stages.Count; $i++) {
+        $s = $Stages[$i]
         $script:InstallStage = $s.name
         $script:FailureClass = ""
         Invoke-StageByName $s.name
+        # No journal write: the desktop records this stage from the frame the
+        # stage emits, so install-state.json has exactly one writer.
     }
     Write-InstallReceipt "success" "none" "none"
     Write-PathReloadHint

@@ -124,7 +124,8 @@ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
 _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
                                'prompt.steer_queued', 'prompt.replace_queued', 'prompt.resume_queue',
-                               'session.interrupt', 'session.cancel_tool', 'session.events.since', 'session.mutate', 'session.stats',
+                               'session.interrupt', 'session.cancel_tool', 'session.events.since', 'session.mutate',
+                               'session.pick.decline', 'session.stats',
                                'session.account_usage',
                                'approval.respond', 'clarify.respond'})
 
@@ -284,7 +285,8 @@ class AuthorityConnection:
                     'plugins.list': self.plugins_list, 'command.observe': self.command_observe,
                     'slash.exec': self.slash_exec, 'command.dispatch': self.command_dispatch,
                     'session.list': self.list_sessions, 'session.info': self.info,
-                    'session.mutate': self.mutate, 'bot_relay.deliver': self.bot_deliver,
+                    'session.mutate': self.mutate, 'session.pick.decline': self.pick_decline,
+                    'bot_relay.deliver': self.bot_deliver,
                     'bot_relay.settle': self.bot_settle, 'bot_relay.cancel': self.bot_cancel,
                     'bot_relay.roster.sync': self.bot_roster, 'bot_relay.outbox.drain': self.bot_outbox,
                     'bot_relay.reply': self.bot_reply, 'a2a.forward': self.a2a_forward,
@@ -1027,6 +1029,12 @@ class AuthorityConnection:
         if child and child not in self.subscriptions:
             await self.resume(SessionRef(ref.profile_id, child), {})
         return result
+
+    async def pick_decline(self, ref, params):
+        """The viewer's "keep the current model" answer to a pending guarded-model ask: clear the
+        session's deferred slot (compare-token fenced) so re-attaching that chat never re-asks."""
+        from gateway.session_deferred_pick import decline_pick
+        return await decline_pick(self.authority, ref, params)
 
     async def receipt(self, ref, params):
         receipt = await self.authority.receipt(self.actor, ref, params.get('admission_id'))

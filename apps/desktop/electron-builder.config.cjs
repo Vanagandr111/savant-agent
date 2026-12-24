@@ -174,6 +174,16 @@ module.exports = {
   asar: {
     unpack: ['**/*.node', '**/prebuilds/**', 'dist/**']
   },
+  // Payload updates replace app.asar while the executable stays installed, so
+  // the digest Electron embeds in this binary would name a file that no longer
+  // exists and the app would refuse to start. The guard that digest provided
+  // is replaced by verifyBootPayload() at startup, which compares app.asar and
+  // app.asar.unpacked against the digests recorded in install-state.json.
+  // Leave this on and every payload update bricks the install; turn it off
+  // without that check and a rewritten asar loads unannounced.
+  fuses: {
+    enableEmbeddedAsarIntegrityValidation: false
+  },
   mac: {
     // macOS 26 masks every icon into its own squircle: the layered Icon
     // Composer package lets the system do that with the ring following the

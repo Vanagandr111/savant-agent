@@ -125,12 +125,22 @@ export const ResponseMessages = memo(
         }
 
         const response = row.role === 'assistant' || row.role === 'background'
+        // A background/system delivery is a NEW logical turn: it must never
+        // swallow the finished answer before it into the next turn's work fold.
+        const backgroundBreak = row.role === 'background'
         const previous = result.at(-1)
 
         const section: ResponseSection =
-          response && previous?.response
+          response && previous?.response && !backgroundBreak
             ? previous
-            : { key: row.id, ids: [], assistantIds: [], rows: [], response, promptId }
+            : {
+                key: row.id,
+                ids: [],
+                assistantIds: [],
+                rows: [],
+                response,
+                promptId: backgroundBreak ? undefined : promptId
+              }
 
         if (section !== previous) {
           result.push(section)

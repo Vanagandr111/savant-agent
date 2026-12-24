@@ -64,7 +64,7 @@ def test_windows_download_uses_only_verified_candidates(tmp_path, server, mode):
         encoding="utf-8",
     )
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                            capture_output=True, text=True, timeout=60, check=False)
+                            capture_output=True, text=True, errors="replace", timeout=60, check=False)
     if mode in ("primary", "missing"):
         assert result.returncode == 0, result.stdout + result.stderr
         assert destination.read_bytes() == body
@@ -91,7 +91,7 @@ def test_windows_bootstrap_rejects_corrupt_bytes_before_extract(tmp_path, server
         encoding="utf-8",
     )
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                            capture_output=True, text=True, timeout=60, check=False)
+                            capture_output=True, text=True, errors="replace", timeout=60, check=False)
     assert result.returncode != 0
     assert "digest mismatch" in result.stdout + result.stderr
     assert server[0].requests == ["/primary"]

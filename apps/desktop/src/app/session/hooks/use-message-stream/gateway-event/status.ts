@@ -2,7 +2,7 @@ import { registryBackendScopeKey } from '@hermes/shared'
 
 import { isSessionNotOwnedError } from '@/app/session/hooks/use-prompt-actions/utils'
 import { runtimeTranslations, translateNow } from '@/i18n'
-import { textPart } from '@/lib/chat-messages'
+import { chatMessageText, textPart } from '@/lib/chat-messages'
 import { coerceGatewayText } from '@/lib/chat-runtime'
 import { type ErrorSurface, parseErrorSurface } from '@/lib/error-surface'
 import { errorCardText } from '@/lib/error-surface-copy'
@@ -267,6 +267,23 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
 
     if (text && sessionId) {
       const id = `review-summary-${Date.now()}`
+      const body = `review:${text}`
+
+      // A redelivered `review.summary` (gateway re-publish, reconnect replay) carries a
+      // fresh `Date.now()` id, so the identical notice painted twice in a row. Same body
+      // within the same second IS the same event — skip it; a different review, or the
+      // same text later, still gets its own row.
+      const alreadyShown = (sessionStateByRuntimeIdRef.current.get(sessionId)?.messages ?? []).some(
+        message =>
+          message.role === 'system' &&
+          typeof message.timestamp === 'number' &&
+          Math.abs(message.timestamp - occurredAt) <= 1 &&
+          chatMessageText(message) === body
+      )
+
+      if (alreadyShown) {
+        return true
+      }
 
       // Only this live arrival earns the row's one-shot entrance (HADESK-590);
       // reconnect replays, remounts, chat switches and reloads render it settled.
@@ -279,7 +296,7 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
           {
             id,
             role: 'system',
-            parts: [textPart(`review:${text}`, occurredAt)],
+            parts: [textPart(body, occurredAt)],
             timestamp: occurredAt
           }
         ]

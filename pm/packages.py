@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from pm.elf import ElfError, runpath, set_runpath
-from pm.filesystem import long_root, native, remove_tree, retry_held
+from pm.filesystem import FAILED_SUFFIX, long_root, native, quarantine, remove_tree, retry_held
 from pm.package import (
     DebPackage,
     InstallError,
@@ -900,6 +900,11 @@ def uv_cache_dir(*, scope: UvCacheScope = "full") -> Path:
     return machine_cache
 
 
+# What a finished generation records of the inputs it was built from: the hash a later sync with
+# unchanged inputs matches to take that generation instead of minting another ``<uuid>``.
+DEPS_HASH_MARKER = ".deps-hash"
+
+
 @register
 class Venv(StatePackage):
     """The project venv: pyproject.toml + setup.py + uv.lock + enabled extras.
@@ -944,14 +949,50 @@ class Venv(StatePackage):
         h.update(members_stamp(build_member_dirs(extras) if plugin_dirs is None else plugin_dirs).encode())
         return h.hexdigest()
 
+    def _reusable_generation(self, project: Path, stamp: str) -> dict | None:
+        """A finished generation built from *stamp* that still runs, else None.
+
+        Not the recorded selection: a sync that built its venv but never got to record it (a
+        publication or a facts write that failed) leaves a complete generation, and the retry
+        with the same inputs must take that tree instead of building it again. One whose venv
+        lost its interpreter, its ``pyvenv.cfg`` or its resolved lock never counts -- that is
+        the broken case a rebuild exists for -- and neither does a ``.failed`` tree, which is
+        kept to be read, not reused.
+        """
+        from pm.environments import install_state_dir, venv_python
+
+        try:
+            generations = sorted((install_state_dir(project) / "environments").iterdir())
+        except OSError:
+            return None
+        for generation in generations:
+            if not generation.is_dir() or generation.name.endswith(FAILED_SUFFIX):
+                continue
+            try:
+                if (generation / DEPS_HASH_MARKER).read_text(encoding="utf-8") != stamp:
+                    continue
+            except OSError:
+                continue
+            environment, resolved = generation / "venv", generation / "workspace" / "uv.lock"
+            if not (environment / "pyvenv.cfg").is_file() or not venv_python(environment).is_file():
+                continue
+            if not resolved.is_file():
+                continue
+            return {"environment": environment, "resolved_lock": resolved}
+        return None
+
     def apply(self, extras: list[str], *, plugin_dirs=None, repair: bool = False, explicit: bool = False,
               skip_invalid_secondary: bool = False) -> dict:
         """Prepare one complete environment; the caller commits its selection.
+
+        An environment these exact inputs already produced is taken rather than rebuilt, so a
+        retry after a late failure costs no work; a changed input still builds a new generation.
 
         ``skip_invalid_secondary`` is the update's contract: an unreadable secondary profile
         is left out (the caller reports it) instead of refusing the whole graph.
         """
         import uuid
+        from dataclasses import replace
         from pm.environments import install_state_dir, runtime_facts_path
         from pm.environment import managed_environment  # noqa: TID251
         from pm.lock import Facts
@@ -971,6 +1012,24 @@ class Venv(StatePackage):
             enabled_plugins_ordered(skip_invalid_secondary=skip_invalid_secondary)
         members = [] if repair else (build_member_dirs(extras, environment.python) if plugin_dirs is None
                                      else plugin_dirs)
+        # The hash these inputs produce, recorded on the generation when it finishes: read before
+        # the build, so an input changing mid-build never stamps a tree with what it did not build
+        # from. A repair restores a recorded graph, so it stamps nothing and never reuses one.
+        stamp = None if repair else self.expected_stamp(extras, plugin_dirs=plugin_dirs)
+        if stamp is not None:
+            reused = self._reusable_generation(project, stamp)
+            if reused is not None:
+                try:
+                    # Only trusted after the same check a freshly built generation closes with.
+                    replace(environment, destination=reused["environment"]).check(reused["resolved_lock"])
+                except BaseException as exc:
+                    print(f"recorded generation failed its check ({exc}); rebuilding", file=sys.stderr)
+                else:
+                    lease = reused["environment"].parent / ".lease-managed"
+                    if lease.is_file():
+                        # Keep it young: the collector takes unselected generations a day old.
+                        lease.touch()
+                    return reused
         try:
             generation.mkdir(parents=True)
             (generation / ".lease-managed").touch()
@@ -1005,9 +1064,12 @@ class Venv(StatePackage):
                 validate_environment(venv_command(project, candidate, ("-I",)),
                                      env=dict(environment.env), cwd=resolved_lock.parent)
         except BaseException:
-            shutil.rmtree(long_root(generation), ignore_errors=True)
+            # Kept, not deleted: this is where a dropped connection used to cost the whole build.
+            quarantine(generation)
             raise
         (generation / ".lease-managed").touch()
+        if stamp is not None:
+            (generation / DEPS_HASH_MARKER).write_text(stamp, encoding="utf-8")
         return {"environment": candidate, "resolved_lock": resolved_lock}
 
 

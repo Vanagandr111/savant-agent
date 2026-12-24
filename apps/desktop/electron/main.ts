@@ -355,6 +355,32 @@ import { createHudSnapShortcut } from './hud-snap-shortcut'
 import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
 import { INSTALL_STAMP, installShape } from './install-stamp'
+import {
+  isInstallInProgress,
+  readInstallState,
+  acquireInstallLock,
+  beginAttempt,
+  cancelAttempt,
+  completeAttempt,
+  failAttempt,
+  isTerminal,
+  migrateLegacyInstallState,
+  recordPayloadHash,
+  releaseInstallLock,
+  resetAttempts,
+  type InstallState
+} from './install-state'
+import { recoverSwap, isRuntimeUsable, stagingDir, swapRuntime } from './runtime-installer'
+import { downloadResumable } from './downloader'
+import { currentShellVersion, parseUpdateFeed, planUpdate, PAYLOAD_HASH_KEYS, type PayloadPart, type UpdatePlan } from './update-plan'
+import {
+  ASAR_HASH_KEY,
+  UNPACKED_TREE_KEY,
+  describeIntegrityReport,
+  sha256File,
+  sha256Tree,
+  verifyInstalledPayload
+} from './payload-integrity'
 import type { InstallStamp } from './install-stamp'
 import { createKeepAwakeController } from './keep-awake-controller'
 import { launchBuildIdentity } from './launch-build-identity'
@@ -1300,6 +1326,94 @@ if (INSTALL_STAMP) {
 const DESKTOP_PROFILE_CONFIG_PATH: string = path.join(app.getPath('userData'), 'active-profile.json')
 
 const HERMES_HOME: string = resolveMainSavantHome(app.getPath('home'))
+
+// Translate the legacy four-marker layout into install-state.json exactly once,
+// before anything reads it. A home that already finished installing must come
+// up `ready` with zero attempts — otherwise the new attempt cap would treat a
+// healthy existing install as a first failure and walk it to the terminal
+// screen on the next two launches.
+try {
+  if (migrateLegacyInstallState(HERMES_HOME)) {
+    console.log('[hermes] install-state.json migrated from legacy bootstrap markers')
+  }
+} catch {
+  // Migration is best-effort: a failure here must not stop the app from booting.
+}
+
+// Resolve a swap that a previous run left half-done, BEFORE anything reads the
+// runtime: the three states (staging / hermes-agent / .old-<ts>) each have one
+// sane resolution, and picking it here means a crash mid-install never shows
+// up as "no Savant installation found" plus a fresh bootstrap.
+try {
+  const recovered = recoverSwap(HERMES_HOME)
+  if (recovered.ok && recovered.action !== 'nothing-to-do') {
+    console.log(`[hermes] interrupted runtime swap resolved: ${recovered.action}`)
+  } else if (!recovered.ok) {
+    console.error(`[hermes] runtime recovery failed: ${recovered.reason}`)
+  }
+} catch (error) {
+  // Recovery must never block boot: an unreadable home is reported, not thrown.
+  console.error(`[hermes] runtime recovery errored: ${error instanceof Error ? error.message : String(error)}`)
+}
+
+// The asar-integrity fuse cannot stay on once updates replace app.asar while
+// the executable (which carries the embedded digest) stays put -- so this check
+// is the replacement guard. It runs before any window exists, and it never
+// blocks boot: a mismatch is reported loudly, because the realistic causes are
+// a swap that did not land and an antivirus that rewrote a file.
+void verifyBootPayload().catch(error => {
+  console.error(`[hermes] payload verification errored: ${error instanceof Error ? error.message : String(error)}`)
+})
+
+/**
+ * Compare the payload this process is running from against the digests this
+ * install recorded.
+ *
+ * Two cases, deliberately handled differently:
+ *
+ *   no record yet      -- a fresh install (or one from before this file
+ *                         existed) has nothing to compare, so the current
+ *                         bytes become the baseline for the next launch.
+ *   a record exists    -- hash what is on disk and compare. A mismatch is
+ *                         reported and never silently re-recorded: re-baselining
+ *                         would turn the check into a rubber stamp, and the two
+ *                         real causes (an update that did not land, a file an
+ *                         antivirus rewrote) both deserve to be seen.
+ *
+ * Runs outside the boot path: a slow disk must not delay the first window, and
+ * a verification failure must not prevent one.
+ */
+async function verifyBootPayload(): Promise<void> {
+  if (!app.isPackaged) return
+  const resources = process.resourcesPath
+  const asar = path.join(resources, 'app.asar')
+  if (!fs.existsSync(asar)) return
+
+  const recorded = readInstallState(HERMES_HOME).hashes
+  const hasBaseline = Boolean(recorded[ASAR_HASH_KEY] || recorded[UNPACKED_TREE_KEY])
+
+  if (!hasBaseline) {
+    recordPayloadHash(HERMES_HOME, ASAR_HASH_KEY, await sha256File(asar))
+    const unpacked = path.join(resources, 'app.asar.unpacked')
+    if (fs.existsSync(unpacked)) {
+      recordPayloadHash(HERMES_HOME, UNPACKED_TREE_KEY, await sha256Tree(unpacked))
+    }
+    console.log('[hermes] payload baseline recorded')
+    return
+  }
+
+  const report = await verifyInstalledPayload({ resourcesDir: resources, hashes: recorded })
+  const line = describeIntegrityReport(report)
+  if (report.ok) {
+    console.log(`[hermes] ${line}`)
+  } else {
+    // Two plausible causes, and the log must not pretend to know which:
+    // an update whose apply script never ran, or a file changed under us.
+    console.error(
+      `[hermes] ${line} (an update may have failed to apply, or the payload was modified outside Savant)`
+    )
+  }
+}
 
 // #77311: `desktop.electron_flags` and the renderer heap ceiling
 // (`desktop.renderer_max_old_space_mb`) used to reach Chromium only through
@@ -5342,6 +5456,38 @@ async function ensureRuntime(
       bootstrapSettleResolve = resolve
     })
 
+    // Write-ahead attempt: `attempts` is incremented and flushed BEFORE any
+    // stage runs, so a crash mid-install still counts. That is what makes the
+    // terminal screen reachable instead of a silent forever-retry — and the
+    // lock it takes is the same one every update check consults, so nothing
+    // offers to update a half-installed app.
+    //
+    // The cap is checked BEFORE counting: reading the state first means a
+    // launch onto an already-terminal install does not keep incrementing
+    // `attempts` forever, it just stops.
+    const beforeAttempt = readInstallState(HERMES_HOME)
+    if (isTerminal(beforeAttempt)) {
+      // Two attempts already burned: stop, name the stage and offer the log
+      // instead of burning a third try on the same failure.
+      const terminalError = new Error(describeTerminalInstall(beforeAttempt)) as any
+      terminalError.isBootstrapFailure = true
+      terminalError.installTerminal = true
+      throw terminalError
+    }
+
+    const attempt = beginAttempt(HERMES_HOME, {
+      version: app.getVersion(),
+      stage: 'prerequisites'
+    })
+    if (!attempt.ok) {
+      const lockedError = new Error(
+        `Savant install already running (pid ${attempt.holder?.pid ?? 'unknown'}). Wait for it to finish, then retry.`
+      ) as any
+      lockedError.isBootstrapFailure = true
+      lockedError.bootstrapLocked = true
+      throw lockedError
+    }
+
     // The repair request has been honoured by reaching the installer; clear it
     // so a later boot isn't forced through bootstrap again.
     bootstrapRepairRequested = false
@@ -5405,6 +5551,16 @@ async function ensureRuntime(
       writeMarker: writeBootstrapMarker,
       gitBinary: resolveGitBinary()
     })
+    } catch (unexpected) {
+      // runBootstrap normally RETURNS its failure; an exception escaping it
+      // (spawn blew up, the manifest could not be parsed) would otherwise
+      // leave the write-ahead attempt counted AND the lock held, and a held
+      // lock is a dead end for every update check until the stale timeout.
+      failAttempt(HERMES_HOME, {
+        stage: null,
+        message: unexpected instanceof Error ? unexpected.message : String(unexpected)
+      })
+      throw unexpected
     } finally {
       clearInterval(bootstrapHeartbeat)
       // Release the update gate and wake any updater waiting to install: the
@@ -5419,6 +5575,10 @@ async function ensureRuntime(
     bootstrapAbortController = null
 
     if (bootstrapResult.cancelled) {
+      // A cancel is a choice, not a failure: hand the counted attempt back and
+      // drop the lock, otherwise two deliberate cancels reach the terminal
+      // screen and the held lock silences every update check.
+      cancelAttempt(HERMES_HOME)
       const cancelledError = new Error('Savant install was cancelled.') as any
       cancelledError.isBootstrapFailure = true
       cancelledError.bootstrapCancelled = true
@@ -5427,6 +5587,13 @@ async function ensureRuntime(
     }
 
     if (!bootstrapResult.ok) {
+      // Write-ahead counter makes this the moment the cap is checked: the
+      // second failure flips `phase` to `terminal`, which the next launch reads
+      // before spawning anything.
+      failAttempt(HERMES_HOME, {
+        stage: bootstrapResult.failedStage || null,
+        message: bootstrapResult.error || 'stage failed'
+      })
       // Plain lead sentence + trailing "Details:" line; the install overlay
       // shows this verbatim and offers Reload and retry / Open logs itself.
       const bootstrapError = new Error(
@@ -5442,6 +5609,9 @@ async function ensureRuntime(
       throw bootstrapError
     }
 
+    // Full success: reset the write-ahead counter and release the lock so the
+    // next launch starts from zero instead of inheriting this run's attempts.
+    completeAttempt(HERMES_HOME, { version: app.getVersion() })
     rememberLog('[bootstrap] bootstrap complete; marker written. Re-resolving backend.')
 
     // Resolve the newly published launcher after the installer completes.
@@ -14170,6 +14340,11 @@ ipcMain.handle('hermes:bootstrap:reset', async () => {
   bootstrapFailure = null
   backendStartFailure = null
   remoteReauthFailure = null
+  // The terminal screen exists to stop the AUTOloop; «Повторить» is the
+  // explicit human override, so it hands the attempts back and lets a fresh
+  // run start from zero. Without this the button would be a no-op — the cap
+  // would still read 2 and the next launch would stop again immediately.
+  resetAttempts(HERMES_HOME)
   getFirstRunSetupGate().resetForRetry()
   resetBootstrapSnapshot()
 
@@ -18372,6 +18547,14 @@ type SavantUpdateInfo = {
   error?: string
   /** The offered release is OLDER than the running build: the stable channel rollback. */
   rollback?: boolean
+  /** Shell digest from the manifest, when this feed carries a split. */
+  shellSha256?: string
+  /**
+   * What the split says this client still has to download. Present only when
+   * the feed carries shellVersion/payloadVersion; `mode: 'shell'` means the
+   * full installer is the only thing that can change the shell.
+   */
+  plan?: UpdatePlan
 }
 
 /** A dev build carries the Dev suffix rule: the dev branch or the dev release channel. */
@@ -18379,11 +18562,23 @@ function isDevBuild(): boolean {
   return INSTALL_STAMP?.branch === 'dev' || packagedReleaseChannel(INSTALL_STAMP) === 'dev'
 }
 
-async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
+async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<SavantUpdateInfo> {
   const current = app.getVersion()
+  // Zero-self-update: while an install owns the home, no path may even ask the
+  // feed. This one check guards all three callers (the 20s startup timer,
+  // `savant:update-check`, `hermes:updates:check`) — they all funnel here.
+  if (isInstallInProgress(HERMES_HOME)) {
+    rememberLog('[savant] update check suppressed: installInProgress lock is held')
+    return { available: false, current, error: 'install-in-progress' }
+  }
   try {
     const feedUrl = savantUpdateFeedUrl()
-    const response = await fetch(feedUrl, { headers: { 'cache-control': 'no-cache' } })
+    // Bounded: a hung feed must never hold the UI (or a bootstrap) hostage.
+    // 10s is a stall bound on one small JSON document, not a total budget.
+    const response = await fetch(feedUrl, {
+      headers: { 'cache-control': 'no-cache' },
+      signal: AbortSignal.timeout(10_000)
+    })
     if (!response.ok) {
       // A dev-feed failure must be nameable: the user opted into dev builds, and a silent
       // available:false would stop every update with nothing in the log to explain it.
@@ -18392,8 +18587,8 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
       }
       return { available: false, current, error: `HTTP ${response.status}` }
     }
-    const feed = (await response.json()) as { version?: string; url?: string; notes?: string }
-    if (!feed.version || !feed.url) return { available: false, current, error: 'bad feed' }
+    const feed = parseUpdateFeed(await response.json())
+    if (!feed) return { available: false, current, error: 'bad feed' }
     // A newer version number is not the only thing worth installing. When the
     // packaged renderer is provably behind the checkout, the feed can already
     // match `current` and the banner stays up forever: only an installer
@@ -18405,7 +18600,26 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
     // older than the running build, and that is the point of the switch.
     const savedChannel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
     const rollback = savedChannel !== 'main' && isDevBuild()
-    const verdict = savantUpdateAvailability({ feedVersion: feed.version, current, skewed, rollback })
+    // `target` is the version install-state says we are installing: a feed that
+    // merely matches it is not news, it is the thing already in flight.
+    const state = readInstallState(HERMES_HOME)
+    const verdict = savantUpdateAvailability({
+      feedVersion: feed.version,
+      current,
+      skewed,
+      target: state.version ?? undefined,
+      manual: opts.manual === true,
+      rollback
+    })
+
+    // Split-aware: with shellVersion/payloadVersion the client knows whether it
+    // needs the 135 MB installer or only the parts that changed, and a feed
+    // whose parts are all already applied is not an offer at all -- otherwise
+    // the same release would be offered forever, since a payload-only update
+    // never changes the version the executable reports.
+    const plan = planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes })
+    const hasWork = plan.mode === 'shell' || plan.fetch.length > 0
+    const available = verdict.available && hasWork
 
     // A feed older than the install is never offered; say so in the log so a
     // "why is there no update" report shows the cause instead of silence.
@@ -18417,76 +18631,120 @@ async function savantCheckUpdate(): Promise<SavantUpdateInfo> {
       rememberLog(`[savant] rollback offered: dev build ${current} -> stable release ${feed.version}`)
     }
 
+    if (verdict.available && !hasWork) {
+      rememberLog(`[savant] feed ${feed.version} already applied; nothing left to fetch`)
+    }
+
     return {
-      available: verdict.available,
+      available,
       current,
       version: feed.version,
       url: feed.url,
       notes: feed.notes,
-      rollback: verdict.reason === 'rollback'
+      rollback: verdict.reason === 'rollback',
+      ...(feed.shell?.sha256 ? { shellSha256: feed.shell.sha256 } : {}),
+      plan
     }
   } catch (error) {
     return { available: false, current, error: error instanceof Error ? error.message : String(error) }
   }
 }
 
+/**
+ * Text for the terminal screen: two failed attempts, no automatic third.
+ *
+ * Names the stage that broke and the attempt count, because the only useful
+ * next step for the user is "look at the log for that stage" — not another
+ * silent retry of the same 135 MB download.
+ */
+function describeTerminalInstall(state: InstallState): string {
+  const stage = state.stage ? ` (stage «${state.stage}»)` : ''
+  const reason = state.lastError ? ` Last error: ${state.lastError.message}` : ''
+  return (
+    `Savant could not complete the installation after ${state.attempts} attempts${stage}.` +
+    ` Automatic retries are stopped.` +
+    `${reason} Open the install log to see the failing stage, then press «Повторить».`
+  )
+}
+
 async function savantDownloadUpdate(
   url: string,
   version: string,
-  progress?: UpdateProgressWindow
+  progress?: UpdateProgressWindow,
+  expectedSha256?: string
 ): Promise<string> {
-  const dir = path.join(app.getPath('temp'), 'savant-update')
+  // Downloads live under the app's own cache, not %TEMP%: Windows Defender
+  // quarantines fresh `*.exe.part` files it sees there (see the old error text
+  // below), and a stable `<key>.dl` is what makes a retry resume.
+  const dir = path.join(app.getPath('userData'), 'cache', 'downloads')
   fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, `Savant-${version}-setup.exe`)
-  // Three paths can download at once — the silent auto-update, the prompt
-  // dialog and a hand-clicked install — and they share this file name. One
-  // shared .part made the second rename fail with ENOENT after the first
-  // claimed the file, so every download gets its own staging name.
-  const part = `${file}.${process.pid}.${Date.now()}.part`
   rememberLog(`[savant] download start: ${url}`)
-  await new Promise<void>((resolve, reject) => {
-    const out = fs.createWriteStream(part)
-    let settled = false
-    const fail = (error: Error) => {
-      if (settled) return
-      settled = true
-      out.destroy()
-      fs.rmSync(part, { force: true })
-      reject(error)
+
+  const mirrors = [url, ...GITHUB_MIRRORS_FOR(url, version)]
+  const result = await downloadResumable({
+    urls: mirrors,
+    destDir: dir,
+    // The manifest's digest is what makes this a verified download: with it the
+    // downloader refuses wrong bytes instead of reporting success, and the
+    // caller never gets a file to install. Without it (a pre-split feed) the
+    // version names the file and the digest is only known afterwards.
+    ...(expectedSha256
+      ? { sha256: expectedSha256 }
+      : version
+        ? { key: `Savant-${version}-setup.exe` }
+        : {}),
+    stallMs: 30_000,
+    onProgress: p => {
+      if (!progress) return
+      if (p.status === 'retrying') {
+        progress.show(p.message ?? 'Переподключение…', p.total ? (p.received / p.total) * 100 : 0)
+        rememberLog(`[savant] download ${p.message ?? 'retrying'} (mirror ${p.mirror + 1}/${mirrors.length})`)
+        return
+      }
+      const percent = p.total ? (p.received / p.total) * 100 : 0
+      const mbps = (p.bytesPerSecond / (1024 * 1024)).toFixed(1)
+      progress.show(
+        p.status === 'verifying' ? 'Проверка целостности…' : `Скачивание… ${mbps} МБ/с`,
+        percent
+      )
     }
-    https
-      .get(url, { headers: { 'user-agent': `Savant-Updater/${app.getVersion()}` } }, response => {
-        if (response.statusCode !== 200) {
-          fail(new Error(`HTTP ${response.statusCode}`))
-          return
-        }
-        const total = Number(response.headers['content-length'] ?? 0)
-        let seen = 0
-        response.on('data', (chunk: Buffer) => {
-          seen += chunk.length
-          if (total > 0) progress?.show('Скачивание установщика…', (seen / total) * 100)
-        })
-        response.pipe(out)
-        out.on('finish', () =>
-          out.close(() => {
-            settled = true
-            resolve()
-          })
-        )
-        out.on('error', fail)
-      })
-      .on('error', fail)
   })
-  if (!fs.existsSync(part)) {
-    // A staged file that vanished mid-download is almost always an endpoint
-    // (Defender quarantines fresh .exe.part files in Temp) — say so instead of
-    // surfacing the raw rename error from the next call.
-    throw new Error('файл скачивания исчез, пока он шёл — проверьте антивирус')
+
+  if (!result.ok) {
+    rememberLog(`[savant] download failed after ${result.attempts} attempt(s): ${result.error}`)
+    throw new Error(`не удалось скачать обновление: ${result.error}`)
   }
-  fs.renameSync(part, file)
+
+  // The verifier's own name (`<key>.dl`) is not something an .exe should keep:
+  // rename to the expected installer name only once the bytes are in place.
+  const file = path.join(dir, `Savant-${version}-setup.exe`)
+  if (result.path !== file) {
+    fs.rmSync(file, { force: true })
+    fs.renameSync(result.path, file)
+  }
   const size = fs.statSync(file).size
-  rememberLog(`[savant] download ready: ${file} (${size} bytes)`)
+  // Recorded before the installer runs: this is the digest that was VERIFIED,
+  // not merely received, so a later launch can answer "is what I am running the
+  // bytes the manifest promised?" without trusting the file it is checking.
+  recordPayloadHash(HERMES_HOME, 'shell', result.sha256)
+  rememberLog(
+    `[savant] download ready: ${file} (${size} bytes, sha256 ${result.sha256.slice(0, 12)}…, ${result.attempts} attempt(s), ${result.fromCache ? 'cached' : 'fresh'})`
+  )
   return file
+}
+
+/**
+ * Mirrors for a feed URL: the primary host plus the GitHub release asset, so a
+ * slow or dead primary does not hold the whole update hostage. Both are tried
+ * in order; two consecutive failures on one flip to the other.
+ */
+function GITHUB_MIRRORS_FOR(url: string, version: string): string[] {
+  const asset = /([^/]+\.exe)$/.exec(url)?.[1] ?? (version ? `Savant-${version}-win-x64.exe` : null)
+  if (!asset) return []
+  const tag = version ? `v${version}` : null
+  if (!tag) return []
+  const mirror = `https://github.com/Vanagandr111/savant-agent/releases/download/${tag}/${asset}`
+  return mirror === url ? [] : [mirror]
 }
 
 async function savantPromptUpdate(): Promise<void> {
@@ -18504,7 +18762,7 @@ async function savantPromptUpdate(): Promise<void> {
   })
   if (response !== 0) return
   try {
-    const file = await savantDownloadUpdate(info.url, info.version || 'update')
+    const file = await savantDownloadUpdate(info.url, info.version || 'update', undefined, info.shellSha256)
     spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
     setTimeout(() => app.quit(), 3000)
   } catch (error) {
@@ -18593,31 +18851,7 @@ async function savantApplyResourceUpdate(
   // Extract as a step of its own so an extraction that stops halfway (a scan
   // interrupting it, a lock on the asar) can simply be run again.
   let staged = path.join(dir, `staged-${version}`)
-  const extract = async (target: string) => {
-    // The previous attempt's tree may still be held open by the scan that
-    // interrupted it; a failed delete must not abort the retry, so fall back
-    // to extracting beside it instead.
-    try {
-      fs.rmSync(target, { recursive: true, force: true })
-    } catch {
-      rememberLog(`[savant] staged tree still locked; extracting alongside: ${target}`)
-    }
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-Command',
-          `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${target}' -Force`
-        ],
-        { stdio: 'ignore', windowsHide: true }
-      )
-      child.on('error', reject)
-      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
-    })
-  }
+  const extract = (target: string) => extractArchiveTo(zip, target)
 
   await extract(staged)
 
@@ -18646,6 +18880,53 @@ async function savantApplyResourceUpdate(
     rememberLog(`[savant] staged diagnosis: ${describeStagedProblem(staged)}`)
     throw new Error('staged update package is incomplete')
   }
+
+  return handOffStagedResources(staged, version, progress)
+}
+
+/**
+ * Unpack a payload archive with PowerShell's Expand-Archive.
+ *
+ * Shared by the combined-zip path and the split payload path so both get the
+ * same retry semantics: a tree still held by a scan is not deleted under it,
+ * extraction falls back to a fresh directory instead.
+ */
+async function extractArchiveTo(zip: string, target: string): Promise<void> {
+  try {
+    fs.rmSync(target, { recursive: true, force: true })
+  } catch {
+    rememberLog(`[savant] staged tree still locked; extracting alongside: ${target}`)
+  }
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${target}' -Force`
+      ],
+      { stdio: 'ignore', windowsHide: true }
+    )
+    child.on('error', reject)
+    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Expand-Archive exit ${code}`))))
+  })
+}
+
+/**
+ * Spawn the detached script that swaps an already-staged payload in.
+ *
+ * Extracted from the combined-zip path so the split payload path can reuse it:
+ * both stage a directory holding `app.asar`, optionally `app.asar.unpacked`, and
+ * `install-stamp.json`, and both need the same out-of-job scheduling -- a
+ * directly spawned child dies with the app, and this script's whole job is to
+ * outlive it.
+ *
+ * Returns true once the task owns the swap (the caller quits).
+ */
+function handOffStagedResources(staged: string, version: string, progress?: UpdateProgressWindow): true {
+  const dir = path.dirname(staged)
 
   const applyScript = path.join(dir, `apply-${version}.ps1`)
   fs.writeFileSync(
@@ -18708,6 +18989,163 @@ async function savantApplyResourceUpdate(
 }
 
 /**
+ * Apply only the payload parts the manifest says changed.
+ *
+ * This is the other half of the split: `installUpdateAndQuit` reaches it when
+ * the feed's shellVersion still matches this build, so the 135 MB installer is
+ * never fetched -- only the parts whose digest this install has not applied yet.
+ *
+ * Order matters and is deliberate:
+ *   1. download and VERIFY every part -- a digest that does not match stops the
+ *      update here, before anything on disk moves;
+ *   2. stage the asar parts beside the install (the detached script needs a
+ *      complete directory: asar, unpacked, install-stamp);
+ *   3. swap the Python runtime, which needs the backend stopped first;
+ *   4. hand the staged asar parts to the detached apply script, which waits for
+ *      this process to exit -- or, for a runtime-only update, restart the
+ *      backend in place and stay running.
+ *
+ * A digest that never matches is a hard stop, not a warning: applying bytes the
+ * manifest did not promise is the one outcome this whole path exists to prevent.
+ */
+async function applyPayloadUpdate(
+  plan: Extract<UpdatePlan, { mode: 'payload' }>,
+  version: string,
+  progress?: UpdateProgressWindow
+): Promise<boolean> {
+  const downloadDir = path.join(app.getPath('userData'), 'cache', 'downloads')
+  fs.mkdirSync(downloadDir, { recursive: true })
+  const workDir = path.join(app.getPath('temp'), 'savant-payload')
+  fs.mkdirSync(workDir, { recursive: true })
+  const staged = path.join(workDir, `staged-${version}`)
+
+  const labels: Record<PayloadPart, string> = {
+    appAsar: 'Скачивание приложения…',
+    appAsarUnpacked: 'Скачивание компонентов…',
+    runtime: 'Скачивание среды выполнения…'
+  }
+
+  // 1. Verify before touching anything. A rejected part aborts the whole update
+  //    with the live install untouched -- that is the point of checking first.
+  const downloaded = new Map<PayloadPart, { path: string; sha256: string }>()
+  for (const entry of plan.fetch) {
+    progress?.show(labels[entry.part], 0)
+    const result = await downloadResumable({
+      urls: [entry.artifact.url],
+      destDir: downloadDir,
+      sha256: entry.artifact.sha256,
+      stallMs: 30_000,
+      onProgress: p => {
+        if (!progress) return
+        if (p.status === 'retrying') {
+          progress.show(p.message ?? 'Переподключение…', p.total ? (p.received / p.total) * 100 : 0)
+          return
+        }
+        progress.show(
+          p.status === 'verifying' ? 'Проверка целостности…' : labels[entry.part],
+          p.total ? (p.received / p.total) * 100 : 0
+        )
+      }
+    })
+    if (!result.ok) {
+      // Hard stop: the manifest promised different bytes than we received.
+      rememberLog(`[savant] payload ${entry.part} rejected after ${result.attempts} attempt(s): ${result.error}`)
+      throw new Error(`обновление остановлено: ${entry.part} не прошёл проверку sha256 (${result.error})`)
+    }
+    downloaded.set(entry.part, { path: result.path, sha256: result.sha256 })
+    rememberLog(
+      `[savant] payload ${entry.part} verified: sha256 ${result.sha256.slice(0, 12)}… (${result.attempts} attempt(s))`
+    )
+  }
+
+  const asarParts = plan.fetch.filter(entry => entry.part !== 'runtime')
+  const runtimePart = plan.fetch.find(entry => entry.part === 'runtime')
+
+  // 2. Stage the asar parts. The apply script copies whole files, so the
+  //    directory has to be complete before it is ever handed over.
+  if (asarParts.length > 0) {
+    try {
+      fs.rmSync(staged, { recursive: true, force: true })
+    } catch {
+      rememberLog(`[savant] staged payload tree still locked; extracting alongside: ${staged}`)
+    }
+    fs.mkdirSync(staged, { recursive: true })
+
+    for (const entry of asarParts) {
+      const artifact = downloaded.get(entry.part)!
+      if (entry.part === 'appAsar') {
+        fs.copyFileSync(artifact.path, path.join(staged, 'app.asar'))
+      } else {
+        await extractArchiveTo(artifact.path, path.join(staged, 'app.asar.unpacked'))
+      }
+      // Recorded as handed off: the detached script is what lands these bytes,
+      // and a mismatch found by the next startup's integrity check is exactly
+      // how a swap that never happened gets noticed.
+      recordPayloadHash(HERMES_HOME, PAYLOAD_HASH_KEYS[entry.part], artifact.sha256)
+    }
+
+    try {
+      fs.copyFileSync(
+        path.join(process.resourcesPath, 'install-stamp.json'),
+        path.join(staged, 'install-stamp.json')
+      )
+    } catch (error) {
+      rememberLog(`[savant] could not stage install-stamp.json: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+
+    const stagedOk = await waitForStagedResourceUpdate(staged, 30, 2_000)
+    if (!stagedOk) {
+      rememberLog(`[savant] staged payload diagnosis: ${describeStagedProblem(staged)}`)
+      throw new Error('staged payload package is incomplete')
+    }
+  }
+
+  // 3. The Python runtime lives where the backend executes from, so it can only
+  //    be replaced while the backend is stopped -- and only under the install
+  //    lock, which is also what keeps every update check silent meanwhile.
+  if (runtimePart) {
+    const artifact = downloaded.get('runtime')!
+    const staging = stagingDir(HERMES_HOME, version)
+    await extractArchiveTo(artifact.path, staging)
+    if (!isRuntimeUsable(staging)) {
+      rememberLog(`[savant] staged runtime is not usable: ${staging}`)
+      return false
+    }
+
+    const lock = acquireInstallLock(HERMES_HOME, { phase: 'payload-update' })
+    if (!lock.ok) {
+      rememberLog(`[savant] runtime swap refused: ${lock.reason}`)
+      return false
+    }
+    try {
+      await teardownPrimaryBackendAndWait(backendTeardownOptions('reconnect'))
+      const swapped = swapRuntime({ home: HERMES_HOME, staging }, { held: true })
+      if (!swapped.ok) {
+        rememberLog(`[savant] runtime swap failed: ${swapped.reason}`)
+        return false
+      }
+      recordPayloadHash(HERMES_HOME, PAYLOAD_HASH_KEYS.runtime, artifact.sha256)
+      rememberLog(`[savant] runtime swapped to ${version} (${swapped.action})`)
+    } finally {
+      releaseInstallLock(HERMES_HOME)
+    }
+
+    // A runtime-only update needs no app restart: bring the backend back up on
+    // the new tree and carry on.
+    if (asarParts.length === 0) {
+      await startSavant()
+      rememberLog(`[savant] payload update ${version} applied (runtime only)`)
+      return true
+    }
+  }
+
+  // 4. Asar parts land after this process exits; the script relaunches us.
+  handOffStagedResources(staged, version, progress)
+  return true
+}
+
+/**
  * The stamp inside the artifact and the stamp on disk must name the same
  * commit. They are written by one apply script in one order, so a mismatch
  * means a swap stopped between the two copies — the case where the About
@@ -18742,12 +19180,30 @@ async function installUpdateAndQuit(info: {
   version?: string
   url?: string
   current?: string
+  /** Manifest digest of the installer, when the feed carries a split. */
+  shellSha256?: string
+  /** Split plan: `payload` means the shell is current and only parts changed. */
+  plan?: UpdatePlan
 }): Promise<void> {
   const version = info.version || 'update'
   if (!info.url) throw new Error('no url')
   const progress = openUpdateProgressWindow()
   let handedOff = false
   try {
+    // The split path first: when the feed says this build's shell is still
+    // current, fetching the 135 MB installer would be the wrong answer to
+    // "what changed". A refused or failed payload update falls through to the
+    // installer, which is the path that can always replace the shell.
+    if (info.plan?.mode === 'payload') {
+      try {
+        if (await applyPayloadUpdate(info.plan, version, progress)) return
+        rememberLog('[savant] payload update declined; falling back to the installer')
+      } catch (error) {
+        rememberLog(
+          `[savant] payload update failed: ${error instanceof Error ? error.message : String(error)}; falling back to the installer`
+        )
+      }
+    }
     try {
       progress.show('Скачивание пакета обновления…', 0)
       if (await savantApplyResourceUpdate(version, progress)) return
@@ -18755,7 +19211,7 @@ async function installUpdateAndQuit(info: {
       rememberLog(`[savant] resource swap unavailable: ${error instanceof Error ? error.message : String(error)}`)
     }
     progress.show('Скачивание установщика…', 0)
-    const file = await savantDownloadUpdate(info.url, version, progress)
+    const file = await savantDownloadUpdate(info.url, version, progress, info.shellSha256)
     rememberLog(`[savant] install ${info.current || app.getVersion()} -> ${version}; installing quietly`)
     progress.show('Установка…')
     handedOff = true
@@ -18771,6 +19227,12 @@ async function installUpdateAndQuit(info: {
 
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
+  // Zero-self-update: the install lock wins over everything below, including
+  // the dialog. A refused check must not even reach the feed.
+  if (isInstallInProgress(HERMES_HOME)) {
+    rememberLog('[savant] update offer skipped: installInProgress lock is held')
+    return
+  }
   // The9-step setup owns the screen: never drop an update modal on top of it.
   // The gate re-checks after every await, so a check that started while idle
   // but resolves after the bootstrap began is dropped too.
@@ -18849,25 +19311,24 @@ ipcMain.handle('savant:update-install', async (_event, payload: { url?: string; 
     log: rememberLog
   })
   if (!cancelled) return { ok: false, error: 'bootstrap busy; retry after setup finishes' }
-  const progress = openUpdateProgressWindow()
-  let handedOff = false
+  // Re-check with the same rules the dialog path uses, so a manual click on a
+  // release whose shell is current downloads payload only. The renderer's url
+  // stays as the fallback: it is what the user was actually offered.
+  const info = await savantCheckUpdate({ manual: true })
+  const url = info.available && info.url ? info.url : payload.url
+  const version = (info.available && info.version) || payload.version || 'update'
   try {
-    progress.show('Скачивание установщика…', 0)
-    const file = await savantDownloadUpdate(payload.url, payload.version || 'update', progress)
-    rememberLog(`[savant] manual install of ${payload.version || 'update'}; quitting for the installer`)
-    progress.show('Установка…')
-    handedOff = true
-    spawn(file, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
-    setTimeout(() => {
-      progress.close()
-      app.quit()
-    }, 500)
-    return { ok: true, file }
+    await installUpdateAndQuit({
+      version,
+      url,
+      current: info.current,
+      ...(info.shellSha256 ? { shellSha256: info.shellSha256 } : {}),
+      ...(info.plan ? { plan: info.plan } : {})
+    })
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  } finally {
-    if (!handedOff) progress.close()
   }
+  return { ok: true }
 })
 
 ipcMain.handle('savant:login', async (_event, payload: { email?: string; password?: string }) => {

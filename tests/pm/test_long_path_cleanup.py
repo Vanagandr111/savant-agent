@@ -159,9 +159,9 @@ def test_workspace_member_and_replay_copy_and_members_stamp_use_long_root(tmp_pa
     assert _was_long_rooted(seen[-1][0], returned) and _was_long_rooted(seen[-1][1], returned)
 
 
-def test_fresh_build_cleanup_uses_long_root(tmp_path, monkeypatch):
+def test_fresh_build_failure_keeps_the_tree_under_long_root(tmp_path, monkeypatch):
     out = tmp_path / "candidate-venv"
-    returned, seen = _track_long_root(monkeypatch, env_module, shutil.rmtree, "rmtree")
+    returned, seen = _track_long_root(monkeypatch, filesystem, shutil.move, "move")
 
     class _FailingEnv:
         destination = out
@@ -174,13 +174,17 @@ def test_fresh_build_cleanup_uses_long_root(tmp_path, monkeypatch):
             pass
 
     assert not out.exists()
-    assert seen and _was_long_rooted(seen[0][0], returned)
+    failed = out.with_name(out.name + ".failed")
+    assert failed.is_dir(), "a failed build keeps its tree as <name>.failed"
+    assert seen and _was_long_rooted(seen[0][0], returned) and _was_long_rooted(seen[0][1], returned)
 
 
-def test_venv_apply_failure_cleanup_uses_long_root(tmp_path, monkeypatch):
+def test_venv_apply_failure_keeps_the_generation_under_long_root(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     (project / "pyproject.toml").write_text('[project]\nname = "core"\nversion = "0.1.0"\n', encoding="utf-8")
+    # The build's inputs hash reads the lock before anything is created.
+    (project / "uv.lock").write_text("version = 1\n", encoding="utf-8")
     state_dir = tmp_path / "state"
     monkeypatch.setattr("pm.environments.install_state_dir", lambda _p: state_dir)
     monkeypatch.setattr("pm.native_build.source_build_environment", lambda _p: None)
@@ -193,13 +197,15 @@ def test_venv_apply_failure_cleanup_uses_long_root(tmp_path, monkeypatch):
 
     monkeypatch.setattr("pm.environment.managed_environment", lambda *a, **kw: _FailingEnv())
     monkeypatch.setattr("pm.plugins_state.enabled_plugins_ordered", lambda **kw: {})
-    returned, seen = _track_long_root(monkeypatch, packages, shutil.rmtree, "rmtree")
+    returned, seen = _track_long_root(monkeypatch, filesystem, shutil.move, "move")
 
     with pytest.raises(RuntimeError, match="create failed"):
         packages.Venv(project).apply([], plugin_dirs=[])
 
-    assert seen and _was_long_rooted(seen[0][0], returned)
-    assert not list((state_dir / "environments").iterdir())
+    assert seen and _was_long_rooted(seen[0][0], returned) and _was_long_rooted(seen[0][1], returned)
+    entries = list((state_dir / "environments").iterdir())
+    assert len(entries) == 1 and entries[0].name.endswith(".failed"), \
+        "the failed generation is kept as <uuid>.failed, not deleted"
 
 
 def test_stage_manager_runtime_and_ensure_generation_cleanup_use_long_root(tmp_path, monkeypatch):

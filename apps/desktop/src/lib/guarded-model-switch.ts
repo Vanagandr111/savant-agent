@@ -27,6 +27,10 @@ export interface SurfaceModelSwitchConfirmOptions<T extends GuardedModelSwitchRe
   model?: string
   /** Optimistically repaint the pending selection before the resend. */
   repaint?: () => void
+  /** The user answered "keep the current model". Fires only on a real decline — never on a stale
+   *  answer or a failed resend — so a surface can tell the server to drop the pending ask it
+   *  is holding for this session. */
+  onDecline?: () => void
   /** Resend the switch WITH `confirm_expensive_model: true`. */
   requestConfirmed: () => Promise<T | undefined>
   /** Undo the optimistic repaint when the confirmed resend fails. Return
@@ -67,6 +71,8 @@ export async function surfaceModelSwitchConfirm<T extends GuardedModelSwitchResu
   })
 
   if (!accepted) {
+    options.onDecline?.()
+
     return false
   }
 

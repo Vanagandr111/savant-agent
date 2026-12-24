@@ -24,6 +24,8 @@ import { cn } from '@/lib/utils'
 import { $cronRunReadOnlyVerdicts, $readOnlyStoredTranscripts, isReadOnlyRuntimeId } from '@/store/read-only-transcript'
 import { isWatchWindow } from '@/store/windows'
 
+import { GoalNotice } from './goal-notice'
+
 const SLASH_STATUS_RE = /^slash:(?<command>\/[^\n]+)\n(?<output>[\s\S]*)$/
 const STEER_NOTE_RE = /^steer:(?<text>[\s\S]+)$/
 const REVIEW_NOTE_RE = /^review:(?<label>[^:\n]+):?\s*(?<detail>[\s\S]*)$/
@@ -273,6 +275,17 @@ const SystemMessageBody: FC = () => {
   }
 
   const slashStatus = text.match(SLASH_STATUS_RE)
+
+  // The `⊙ Цель задана …` plaque (recorded as `slash:/goal`, or bare when the row
+  // was not recorded) collapses to a two-line preview with the budget and goal;
+  // the full notice (continuation promise + control list) is one click away.
+  if (slashStatus?.groups?.command === '/goal' && slashStatus.groups.output.trimStart().startsWith('⊙')) {
+    return <GoalNotice command={slashStatus.groups.command} text={slashStatus.groups.output.trim()} />
+  }
+
+  if (!slashStatus && text.trimStart().startsWith('⊙')) {
+    return <GoalNotice text={text.trim()} />
+  }
 
   if (slashStatus?.groups) {
     const output = slashStatus.groups.output.trim()

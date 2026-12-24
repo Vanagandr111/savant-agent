@@ -569,6 +569,10 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
         from agent.models_dev import get_model_capabilities
     except Exception:
         get_model_capabilities = None  # type: ignore[assignment]
+    try:
+        from agent.image_routing import _lookup_supports_vision
+    except Exception:  # pragma: no cover - defensive
+        _lookup_supports_vision = None  # type: ignore[assignment]
 
     # Daybreak rides the Responses request; the opt-in codex app-server runtime never sends it.
     _model_cfg = (metadata_config or {}).get("model")
@@ -579,15 +583,20 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
         slug = row.get("slug") or ""
         caps: dict[str, dict[str, Any]] = {}
         read_reasoning_catalog = _reasoning_catalog_reader(slug.lower())
-        is_custom_row = (
-            bool(row.get("is_user_defined"))
-            or slug.lower() == "custom"
-            or slug.lower().startswith("custom:")
-        )
         for model in row.get("models") or []:
             reasoning = True
-            # Custom models outside every catalog/override have UNKNOWN vision: None, not False.
-            supports_vision: Optional[bool] = None if is_custom_row else False
+            # ONE resolver with the router (agent.image_routing._lookup_supports_vision):
+            # unknown stays None — null in /api/model/options — so the UI's native-eyes gate
+            # never outruns routing with a guessed False, while a real verdict (True/False)
+            # comes from the same sources the router reads. The catalog/override steps below
+            # re-confirm those same sources and an explicit override still wins last.
+            supports_vision: Optional[bool] = None
+            if _lookup_supports_vision is not None:
+                try:
+                    supports_vision = _lookup_supports_vision(
+                        slug, model, metadata_config, requested_provider=slug)
+                except Exception:
+                    supports_vision = None
             explicit_vision = _explicit_vision(slug, model)
             if get_model_capabilities is not None and slug:
                 try:

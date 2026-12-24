@@ -23,11 +23,20 @@ describe('savantUpdateAvailability', () => {
     })
   })
 
-  it('reinstalls the same version when the packaged bundle is skewed', () => {
+  // Skew on the SAME version is no longer an automatic offer: that branch is
+  // what put an "update available" dialog on top of an install of that very
+  // version. It survives only as an explicit repair/reinstall request.
+  it('does not auto-reinstall the same version when the packaged bundle is skewed', () => {
     expect(savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.60', skewed: true })).toEqual({
-      available: true,
-      reason: 'skew-reinstall'
+      available: false,
+      reason: 'up-to-date'
     })
+  })
+
+  it('reinstalls the same version only when the user explicitly asks', () => {
+    expect(
+      savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.60', skewed: true, manual: true })
+    ).toEqual({ available: true, reason: 'skew-reinstall' })
   })
 
   it('reports up-to-date when the feed matches and nothing is skewed', () => {
