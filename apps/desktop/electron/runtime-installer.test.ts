@@ -1,10 +1,16 @@
 /**
- * Crash-safety of the runtime swap.
+ * Crash-safety of the runtime swap, plus the protections ported from
+ * hermes_cli/update_cmd_zip.py.
  *
  * Every case here is a state a real interruption can leave on disk: the point of
  * the three-file dance (staging / hermes-agent / .old-<ts>) is that each of
  * these has exactly one sane resolution, and that resolution never involves
  * losing a runtime that was already working.
+ *
+ * The deletion rule is the one worth reading twice: without a journal naming
+ * the path, recoverSwap repairs but never removes -- a directory wearing the
+ * prefix may be the user's own, which is the mistake the zip self-update path
+ * had to learn out of.
  *
  * Runs against a real temp filesystem -- rename semantics are the thing under
  * test, so a mocked fs would prove nothing.
@@ -16,7 +22,16 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
-import { isRuntimeUsable, recoverSwap, runtimeDir, stagingDir, swapRuntime } from './runtime-installer'
+import {
+  dirtyCheckoutPaths,
+  isRuntimeUsable,
+  journalPath,
+  readSwapJournal,
+  recoverSwap,
+  runtimeDir,
+  stagingDir,
+  swapRuntime
+} from './runtime-installer'
 
 let home: string
 
@@ -37,6 +52,26 @@ function listDirs(prefix: string): string[] {
     .filter(e => e.isDirectory() && e.name.startsWith(prefix))
     .map(e => e.name)
     .sort()
+}
+
+/** A journal describing the given swap, as a crashed run would leave it. */
+function writeJournal(fields: {
+  staging: string | null
+  outgoing: string | null
+  phase: string
+}): void {
+  fs.writeFileSync(
+    journalPath(home),
+    JSON.stringify({
+      schemaVersion: 1,
+      live: runtimeDir(home),
+      staging: fields.staging,
+      outgoing: fields.outgoing,
+      phase: fields.phase,
+      at: 1
+    }),
+    'utf8'
+  )
 }
 
 beforeEach(() => {
@@ -122,12 +157,224 @@ describe('swapRuntime', () => {
     expect(result.ok).toBe(false)
     expect(fs.existsSync(staging)).toBe(true)
     expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
+    // The journal survives the crash, still at the phase that failed: nothing
+    // was renamed aside, so `outgoing` was never recorded.
+    const journal = readSwapJournal(home)
+    expect(journal?.phase).toBe('begun')
+    expect(journal?.outgoing).toBeNull()
+    expect(journal?.staging).toBe(staging)
+  })
+
+  test('a failure after the live tree moved aside is recoverable from the journal', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    const original = fs.renameSync
+    let injected = false
+    // Fail the PROMOTION (staging -> live): by then the live tree is already
+    // at .old-<ts>, which is the state recovery has to resolve.
+    ;(fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((from: string, to: string) => {
+      if (!injected && from === staging) {
+        injected = true
+        throw new Error('simulated EPERM')
+      }
+      return original(from, to)
+    }) as typeof fs.renameSync
+
+    let result
+    try {
+      result = swapRuntime({ home, staging, now: 4_000 })
+    } finally {
+      ;(fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = original
+    }
+
+    expect(result.ok).toBe(false)
+    const journal = readSwapJournal(home)
+    expect(journal?.phase).toBe('renamed-out')
+    expect(journal?.outgoing).toBe(path.join(home, '.old-4000'))
+    expect(fs.existsSync(path.join(home, '.old-4000'))).toBe(true)
+    expect(fs.existsSync(staging)).toBe(true)
   })
 })
 
-describe('recoverSwap — resolving an interrupted swap', () => {
-  test('a complete staging tree finishes the swap when the live path is gone', () => {
-    // Crash shape: old renamed to .old, staging not yet promoted.
+describe('swapRuntime — owner lock', () => {
+  test('refuses when the caller does not hold the install lock', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    const result = swapRuntime({ home, staging }, { held: false, reason: 'another install owns this home' })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toContain('another install owns this home')
+    // Nothing moved and no journal was written.
+    expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
+    expect(isRuntimeUsable(staging)).toBe(true)
+    expect(fs.existsSync(journalPath(home))).toBe(false)
+  })
+
+  test('a held lock proceeds normally', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    expect(swapRuntime({ home, staging }, { held: true })).toMatchObject({ ok: true, action: 'installed' })
+  })
+
+  test('the lock defaults to held, so a caller that forgot is still allowed', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    expect(swapRuntime({ home, staging })).toMatchObject({ ok: true, action: 'installed' })
+  })
+})
+
+describe('swapRuntime — dirty guard', () => {
+  test('refuses to replace a checkout that carries local changes', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    const result = swapRuntime({
+      home,
+      staging,
+      deps: { isDirty: () => [' M hermes_cli/auth.py', '?? notes.txt'] }
+    })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toContain('refusing to replace a checkout with local changes')
+    expect(result.reason).toContain('hermes_cli/auth.py')
+    // The working tree is untouched and no journal was written.
+    expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
+    expect(fs.existsSync(path.join(runtimeDir(home), 'MARKER'))).toBe(true)
+    expect(fs.existsSync(journalPath(home))).toBe(false)
+  })
+
+  test('a clean checkout is swapped', () => {
+    makeRuntime(runtimeDir(home))
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(staging)
+
+    expect(swapRuntime({ home, staging, deps: { isDirty: () => [] } })).toMatchObject({ ok: true })
+  })
+
+  test('a non-checkout live tree needs no git at all', () => {
+    // An install from runtime.zip has no `.git`: the guard returns null rather
+    // than spawning git against a directory that cannot answer.
+    makeRuntime(runtimeDir(home))
+    expect(dirtyCheckoutPaths(runtimeDir(home))).toBeNull()
+  })
+
+  test('a checkout whose status cannot be read counts as dirty', () => {
+    const checkout = path.join(home, 'checkout')
+    fs.mkdirSync(path.join(checkout, '.git'), { recursive: true })
+
+    expect(
+      dirtyCheckoutPaths(checkout, () => {
+        throw new Error('git blew up')
+      })
+    ).toEqual(['<unreadable git status>'])
+  })
+
+  test('a clean checkout reports nothing, a dirty one lists its paths', () => {
+    const checkout = path.join(home, 'checkout')
+    fs.mkdirSync(path.join(checkout, '.git'), { recursive: true })
+
+    expect(dirtyCheckoutPaths(checkout, () => '')).toEqual([])
+    expect(dirtyCheckoutPaths(checkout, () => ' M agent/run_agent.py\n?? notes.txt\n')).toEqual([
+      'M agent/run_agent.py',
+      '?? notes.txt'
+    ])
+  })
+})
+
+describe('recoverSwap — journal-driven settlement', () => {
+  test('phase promoted finishes and drops only what the journal recorded', () => {
+    const staging = stagingDir(home, '1.0.67')
+    const old = path.join(home, '.old-1000')
+    makeRuntime(runtimeDir(home))
+    fs.mkdirSync(old, { recursive: true })
+    writeJournal({ staging, outgoing: old, phase: 'promoted' })
+
+    const result = recoverSwap(home)
+
+    expect(result).toMatchObject({ ok: true, action: 'recovered-finished' })
+    expect(fs.existsSync(old)).toBe(false)
+    expect(fs.existsSync(journalPath(home))).toBe(false)
+  })
+
+  test('phase renamed-out puts the previous runtime back', () => {
+    const staging = stagingDir(home, '1.0.67')
+    const old = path.join(home, '.old-1000')
+    makeRuntime(staging) // the new tree, never promoted
+    makeRuntime(old) // the previous one, renamed aside
+    writeJournal({ staging, outgoing: old, phase: 'renamed-out' })
+
+    const result = recoverSwap(home)
+
+    expect(result).toMatchObject({ ok: true, action: 'recovered-rollback' })
+    expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
+    expect(fs.existsSync(old)).toBe(false)
+    expect(fs.existsSync(staging)).toBe(false)
+    expect(fs.existsSync(journalPath(home))).toBe(false)
+  })
+
+  test('phase begun drops staging and leaves the live tree alone', () => {
+    const staging = stagingDir(home, '1.0.67')
+    makeRuntime(runtimeDir(home))
+    makeRuntime(staging, /* broken */ true)
+    writeJournal({ staging, outgoing: null, phase: 'begun' })
+
+    const result = recoverSwap(home)
+
+    expect(result).toMatchObject({ ok: true, action: 'nothing-to-do' })
+    expect(fs.existsSync(staging)).toBe(false)
+    expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
+    expect(fs.existsSync(journalPath(home))).toBe(false)
+  })
+
+  test('a path the journal never recorded is not deleted', () => {
+    // Provenance: even holding a journal, only the paths it names may go. A
+    // lookalike it does not mention stays put.
+    const staging = stagingDir(home, '1.0.67')
+    const foreign = path.join(home, '.old-9999')
+    makeRuntime(runtimeDir(home))
+    makeRuntime(foreign)
+    writeJournal({ staging, outgoing: null, phase: 'done' })
+
+    const result = recoverSwap(home)
+
+    expect(result.ok).toBe(true)
+    expect(fs.existsSync(foreign)).toBe(true)
+  })
+
+  test('a corrupt journal vouches for nothing', () => {
+    makeRuntime(runtimeDir(home))
+    fs.writeFileSync(journalPath(home), 'not json at all', 'utf8')
+
+    expect(readSwapJournal(home)).toBeNull()
+    // Repair-only path: no deletion, no crash.
+    expect(recoverSwap(home)).toMatchObject({ ok: true, action: 'nothing-to-do' })
+  })
+
+  test('a journal from another schema is ignored', () => {
+    makeRuntime(runtimeDir(home))
+    fs.writeFileSync(
+      journalPath(home),
+      JSON.stringify({ schemaVersion: 99, live: 'x', staging: 'y', phase: 'done' })
+    )
+
+    expect(readSwapJournal(home)).toBeNull()
+  })
+})
+
+describe('recoverSwap — repairing without a journal', () => {
+  test('a complete staging tree is promoted when the live path is gone', () => {
+    // No journal: repair is allowed, deletion is not.
     const staging = stagingDir(home, '1.0.67')
     makeRuntime(staging)
     const old = path.join(home, '.old-1000')
@@ -138,12 +385,13 @@ describe('recoverSwap — resolving an interrupted swap', () => {
 
     expect(result).toMatchObject({ ok: true, action: 'recovered-finished' })
     expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
-    expect(fs.existsSync(path.join(old, 'MARKER'))).toBe(false)
-    expect(listDirs('.old-')).toEqual([])
-    expect(listDirs('staging-')).toEqual([])
+    // Consumed by the promotion, so it is gone by construction.
+    expect(fs.existsSync(staging)).toBe(false)
+    // The backup is NOT ours to delete without a journal.
+    expect(fs.existsSync(old)).toBe(true)
   })
 
-  test('without a staging tree the previous runtime is rolled back', () => {
+  test('the previous runtime is rolled back without being swept', () => {
     const old = path.join(home, '.old-1000')
     makeRuntime(old)
     expect(fs.existsSync(runtimeDir(home))).toBe(false)
@@ -152,12 +400,11 @@ describe('recoverSwap — resolving an interrupted swap', () => {
 
     expect(result).toMatchObject({ ok: true, action: 'recovered-rollback' })
     expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
-    expect(listDirs('.old-')).toEqual([])
   })
 
-  test('an unusable staging tree is dropped and the previous runtime restored', () => {
+  test('an unusable staging tree is not promoted; the previous runtime returns', () => {
     const staging = stagingDir(home, '1.0.67')
-    makeRuntime(staging, /* broken */ true) // no plugin.yaml / main.py
+    makeRuntime(staging, /* broken */ true)
     const old = path.join(home, '.old-1000')
     makeRuntime(old)
 
@@ -165,19 +412,20 @@ describe('recoverSwap — resolving an interrupted swap', () => {
 
     expect(result).toMatchObject({ ok: true, action: 'recovered-rollback' })
     expect(isRuntimeUsable(runtimeDir(home))).toBe(true)
-    expect(listDirs('staging-')).toEqual([])
+    // Kept: nothing proves this run created them.
+    expect(fs.existsSync(staging)).toBe(true)
   })
 
-  test('a healthy runtime just has its leftovers swept', () => {
+  test('leftovers beside a healthy runtime are kept, not swept', () => {
     makeRuntime(runtimeDir(home))
     makeRuntime(path.join(home, '.old-1000'))
     makeRuntime(stagingDir(home, '1.0.66'))
 
     const result = recoverSwap(home)
 
-    expect(result).toMatchObject({ ok: true, action: 'recovered-finished' })
-    expect(listDirs('.old-')).toEqual([])
-    expect(listDirs('staging-')).toEqual([])
+    expect(result).toMatchObject({ ok: true, action: 'nothing-to-do' })
+    expect(listDirs('.old-')).toEqual(['.old-1000'])
+    expect(listDirs('staging-')).toEqual(['staging-1.0.66'])
   })
 
   test('nothing on disk reports no-op rather than an error', () => {
@@ -192,9 +440,9 @@ describe('recoverSwap — resolving an interrupted swap', () => {
     const result = recoverSwap(home)
 
     expect(result.ok).toBe(false)
-    // The junk is swept so the next attempt starts from a clean home.
-    expect(listDirs('staging-')).toEqual([])
-    expect(listDirs('.old-')).toEqual([])
+    // Reported rather than swept: a broken tree may still be worth inspecting.
+    expect(listDirs('staging-')).toEqual(['staging-1.0.67'])
+    expect(listDirs('.old-')).toEqual(['.old-1000'])
   })
 })
 

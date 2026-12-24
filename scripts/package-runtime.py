@@ -30,34 +30,50 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Directories never part of the payload.
-EXCLUDE_DIRS = frozenset(
+# Top-level directories the backend needs at run time.
+#
+# An allowlist, not an exclusion list: anything absent here never ships, so a
+# directory that appears in the repo root for reasons the payload does not care
+# about cannot reach a client. That is not hypothetical -- a stray PyManager
+# install materialised `Python/` (162 MB, 2334 files) in the root during a test
+# run, and an exclusion list shipped every byte of it.
+INCLUDE_DIRS = frozenset(
     {
-        ".git",
-        ".github",
-        ".gitlab",
-        ".lab-home",
-        ".venv",
-        "venv",
-        "__pycache__",
-        "node_modules",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".dist-build-3Hp0k5",
-        "hermes_agent.egg-info",
-        "apps",  # the desktop shell: shipped as its own artifact
-        "tests",  # test suite
-        "tests-js",
-        "evals",
-        "docker",
-        "nix",
-        "contributors",
-        "website",  # only website/docs is re-included below
+        "acp_adapter",
+        "agent",
+        "approval",
+        "assets",
+        "atlas",
+        "bots",
+        "browser",
+        "cron",
+        "gateway",
+        "hermes_agent",
+        "hermes_cli",
+        "hermes_platform",
+        "locales",
+        "optional-skills",  # its catalog is scanned in-tree (plugins_install_scan_context)
+        "persistence",
+        "plugin-catalog",  # shared metrics read it in-tree (shared_metrics_catalog)
+        "plugins",
+        "pm",
+        "providers",
+        "scripts",
+        "session_rules",
+        "skills",
+        "speech",
+        "terminal_backends",
+        "tools",
+        "tui_gateway",
+        "ui-tui",
+        "utils",
+        "web",
     }
 )
 
-# Whole trees re-included despite an exclusion above (checked after EXCLUDE_DIRS).
+# Trees under a parent that is NOT in the allowlist but IS runtime. `website`
+# ships only its docs: atlas/seed.py reads DEFAULT_DOCS from website/docs and
+# seeds nothing at all when it is absent.
 INCLUDE_TREES = ("website/docs",)
 
 # Root-level files the backend reads at import or start time.
@@ -84,8 +100,36 @@ EXCLUDE_ROOT_FILES = frozenset(
 )
 
 
+# Directories that are never runtime even when they sit inside an allowed tree:
+# build output, test suites and caches a checkout carries but a payload does not.
+NESTED_EXCLUDE = frozenset(
+    {
+        ".git",
+        ".github",
+        ".gitlab",
+        ".lab-home",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "node_modules",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "hermes_agent.egg-info",
+        "apps",  # the desktop shell: shipped as its own artifact
+        "tests",
+        "tests-js",
+        "evals",
+        "docker",
+        "nix",
+        "contributors",
+    }
+)
+
+
 def _excluded_dir(name: str) -> bool:
-    return name in EXCLUDE_DIRS or name.endswith((".egg-info", ".dist-info", ".dist-build"))
+    """Nested junk that can appear inside an allowed directory."""
+    return name in NESTED_EXCLUDE or name.endswith((".egg-info", ".dist-info", ".dist-build"))
 
 
 def collect(root: Path) -> list[tuple[Path, str]]:
@@ -103,17 +147,19 @@ def collect(root: Path) -> list[tuple[Path, str]]:
         if "__pycache__" in parts:
             continue
 
-        included_tree = any(
-            rel.is_relative_to(tree) for tree in INCLUDE_TREES
-        )
-        if not included_tree and any(_excluded_dir(p) for p in parts[:-1]):
-            continue
-
         if len(parts) == 1:
             if rel.name in EXCLUDE_ROOT_FILES:
                 continue
-            if rel.name not in INCLUDE_ROOT_FILES and not rel.suffix == ".py":
+            if rel.name not in INCLUDE_ROOT_FILES and rel.suffix != ".py":
                 continue
+        else:
+            top = parts[0]
+            allowed = top in INCLUDE_DIRS or any(rel.is_relative_to(tree) for tree in INCLUDE_TREES)
+            if not allowed:
+                continue
+            if any(_excluded_dir(p) for p in parts[1:-1]):
+                continue
+
         picked.append((path, rel.as_posix()))
 
     return picked
@@ -138,7 +184,11 @@ def main() -> int:
 
     total_bytes = 0
     digest = hashlib.sha256()
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+    # Level 6, not 9: deflate-9 spent ~10 minutes of a mostly already-compressed
+    # payload for about a megabyte, and the packager sits on the critical path of
+    # every release. Level 6 is what most tools default to, and the saving here
+    # does not repay the wait.
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
         for absolute, arcname in files:
             data = absolute.read_bytes()
             total_bytes += len(data)

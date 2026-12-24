@@ -45,6 +45,28 @@ def entry(path: Path, url_base: str) -> dict:
     }
 
 
+def read_electron_version() -> str:
+    """The Electron runtime the desktop is built against."""
+    pkg = REPO_ROOT / "apps" / "desktop" / "node_modules" / "electron" / "package.json"
+    if pkg.is_file():
+        try:
+            version = json.loads(pkg.read_text(encoding="utf-8")).get("version")
+            if isinstance(version, str) and version:
+                return version
+        except (OSError, ValueError):
+            pass
+    # Fall back to the declared dependency, which is what the build resolves.
+    desktop_pkg = REPO_ROOT / "apps" / "desktop" / "package.json"
+    if desktop_pkg.is_file():
+        try:
+            declared = json.loads(desktop_pkg.read_text(encoding="utf-8")).get("devDependencies", {}).get("electron")
+            if isinstance(declared, str) and declared:
+                return declared.lstrip("^~")
+        except (OSError, ValueError, AttributeError):
+            pass
+    raise SystemExit("cannot determine the Electron version; pass --electron-version")
+
+
 def pack_tree(source: Path, target: Path, url_base: str) -> dict:
     """Zip a directory (app.asar.unpacked) so it can ship on its own."""
     if not source.is_dir():
@@ -62,6 +84,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="release version, e.g. 1.0.67")
     parser.add_argument("--url-base", required=True, help="public base URL of the update feed")
+    parser.add_argument(
+        "--electron-version",
+        default=None,
+        help="Electron runtime the shell wraps (default: read from apps/desktop/node_modules/electron)",
+    )
     parser.add_argument("--release-dir", default=str(REPO_ROOT / "release"))
     parser.add_argument("--resources-dir", default=None, help="win-unpacked/resources")
     parser.add_argument("--runtime-zip", default=None, help="already built runtime zip")
@@ -89,13 +116,21 @@ def main() -> int:
         "runtime": entry(runtime_zip, args.url_base),
     }
 
+    # The shell is the Electron runtime, NOT the app version: the executable
+    # embeds a file version and (until the asar-integrity fuse is off) an asar
+    # digest, so its bytes change every build while the runtime underneath
+    # usually does not. Naming the shell by Electron version is what lets a
+    # client conclude "my shell is still current" and fetch payload only.
+    electron_version = args.electron_version or read_electron_version()
+    shell_version = f"electron-{electron_version}"
+
     manifest = {
         # --- read by 1.0.64-1.0.66 clients; do not rename or drop ---
         "version": args.version,
         "url": f"{args.url_base.rstrip('/')}/{installer.name}",
         "notes": f"Savant {args.version}",
         # --- read by the split-aware updater ---
-        "shellVersion": args.version,
+        "shellVersion": shell_version,
         "payloadVersion": args.version,
         "shell": entry(installer, args.url_base),
         "payload": payload,
@@ -105,7 +140,7 @@ def main() -> int:
     out.write_text(json.dumps(manifest, indent=2, sort_keys=False) + "\n", encoding="utf-8")
 
     print(out)
-    print(f"  shell  {args.version}: {manifest['shell']['size'] / 1048576:.1f} MB")
+    print(f"  shell   {shell_version}: {manifest['shell']['size'] / 1048576:.1f} MB")
     for name, item in payload.items():
         print(f"  payload {name}: {item['size'] / 1048576:.1f} MB  sha256={item['sha256'][:12]}…")
     print("  legacy fields version/url/notes present")
