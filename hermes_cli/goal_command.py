@@ -217,10 +217,16 @@ def _set(mgr, arg, *, drafting, last_user_message, render, progress):
                    "\nCouldn't draft a contract (aux model unavailable) — running as a "
                    "free-form goal. The per-turn judge still applies.")
     else:
-        against = " against the contract above" if state.has_contract() else ""
-        output += (f"\nAfter each turn, a judge model checks if the goal is done{against}. "
-                   "Hermes keeps working until it is, you pause/clear it, or the budget is "
-                   "exhausted. Use /goal status, /goal show, /goal pause, /goal resume, /goal clear.")
+        # Only the judge sentence is unique here: the localized `goal.set` line already carries
+        # the continuation promise and the control list. Appending it in English duplicated both
+        # in every language (RU header + EN paragraph), so the note is rendered localized too —
+        # `agent.i18n.t` falls back to English for a locale without the key, one language either way.
+        judge_key = ("gateway.goal.judge_note_contract" if state.has_contract()
+                     else "gateway.goal.judge_note")
+        judge_default = ("After each turn, a judge model checks if the goal is done against the "
+                         "contract above." if state.has_contract() else
+                         "After each turn, a judge model checks if the goal is done.")
+        output += "\n" + render(judge_key, judge_default)
     return GoalCommandResult(output, goals.goal_kick_prompt(state.goal, last_user_message), kickoff=True)
 
 

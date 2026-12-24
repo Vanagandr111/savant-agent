@@ -155,3 +155,43 @@ def test_double_dash_sets_control_word_goal_and_announces_the_replace():
     assert 'replaced' not in _dispatch(fresh, 'fresh objective').output
     _dispatch(fresh, '--dry-run the migration')
     assert goals.load_goal(mgr.session_id).goal == '--dry-run the migration'
+
+
+def test_set_notice_keeps_one_language_and_one_control_list():
+    """The localized ``goal.set`` line already carries the continuation promise and the control
+    list; the judge note appended after it must not restate them in English — the RU header plus
+    the EN paragraph was the double-language notice users saw."""
+    from hermes_cli.goal_command import dispatch_goal_command
+
+    en = {
+        'gateway.goal.set': ('⊙ Goal set ({budget}-turn budget): {goal}\n'
+                             "I'll keep working until the goal is done, you pause/clear it, or the budget "
+                             'is exhausted.\nControls: /goal status · /goal pause · /goal resume · /goal clear'),
+        'gateway.goal.judge_note': 'After each turn, a judge model checks if the goal is done.',
+    }
+    goals._DB_CACHE.clear()
+    mgr = goals.GoalManager(session_id='notice-english')
+    out_en = dispatch_goal_command(
+        mgr, 'ship the release', authorize_gate=lambda: None,
+        render=lambda key, default, **values: (en.get(key) or default).format(**values)).output
+
+    assert 'After each turn' in out_en
+    assert out_en.count('/goal status') == 1
+    # The clause the EN paragraph used to restate from the localized header.
+    assert 'Hermes keeps working' not in out_en
+
+    ru = {
+        'gateway.goal.set': ('⊙ Цель задана (бюджет {budget} ходов): {goal}\n'
+                             'Я продолжу работу, пока цель не будет достигнута.\n'
+                             'Управление: /goal status · /goal pause'),
+        'gateway.goal.judge_note': 'После каждого хода судья-модель проверяет, достигнута ли цель.',
+    }
+    goals._DB_CACHE.clear()
+    mgr = goals.GoalManager(session_id='notice-russian')
+    out_ru = dispatch_goal_command(
+        mgr, 'ship the release', authorize_gate=lambda: None,
+        render=lambda key, default, **values: (ru.get(key) or default).format(**values)).output
+
+    assert 'After each turn' not in out_ru
+    assert out_ru.count('Управление') == 1
+    assert 'После каждого хода' in out_ru

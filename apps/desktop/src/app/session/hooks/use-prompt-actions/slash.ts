@@ -159,7 +159,8 @@ interface SlashCommandDeps {
     sessionId: string,
     role: ChatMessage['role'],
     text: string,
-    storedSessionId?: string | null
+    storedSessionId?: string | null,
+    options?: { appendAfterActiveReply?: boolean; beforeReply?: boolean }
   ) => void
   // Forks the chat the command resolved against, never the foreground one.
   branchCurrentSession: (target?: BranchTarget) => Promise<boolean>
@@ -322,7 +323,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       // build-renderSlashOutput boilerplate every exec-style handler repeats.
       const withSlashOutput = async (
         ctx: SlashActionCtx
-      ): Promise<{ render: (text: string) => void; sessionId: string; storedSessionId: string | null } | null> => {
+      ): Promise<{ render: (text: string, options?: { beforeReply?: boolean }) => void; sessionId: string; storedSessionId: string | null } | null> => {
         // A slash on a fresh draft creates the backend session; seed the
         // sidebar preview with the typed command so the row doesn't sit as
         // "Untitled session" (auto-title only fires after a full exchange,
@@ -351,13 +352,15 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         // Header carries the command token only. The full invocation would
         // duplicate long args — `/goal <prose>` echoed the whole goal in the
         // mono header, then again in the backend notice right under it.
-        const render = (text: string) =>
-          appendSessionTextMessage(
-            sessionId,
-            'system',
-            ctx.recordInput ? slashStatusText(`/${ctx.name}`, text) : text,
-            storedSessionId
-          )
+        const render = (text: string, options?: { beforeReply?: boolean }) => {
+          const body = ctx.recordInput ? slashStatusText(`/${ctx.name}`, text) : text
+
+          // Only pass the 5th argument when a caller asked for it: an explicit `undefined`
+          // still counts as an extra call argument for `toHaveBeenCalledWith` assertions.
+          return options
+            ? appendSessionTextMessage(sessionId, 'system', body, storedSessionId, options)
+            : appendSessionTextMessage(sessionId, 'system', body, storedSessionId)
+        }
 
         return { render, sessionId, storedSessionId }
       }
@@ -459,7 +462,10 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           // `/goal <text>` looked like it did nothing.
           const renderDispatchNotice = () => {
             if ((dispatch.type === 'send' || dispatch.type === 'prefill') && dispatch.notice?.trim()) {
-              renderSlashOutput(dispatch.notice.trim())
+              // `/goal`'s kickoff notice belongs ABOVE the reply it starts: appending it at
+              // the tail (or sealing the live stream around it) left the plaque after the
+              // answer and the review row instead of before the work it announces.
+              renderSlashOutput(dispatch.notice.trim(), name === 'goal' ? { beforeReply: true } : undefined)
 
               // `/goal <text>` returns its "⊙ Goal set …" notice here and kicks
               // off the first turn immediately; the backend only emits a

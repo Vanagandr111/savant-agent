@@ -136,7 +136,7 @@ export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail }) => {
 
   return (
     <MessagePrimitive.Root
-      className="review-entrance relative flex w-full min-w-0 max-w-full items-start gap-1.5 self-start py-0.5"
+      className="review-entrance relative flex w-full min-w-0 max-w-full flex-wrap content-start items-start gap-1.5 self-start py-0.5"
       data-review-entrance={playing ? 'playing' : 'settled'}
       data-role="system"
       data-slot="aui_system-message-root"
@@ -148,7 +148,10 @@ export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail }) => {
       <span
         className={cn(
           SCAFFOLD_LABEL_CLASS,
-          'tool-memory-legendary-title review-entrance-title shrink-0 text-transparent'
+          // `shrink-0` keeps the title on one line while it fits; `max-w-full` caps it at the
+          // row so a long localized label wraps inside the column instead of overflowing it
+          // (the old unbounded shrink-0 pushed the detail into a squeezed right-hand sliver).
+          'tool-memory-legendary-title review-entrance-title min-w-0 max-w-full shrink-0 break-words text-transparent'
         )}
         ref={titleRef}
       >
@@ -158,7 +161,9 @@ export const ReviewNote: FC<ReviewNoteProps> = ({ label, detail }) => {
         <span
           className={cn(
             SCAFFOLD_LABEL_CLASS,
-            'tool-memory-legendary-meta review-entrance-detail min-w-0 wrap-anywhere'
+            // `basis-64 grow`: inline while the row has 16rem to spare, wrapped to its own
+            // full-width line below the title when it does not — never a squeezed column.
+            'tool-memory-legendary-meta review-entrance-detail min-w-0 basis-64 grow wrap-anywhere break-words'
           )}
         >
           {detail}

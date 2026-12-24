@@ -64,6 +64,7 @@ import type { BranchTarget } from '../use-session-actions/options'
 
 import {
   appendMidTurnUserMessage,
+  appendNoticeBeforeReply,
   applyBranchVisibility,
   applyReloadOptimistic,
   applyRewindOptimistic,
@@ -344,7 +345,7 @@ export function usePromptActions({
       role: ChatMessage['role'],
       text: string,
       storedSessionId?: string | null,
-      options: { appendAfterActiveReply?: boolean } = {}
+      options: { appendAfterActiveReply?: boolean; beforeReply?: boolean } = {}
     ) => {
       // Strip ANSI: slash-command output from the backend worker carries SGR
       // color codes (e.g. "Unknown command" in red). The ESC byte is invisible
@@ -373,6 +374,14 @@ export function usePromptActions({
           // spliced above it (#73793) or mid-thread via the old last-assistant
           // fallback (#83151). Slash/status notices must never sit below a
           // still-growing reply and hide what comes next.
+          //
+          // A kickoff notice is the exception: `/goal`'s `⊙ Цель задана …` belongs
+          // ABOVE the reply it started, so it goes in before the live/trailing
+          // assistant row without sealing the stream.
+          if (options.beforeReply) {
+            return appendNoticeBeforeReply(state, message)
+          }
+
           if (options.appendAfterActiveReply || role === 'system') {
             return appendMidTurnUserMessage(state, message)
           }
