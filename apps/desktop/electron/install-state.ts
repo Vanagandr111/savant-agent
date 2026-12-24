@@ -443,6 +443,26 @@ export function resetAttempts(home: string, opts: { now?: number } = {}): Instal
 }
 
 /**
+ * Record a digest the updater verified before a swap.
+ *
+ * The manifest names what each payload artifact must hash to; keeping the
+ * digests we actually checked (not merely received) in the state file is what
+ * makes "was this verified?" answerable after a crash, instead of re-deriving
+ * trust from a file that may already have been replaced.
+ */
+export function recordPayloadHash(
+  home: string,
+  name: string,
+  digest: string,
+  opts: { now?: number } = {}
+): InstallState {
+  const now = opts.now ?? Date.now()
+  const current = readInstallState(home)
+  if (current.hashes[name] === digest) return current
+  return writeInstallState(home, { hashes: { ...current.hashes, [name]: digest } }, now)
+}
+
+/**
  * Earliest stage that is not recorded done OR whose on-disk precondition is
  * violated. Preconditions beat the journal: a deleted repo directory means we
  * restart at `repository` even if later stages were marked done.

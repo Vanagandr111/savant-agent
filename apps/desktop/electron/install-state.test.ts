@@ -21,6 +21,7 @@ import {
   nextResumeStage,
   readInstallLock,
   readInstallState,
+  recordPayloadHash,
   recordStage,
   refreshInstallLock,
   releaseInstallLock,
@@ -268,6 +269,41 @@ describe('terminal screen condition', () => {
     cancelAttempt(home)
     cancelAttempt(home)
     expect(readInstallState(home).attempts).toBe(0)
+  })
+})
+
+describe('payload digests are recorded before a swap', () => {
+  test('a verified digest lands in state and survives a re-read', () => {
+    recordPayloadHash(home, 'runtime.zip', 'a'.repeat(64))
+    expect(readInstallState(home).hashes['runtime.zip']).toBe('a'.repeat(64))
+    // A re-read (new process) sees it: this is what answers "was it verified?"
+    expect(readInstallState(home).hashes['runtime.zip']).toBe('a'.repeat(64))
+  })
+
+  test('recording the same digest twice does not rewrite the file', () => {
+    recordPayloadHash(home, 'app.asar', 'b'.repeat(64), { now: 1_000 })
+    const before = readInstallState(home).updatedAt
+    recordPayloadHash(home, 'app.asar', 'b'.repeat(64), { now: 5_000 })
+    expect(readInstallState(home).updatedAt).toBe(before)
+  })
+
+  test('a changed digest replaces the old one and keeps the others', () => {
+    recordPayloadHash(home, 'app.asar', 'b'.repeat(64))
+    recordPayloadHash(home, 'runtime.zip', 'c'.repeat(64))
+    recordPayloadHash(home, 'app.asar', 'd'.repeat(64))
+
+    const hashes = readInstallState(home).hashes
+    expect(hashes['app.asar']).toBe('d'.repeat(64))
+    expect(hashes['runtime.zip']).toBe('c'.repeat(64))
+  })
+
+  test('recording a digest does not disturb attempts or the lock', () => {
+    beginAttempt(home, { version: '1.0.67' })
+    recordPayloadHash(home, 'runtime.zip', 'a'.repeat(64))
+    const state = readInstallState(home)
+    expect(state.attempts).toBe(1)
+    expect(state.version).toBe('1.0.67')
+    expect(isInstallInProgress(home)).toBe(true)
   })
 })
 
