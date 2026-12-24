@@ -356,6 +356,7 @@ import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
 import { INSTALL_STAMP, installShape } from './install-stamp'
 import { isInstallInProgress, readInstallState, beginAttempt, cancelAttempt, completeAttempt, failAttempt, isTerminal, migrateLegacyInstallState, resetAttempts, type InstallState } from './install-state'
+import { recoverSwap } from './runtime-installer'
 import { downloadResumable } from './downloader'
 import type { InstallStamp } from './install-stamp'
 import { createKeepAwakeController } from './keep-awake-controller'
@@ -1314,6 +1315,22 @@ try {
   }
 } catch {
   // Migration is best-effort: a failure here must not stop the app from booting.
+}
+
+// Resolve a swap that a previous run left half-done, BEFORE anything reads the
+// runtime: the three states (staging / hermes-agent / .old-<ts>) each have one
+// sane resolution, and picking it here means a crash mid-install never shows
+// up as "no Savant installation found" plus a fresh bootstrap.
+try {
+  const recovered = recoverSwap(HERMES_HOME)
+  if (recovered.ok && recovered.action !== 'nothing-to-do') {
+    console.log(`[hermes] interrupted runtime swap resolved: ${recovered.action}`)
+  } else if (!recovered.ok) {
+    console.error(`[hermes] runtime recovery failed: ${recovered.reason}`)
+  }
+} catch (error) {
+  // Recovery must never block boot: an unreadable home is reported, not thrown.
+  console.error(`[hermes] runtime recovery errored: ${error instanceof Error ? error.message : String(error)}`)
 }
 
 // #77311: `desktop.electron_flags` and the renderer heap ceiling
