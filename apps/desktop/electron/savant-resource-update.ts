@@ -20,6 +20,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 
 export interface ResourceUpdateFeed {
   /** Feed origin, e.g. https://savant.subagent.bond/updates */
@@ -281,6 +282,8 @@ export function buildApplyScript(args: ApplyScriptArgs): string {
 export function buildApplyTaskCommand(args: {
   powershellPath: string
   scriptPath: string
+  /** Extra arguments appended after the script path (e.g. `-Plan <file>`). */
+  scriptArgs?: string[]
 }): string {
   const quote = (value: string) => (/\s/.test(value) ? `"${value}"` : value)
   return [
@@ -289,12 +292,132 @@ export function buildApplyTaskCommand(args: {
     '-ExecutionPolicy',
     'Bypass',
     '-File',
-    quote(args.scriptPath)
+    quote(args.scriptPath),
+    ...(args.scriptArgs ?? []).map(quote)
   ].join(' ')
 }
 
 /** The task name the swap registers; one update at a time, so a fixed name is fine. */
 export const APPLY_TASK_NAME = 'SavantResourceApply'
+
+/** File name the packaged app carries the executor under (extraResources → resources). */
+export const APPLY_PAYLOAD_SCRIPT_NAME = 'apply-payload.ps1'
+
+export interface ApplyPayloadPlanArtifact {
+  id: string
+  target: string
+  source: string
+  sha256: string
+}
+
+/**
+ * The plan `apply-payload.ps1` executes (schemaVersion 1).
+ *
+ * TypeScript owns the policy — which files, from where, to where, which digest
+ * must match — and the script only executes it. Keeping the decision here means
+ * it is covered by the same unit tests as the rest of the update path.
+ */
+export interface ApplyPayloadPlan {
+  schemaVersion: 1
+  appDir: string
+  home: string
+  staging: string
+  relaunchExe: string
+  logFile: string
+  stateFile: string
+  appliedHashes: Record<string, string>
+  artifacts: ApplyPayloadPlanArtifact[]
+  preserve: string[]
+}
+
+/** sha256 of a file as lowercase hex (sync: the plan is built at hand-off time). */
+export function digestFileHex(file: string): string {
+  const hash = createHash('sha256')
+  hash.update(fs.readFileSync(file))
+  return hash.digest('hex')
+}
+
+/**
+ * sha256 of a directory tree, using the SAME recipe as
+ * `Get-TreeSha256Hex` in apply-payload.ps1: one `relpath|filehex` line per file,
+ * POSIX separators, relative to the root, ordinal-sorted, joined with LF, no
+ * trailing newline, UTF-8 bytes. The two implementations must agree or a
+ * directory artifact can never verify.
+ */
+export function digestTreeHex(root: string): string {
+  const lines: string[] = []
+  const walk = (dir: string): void => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name)
+      const stat = fs.statSync(full)
+      if (stat.isDirectory()) walk(full)
+      else lines.push(`${path.relative(root, full).replace(/\\/g, '/')}|${digestFileHex(full)}`)
+    }
+  }
+  walk(root)
+  lines.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return createHash('sha256').update(Buffer.from(lines.join('\n'), 'utf8')).digest('hex')
+}
+
+/** Build the plan for swapping a staged resources dir into an installed app. */
+export function buildApplyPayloadPlan(args: {
+  /** Directory that holds the install (`...\Programs\Savant`). */
+  appDir: string
+  /** Installed resources directory (holds app.asar). */
+  resourcesDir: string
+  /** Where the zip was extracted: app.asar, app.asar.unpacked, install-stamp.json. */
+  stagedDir: string
+  hermesHome: string
+  exePath: string
+  logPath: string
+  /** Digests already verified for this payload, keyed like PAYLOAD_HASH_KEYS. */
+  appliedHashes?: Record<string, string>
+}): ApplyPayloadPlan {
+  const artifacts: ApplyPayloadPlanArtifact[] = []
+  const stagedAsar = path.join(args.stagedDir, 'app.asar')
+  const stagedUnpacked = path.join(args.stagedDir, 'app.asar.unpacked')
+  const stagedStamp = path.join(args.stagedDir, 'install-stamp.json')
+
+  // Unpacked first, then the asar that names it, then the stamp last: the boot
+  // bundle-swap guard trusts the stamp as the "new bundle landed" mark.
+  if (fs.existsSync(stagedUnpacked)) {
+    artifacts.push({
+      id: 'app.asar.unpacked',
+      target: path.join(args.resourcesDir, 'app.asar.unpacked'),
+      source: stagedUnpacked,
+      sha256: digestTreeHex(stagedUnpacked)
+    })
+  }
+  if (fs.existsSync(stagedAsar)) {
+    artifacts.push({
+      id: 'app.asar',
+      target: path.join(args.resourcesDir, 'app.asar'),
+      source: stagedAsar,
+      sha256: digestFileHex(stagedAsar)
+    })
+  }
+  if (fs.existsSync(stagedStamp)) {
+    artifacts.push({
+      id: 'install-stamp.json',
+      target: path.join(args.resourcesDir, 'install-stamp.json'),
+      source: stagedStamp,
+      sha256: digestFileHex(stagedStamp)
+    })
+  }
+
+  return {
+    schemaVersion: 1,
+    appDir: args.appDir,
+    home: args.hermesHome,
+    staging: args.stagedDir,
+    relaunchExe: args.exePath,
+    logFile: args.logPath,
+    stateFile: path.join(args.hermesHome, 'install-state.json'),
+    appliedHashes: args.appliedHashes ?? {},
+    artifacts,
+    preserve: ['config.yaml', '.env', 'state.db', 'atlas', 'skills']
+  }
+}
 
 /** Quote a path for PowerShell single-quoted literals (the only quoting we need). */
 function psString(value: string): string {

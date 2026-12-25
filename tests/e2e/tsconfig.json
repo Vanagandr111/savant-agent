@@ -1,0 +1,21 @@
+{
+  "//": "Typecheck only. These helpers live outside apps/desktop's projects, so they carry their own; run `./node_modules/.bin/tsc -p ../../tests/e2e/tsconfig.json` from apps/desktop.",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "typeRoots": ["../../apps/desktop/node_modules/@types"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "isolatedModules": true,
+    "noEmit": true
+  },
+  "include": ["*.ts", "*.mts", "*.d.ts"]
+}

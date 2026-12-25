@@ -169,6 +169,14 @@ module.exports = {
     {
       from: 'assets/icon.ico',
       to: 'icon.ico'
+    },
+    {
+      // The privileged apply executor main.ts drives during a payload update
+      // (handOffStagedResources → resources/apply-payload.ps1). Without this
+      // entry the packaged app has no external executor and falls back to the
+      // inline generated script.
+      from: '../../scripts/desktop-update/apply-payload.ps1',
+      to: 'apply-payload.ps1'
     }
   ],
   asar: {

@@ -49,7 +49,10 @@ describe('split update: the plan decides which path runs', () => {
 
   test('the feed check computes a plan from the manifest and the recorded digests', () => {
     const body = functionBody('savantCheckUpdate')
-    expect(body).toContain('parseUpdateFeed(')
+    // The manifest is parsed inside fetchSavantUpdateFeed (retries + mirror)
+    // and the plan is computed from the digest the caller can name.
+    expect(functionBody('fetchSavantUpdateFeed')).toContain('parseUpdateFeed(')
+    expect(body).toContain('const feed = fetched.feed')
     expect(body).toContain('planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes })')
     // A feed whose parts are all applied is not an offer: without this a
     // payload-only update re-offers the same release forever.
@@ -132,5 +135,32 @@ describe('split update: the runtime swap keeps its preconditions', () => {
     const body = functionBody('applyPayloadUpdate')
     expect(body).toContain('await startSavant()')
     expect(body).toContain('runtime only')
+  })
+})
+
+describe('split update: the packaged apply executor is wired', () => {
+  test('handOffStagedResources drives apply-payload.ps1 from resources with a plan', () => {
+    const body = functionBody('handOffStagedResources')
+    // Resolved from process.resourcesPath (extraResources), never the git repo:
+    // a packaged client has no checkout to find the script in.
+    expect(body).toContain('path.join(process.resourcesPath, APPLY_PAYLOAD_SCRIPT_NAME)')
+    expect(body).toContain('buildApplyPayloadPlan({')
+    expect(body).toContain("scriptArgs = ['-Plan', planPath]")
+    expect(body).toContain('fs.writeFileSync(planPath')
+  })
+
+  test('electron-builder ships the executor into resources', () => {
+    const config = fs.readFileSync(path.join(__dirname, '..', 'electron-builder.config.cjs'), 'utf8')
+    expect(config).toContain("from: '../../scripts/desktop-update/apply-payload.ps1'")
+    expect(config).toContain("to: 'apply-payload.ps1'")
+  })
+
+  test('the TS tree digest matches the recipe the PowerShell script verifies', () => {
+    const src = fs.readFileSync(path.join(__dirname, 'savant-resource-update.ts'), 'utf8')
+    // Both sides hash `relpath|filehex` lines, ordinal-sorted, joined with LF.
+    expect(src).toContain('digestFileHex(full)')
+    expect(src).toContain('digestTreeHex')
+    expect(src).toContain('lines.sort(')
+    expect(src).toContain('lines.join(')
   })
 })

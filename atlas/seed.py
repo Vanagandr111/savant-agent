@@ -29,7 +29,20 @@ from atlas.secrets import guard_secrets, mask_secrets
 from atlas.service import UPSERT_CATEGORIES
 from atlas.vault import AtlasVault, dump_frontmatter, parse_frontmatter, utc_now_iso
 
-DEFAULT_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Savant" / "home" / "atlas"
+def _default_root() -> Path:
+    """The vault root: ``$HERMES_HOME/atlas`` when the caller names a home, else the Savant install.
+
+    Reading only ``LOCALAPPDATA`` made an isolated ``SAVANT_HOME`` seed the live install instead, so a
+    smoke test that believed it was isolated rewrote the user's vault.
+    """
+    home = os.environ.get("HERMES_HOME", "").strip()
+    if home:
+        return Path(os.path.expandvars(os.path.expanduser(home))) / "atlas"
+    base = os.environ.get("LOCALAPPDATA", "").strip() or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Savant" / "home" / "atlas"
+
+
+DEFAULT_ROOT = _default_root()
 DEFAULT_DOCS = REPO_ROOT / "website" / "docs"
 
 CORE_NAMES = {
