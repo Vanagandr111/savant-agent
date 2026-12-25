@@ -257,3 +257,173 @@ def test_tool_call_turn_is_not_treated_as_degenerate(tmp_path) -> None:
         "stream": True,
     }))
     assert out and out[0].choices[0].delta.tool_calls
+
+
+# ───────────── счётная петля повторения (repetition_loop) ─────────────
+
+
+def _java_loop(count: int) -> str:
+    """Реальная петля 25.12: один и тот же фрагмент с растущим номером."""
+    parts = []
+    for number in range(66, 66 + count):
+        parts.append(
+            f"I'll also check the GunItemModelPartRendererFactoryImpl${number}.java "
+            f"and verify the renderer call path."
+        )
+    return "\n".join(parts)
+
+
+def test_repetition_loop_numbered_java_is_detected() -> None:
+    core = _fresh()
+    assert core.repetition_loop(_java_loop(5)) is True
+    # три повтора — ещё не петля
+    assert core.repetition_loop(_java_loop(3)) is False
+
+
+def test_repetition_loop_counts_numbers_as_same_fragment() -> None:
+    core = _fresh()
+    text = _java_loop(4)
+    # числа разные, поэтому «строгое» сравнение строк не нашло бы петлю
+    assert len(set(text.splitlines())) == 4
+    assert core.repetition_loop(text) is True
+
+
+def test_repetition_loop_detected_in_content_only() -> None:
+    core = _fresh()
+    assert core.degenerate_reason(_java_loop(5)) == "repetition_loop"
+
+
+def test_repetition_loop_no_false_positive_on_code_table_logs() -> None:
+    core = _fresh()
+    legit = [
+        # код
+        "def build(args):\n    return {'schemaVersion': 1}\n",
+        # таблица markdown
+        "| u | mode |\n| --- | --- |\n| a | rw |\n| b | ro |\n| c | rw |\n| d | ro |\n",
+        # лог с разными строками
+        "2026-12-25 10:00:01 INFO start\n2026-12-25 10:00:02 INFO step 1 ok\n"
+        "2026-12-25 10:00:03 WARN retry\n2026-12-25 10:00:04 INFO done\n",
+        # короткие повторяющиеся строки (не петля)
+        "ok\n" * 40,
+        "| item | ok |\n" * 6,
+    ]
+    for sample in legit:
+        assert core.repetition_loop(sample) is False, sample[:60]
+        assert core.degenerate_reason(sample) is None, sample[:60]
+    # «---» x40 — не петля (хотя как пунктуационная каша помечается punct)
+    assert core.repetition_loop("---\n" * 40) is False
+
+
+# ───────────── контроль середины стрима (после отпускания головы) ─────────────
+
+
+def _cfg_for_client(tmp_path=None) -> dict:
+    core = _fresh()
+    cfg = copy.deepcopy(core.load_config())
+    cfg["trace_log"] = bool(tmp_path)
+    if tmp_path is not None:
+        cfg["trace_path"] = str(tmp_path / "trace.jsonl")
+    cfg["debug_badge"] = False
+    cfg["router"]["endpoint"] = ""
+    cfg["router"]["protocol"] = ""
+    cfg["levels"]["plus"]["reference"] = None
+    return cfg
+
+
+def test_stream_repetition_loop_is_cut_mid_stream(tmp_path) -> None:
+    core = _fresh()
+    cfg = _cfg_for_client(tmp_path)
+
+    def fake_forward(kwargs, config, model, level):
+        return iter([_Chunk(content=line + "\n") for line in _java_loop(8).splitlines()])
+
+    client = core.SavantClient(config=cfg, client_kwargs={})
+    client._forward = fake_forward
+    out = list(client.create({
+        "model": core.MAIN_ID,
+        "messages": [{"role": "user", "content": "#quasar:plus проверка петли"}],
+        "stream": True,
+    }))
+    text = "".join(c.choices[0].delta.content or "" for c in out)
+    # голова ушла, дальше петля отрезана
+    assert "GunItemModelPartRendererFactoryImpl$66.java" in text
+    assert "$77.java" not in text
+    assert len(text.splitlines()) < 8
+
+    rec = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    deg = (rec.get("main") or {}).get("degenerate") or {}
+    assert deg.get("reason") == "repetition_loop"
+    assert deg.get("mid_stream") is True
+
+
+def test_stream_mid_stream_tag_burst_is_cut(tmp_path) -> None:
+    core = _fresh()
+    cfg = _cfg_for_client(tmp_path)
+
+    def fake_forward(kwargs, config, model, level):
+        return iter([
+            _Chunk(content="def solve(x):\n    return x + 1\n"),
+            _Chunk(content="\n</parameter> thinking thinking"),
+        ])
+
+    client = core.SavantClient(config=cfg, client_kwargs={})
+    client._forward = fake_forward
+    out = list(client.create({
+        "model": core.MAIN_ID,
+        "messages": [{"role": "user", "content": "#quasar:plus проверка середины"}],
+        "stream": True,
+    }))
+    text = "".join(c.choices[0].delta.content or "" for c in out)
+    assert "def solve(x)" in text
+    assert "</parameter>" not in text
+    assert "thinking thinking" not in text
+
+    rec = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    deg = (rec.get("main") or {}).get("degenerate") or {}
+    assert deg.get("mid_stream") is True
+    assert deg.get("reason") in {"tags", "think"}
+
+
+def test_stream_legit_code_and_table_not_cut(tmp_path) -> None:
+    core = _fresh()
+    cfg = _cfg_for_client(tmp_path)
+    legit = "\n".join(
+        [
+            "| field | value |",
+            "| --- | --- |",
+            "| a | 1 |",
+            "| b | 2 |",
+            "```python",
+            "def sum_all(items):",
+            "    return sum(items)",
+            "```",
+        ]
+        + ["ok"] * 6
+    )
+
+    def fake_forward(kwargs, config, model, level):
+        return iter([_Chunk(content=part) for part in legit.split("\n")])
+
+    client = core.SavantClient(config=cfg, client_kwargs={})
+    client._forward = fake_forward
+    out = list(client.create({
+        "model": core.MAIN_ID,
+        "messages": [{"role": "user", "content": "#quasar:plus проверка нормы"}],
+        "stream": True,
+    }))
+    text = "".join(c.choices[0].delta.content or "" for c in out)
+    assert "def sum_all(items)" in text
+    assert text.count("ok") >= 5
+
+
+def test_strip_badges_drops_mid_stream_broken_turn() -> None:
+    core = _fresh()
+    messages = [
+        {"role": "user", "content": "задача"},
+        {"role": "assistant",
+         "content": "def solve(x):\n    return x + 1\n</parameter> thinking thinking"},
+        {"role": "user", "content": "дальше"},
+    ]
+    kept = core.strip_badges(messages)
+    assert [m.get("role") for m in kept].count("assistant") == 0
+    assert "</parameter>" not in json.dumps(kept, ensure_ascii=False)

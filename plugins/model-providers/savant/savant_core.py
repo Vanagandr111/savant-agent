@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -1650,6 +1651,76 @@ _DEGENERATE_THINK = re.compile(r"(?:<think|</think|thinking)", re.IGNORECASE)
 _ALNUM_WORD = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
 _REAL_WORD = re.compile(r"[A-Za-zА-Яа-яЁё]{2,}")
 
+# Границы счётной/шаблонной петли (повтор одного и того же фрагмента подряд).
+_REPETITION_MIN_UNIT = 48
+_REPETITION_MIN_COUNT = 4
+_REPETITION_WINDOW = 2400
+# Окно скользящего хвоста для контроля середины стрима.
+_MID_TAIL_WINDOW = 2400
+
+
+def _smallest_period(block: str) -> int:
+    """Минимальный период строки (длина блока / её фундаментальный шаг)."""
+    size = len(block)
+    for step in range(1, size // 2 + 1):
+        if size % step == 0 and block == block[:step] * (size // step):
+            return step
+    return size
+
+
+def repetition_loop(text: str) -> bool:
+    r"""Петля повторения: один и тот же фрагмент подряд 4+ раза.
+
+    Числа нормализуются (\d+ → #), поэтому «...$66.java ...$67.java ...$77.java»
+    после нормализации — один и тот же фрагмент. Повторяющиеся короткие строки
+    («ok
+» × 40, «| a | b |
+» × 10) не считаются петлёй: anchor обязан быть
+    непериодичным блоком не короче _REPETITION_MIN_UNIT.
+    """
+    if not text:
+        return False
+    norm = re.sub(r"\d+", "#", text)
+    window = norm[-_REPETITION_WINDOW:]
+    n = len(window)
+    if n < _REPETITION_MIN_UNIT * _REPETITION_MIN_COUNT:
+        return False
+    anchor = window[-_REPETITION_MIN_UNIT:]
+    if not any(ch.isalpha() for ch in anchor):
+        return False
+    if _smallest_period(anchor) < _REPETITION_MIN_UNIT:
+        return False  # «ok\n» × N / таблица — не петля
+    positions: list[int] = []
+    pos = window.find(anchor)
+    while pos != -1:
+        if not positions or pos - positions[-1] >= _REPETITION_MIN_UNIT:
+            positions.append(pos)
+        pos = window.find(anchor, pos + 1)
+    if len(positions) < _REPETITION_MIN_COUNT:
+        return False
+    tail = positions[-_REPETITION_MIN_COUNT:]
+    diffs = {later - earlier for earlier, later in itertools.pairwise(tail)}
+    if len(diffs) != 1:
+        return False
+    period = diffs.pop()
+    return period >= _REPETITION_MIN_UNIT
+
+
+def _stream_tail_reason(text: str) -> str | None:
+    """Быстрые сигналы распада (tags/think/repetition_loop) по любому окну."""
+    if not text:
+        return None
+    low = text.lower()
+    if any(tag in low for tag in DEGENERATE_TAGS):
+        return "tags"
+    if len(_DEGENERATE_THINK.findall(text)) >= 3:
+        return "think"
+    if _GLUED_THINK.search(text):
+        return "think"
+    if repetition_loop(text):
+        return "repetition_loop"
+    return None
+
 
 def degenerate_reason(content: str, reasoning: str = "", *, final: bool = False) -> str | None:
     """Причина считать ответ деградировавшим, или None.
@@ -1667,13 +1738,9 @@ def degenerate_reason(content: str, reasoning: str = "", *, final: bool = False)
     combined = f"{text}\n{reasoning_text}".strip()
     if not combined:
         return None
-    low = combined.lower()
-    if any(tag in low for tag in DEGENERATE_TAGS):
-        return "tags"
-    if len(_DEGENERATE_THINK.findall(combined)) >= 3:
-        return "think"
-    if _GLUED_THINK.search(combined):
-        return "think"
+    fast = _stream_tail_reason(combined)
+    if fast:
+        return fast
     non_space = [ch for ch in combined if not ch.isspace()]
     if len(non_space) >= 6:
         alnum_ratio = sum(1 for ch in non_space if _ALNUM_WORD.match(ch)) / len(non_space)
@@ -1723,13 +1790,20 @@ def _chunk_content(chunk: Any) -> str:
 def degenerate_guard_stream(stream: Any, retry_factory: Any = None, *,
                             trace: dict | None = None, retry_note: dict | None = None,
                             max_retries: int = 1) -> Any:
-    """Держит ответ, пока не видно, что он здоров; при распаде — 1 ретрай.
+    """Держит голову ответа, а после отпускания следит за серединой стрима.
 
-    Пока content пуст или подозрителен, чанки копятся локально. Как только
-    пришёл осмысленный content (2+ слова) — «замок» отпускается и дальше стрим
-    идёт без задержки. Если стрим закончился и ответ признан деградировавшим,
-    накопленный текст наружу не уходит: один чистый ретрай через
-    ``retry_factory`` (резервная модель).
+    Пока content пуст/подозрителен, чанки копятся. Как только пошёл осмысленный
+    content (2+ слова) — буфер отпускается и стрим идёт без задержки, НО скользящий
+    хвост продолжает проверяться на tags / think / repetition_loop: срыв может
+    начаться посреди ответа (валидный Python-блок, затем «</parameter> thinking
+    thinking» или счётная петля «$66…$77»).
+
+    Два исхода распада:
+      * до отдачи данных наружу — буфер отбрасывается, один чистый ретрай через
+        ``retry_factory`` (резервная модель);
+      * после отдачи — стрим немедленно обрывается (max_tokens не сжигается),
+        в трейс пишется ``main.degenerate`` с ``mid_stream: true``; ретрай невозможен,
+        склеились бы два ответа.
     """
     src = stream
     retries = 0
@@ -1740,18 +1814,31 @@ def degenerate_guard_stream(stream: Any, retry_factory: Any = None, *,
         released = False
         saw_tool = False
         bad: str | None = None
+        mid_stream = False
         for chunk in src:
-            if released:
-                yield chunk
-                continue
-            held.append(chunk)
-            content += _chunk_content(chunk)
-            reasoning += _reasoning_of(chunk)
+            piece = _chunk_content(chunk)
+            thought = _reasoning_of(chunk)
             try:
                 if getattr(chunk.choices[0].delta, "tool_calls", None):
                     saw_tool = True
             except Exception:
                 pass
+            if released:
+                content += piece
+                reasoning += thought
+                if not saw_tool:
+                    tail = content[-_MID_TAIL_WINDOW:]
+                    if reasoning:
+                        tail += "\n" + reasoning[-_MID_TAIL_WINDOW:]
+                    bad = _stream_tail_reason(tail)
+                    if bad:
+                        mid_stream = True
+                        break
+                yield chunk
+                continue
+            held.append(chunk)
+            content += piece
+            reasoning += thought
             bad = degenerate_reason(content, reasoning)
             if bad and not saw_tool:
                 break
@@ -1760,6 +1847,20 @@ def degenerate_guard_stream(stream: Any, retry_factory: Any = None, *,
                 for pending in held:
                     yield pending
                 held = []
+
+        if mid_stream:
+            try:
+                close = getattr(src, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+            logger.warning("дегенерация посреди стрима (%s) — стрим прерван", bad)
+            if isinstance(trace, dict):
+                trace.setdefault("main", {})["degenerate"] = {
+                    "reason": bad, "mid_stream": True, **dict(retry_note or {})}
+            return
+
         if not released and held:
             if bad is None:
                 bad = degenerate_reason(content, reasoning, final=True)
