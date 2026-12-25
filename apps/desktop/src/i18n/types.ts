@@ -3501,6 +3501,12 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     onLatest: string
     installing: string
     cantReach: string
+    /** The manifest did not arrive inside the growing timeout budget. */
+    feedTimeout: string
+    /** The manifest host answered with an HTTP error; `status` is the code. */
+    feedHttpError: (status: string) => string
+    /** The manifest arrived but could not be parsed as a feed. */
+    feedParseError: string
     tapCheck: string
     updateReady: (count: number) => string
     updateReadyUnknown: string

@@ -17118,8 +17118,19 @@ async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<Updat
 
   const info = await savantCheckUpdate()
 
+  // A packaged `self` install has no git checkout to probe, but `checkUpdates`
+  // still falls through to that probe whenever the packaged strategy declines,
+  // and the probe reports its own failures (`fetch-failed`, `branch-local-only`,
+  // `check-failed`) on the SAME `error`/`message` fields the banner reads.
+  // Spreading `...base` kept that probe error next to a healthy feed, so the UI
+  // said "couldn't reach the update server" while the feed had already answered
+  // with the version it was offering. The feed is the only thing allowed to
+  // name a failure here; the probe's error/message are dropped on purpose.
+  const { error: _probeError, message: _probeMessage, ...probe } = base
+
   return {
-    ...base,
+    ...probe,
+    ...(info.error ? { error: info.error } : {}),
     updateAvailable: info.available,
     sourceVersion: info.version ?? base.sourceVersion,
     behind: info.available ? (base.behind ?? null) : 0,
@@ -18530,12 +18541,87 @@ const SAVANT_UPDATE_FEED_DEV = 'https://savant.subagent.bond/updates/dev/latest.
  * own URL so a stable client can never reach it by accident, and so its 404 is nameable in the log
  * instead of reading as "no update available".
  */
-function savantUpdateFeedUrl(): string {
-  if (process.env.SAVANT_UPDATE_FEED) return process.env.SAVANT_UPDATE_FEED
+/**
+ * Successive manifest attempts get a longer lease on a slow link: 15s -> 30s
+ * -> 45s. A single 10s shot was the whole failure mode for a client whose
+ * connection takes longer than that to deliver a 1 KB document, and a timeout
+ * on the ONLY attempt read as "no update available".
+ */
+const SAVANT_FEED_TIMEOUTS_MS = [15_000, 30_000, 45_000]
+/** The same manifest as a GitHub release asset — the second mirror. */
+const SAVANT_UPDATE_FEED_GITHUB =
+  'https://github.com/Vanagandr111/savant-agent/releases/latest/download/latest.json'
 
-  return readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml')) === 'main'
-    ? SAVANT_UPDATE_FEED_DEV
-    : SAVANT_UPDATE_FEED_STABLE
+/** The descriptors this install checks, primary first, then the mirror. */
+function savantUpdateFeedMirrors(): string[] {
+  if (process.env.SAVANT_UPDATE_FEED) return [process.env.SAVANT_UPDATE_FEED]
+
+  const channel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
+  if (channel === 'main') return [SAVANT_UPDATE_FEED_DEV]
+
+  return [SAVANT_UPDATE_FEED_STABLE, SAVANT_UPDATE_FEED_GITHUB]
+}
+
+type FeedFetch =
+  | { ok: true; feed: NonNullable<ReturnType<typeof parseUpdateFeed>> }
+  | { ok: false; error: string }
+
+/**
+ * Fetch the manifest with growing patience and mirror alternation.
+ *
+ * Attempt N uses timeout[N] against mirror[N % mirrors.length], so a dead host
+ * is skipped on the next attempt instead of being hammered, and a transient
+ * blip costs 15s rather than the whole check. Only a spent budget returns an
+ * error, and the code names the cause (`feed-timeout`, `feed-http-<n>`,
+ * `feed-parse`) so the UI can say which one failed.
+ */
+async function fetchSavantUpdateFeed(): Promise<FeedFetch> {
+  const mirrors = savantUpdateFeedMirrors()
+  let lastError = 'feed-http'
+
+  for (let index = 0; index < SAVANT_FEED_TIMEOUTS_MS.length; index += 1) {
+    const url = mirrors[index % mirrors.length]
+    const timeoutMs = SAVANT_FEED_TIMEOUTS_MS[index]
+
+    try {
+      const response = await fetch(url, {
+        headers: { 'cache-control': 'no-cache' },
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+
+      if (!response.ok) {
+        lastError = `feed-http-${response.status}`
+        rememberLog(
+          `[savant] feed attempt ${index + 1}/${SAVANT_FEED_TIMEOUTS_MS.length} ${url}: HTTP ${response.status}`
+        )
+        continue
+      }
+
+      const feed = parseUpdateFeed(await response.json())
+
+      if (!feed) {
+        lastError = 'feed-parse'
+        rememberLog(`[savant] feed attempt ${index + 1}/${SAVANT_FEED_TIMEOUTS_MS.length} ${url}: unreadable manifest`)
+        continue
+      }
+
+      return { ok: true, feed }
+    } catch (error) {
+      const name = error instanceof Error ? error.name : ''
+      lastError = name === 'TimeoutError' || name === 'AbortError' ? 'feed-timeout' : 'feed-network'
+      rememberLog(
+        `[savant] feed attempt ${index + 1}/${SAVANT_FEED_TIMEOUTS_MS.length} ${url}: ${lastError} (${
+          error instanceof Error ? error.message : String(error)
+        })`
+      )
+    }
+  }
+
+  return { ok: false, error: lastError }
+}
+
+function savantUpdateFeedUrl(): string {
+  return savantUpdateFeedMirrors()[0]
 }
 
 type SavantUpdateInfo = {
@@ -18572,23 +18658,16 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
     return { available: false, current, error: 'install-in-progress' }
   }
   try {
-    const feedUrl = savantUpdateFeedUrl()
-    // Bounded: a hung feed must never hold the UI (or a bootstrap) hostage.
-    // 10s is a stall bound on one small JSON document, not a total budget.
-    const response = await fetch(feedUrl, {
-      headers: { 'cache-control': 'no-cache' },
-      signal: AbortSignal.timeout(10_000)
-    })
-    if (!response.ok) {
+    const fetched = await fetchSavantUpdateFeed()
+    if (!fetched.ok) {
       // A dev-feed failure must be nameable: the user opted into dev builds, and a silent
       // available:false would stop every update with nothing in the log to explain it.
-      if (feedUrl === SAVANT_UPDATE_FEED_DEV) {
-        rememberLog(`[savant] dev feed unavailable: HTTP ${response.status} (${feedUrl})`)
+      if (savantUpdateFeedUrl() === SAVANT_UPDATE_FEED_DEV) {
+        rememberLog(`[savant] dev feed unavailable: ${fetched.error} (${savantUpdateFeedUrl()})`)
       }
-      return { available: false, current, error: `HTTP ${response.status}` }
+      return { available: false, current, error: fetched.error }
     }
-    const feed = parseUpdateFeed(await response.json())
-    if (!feed) return { available: false, current, error: 'bad feed' }
+    const feed = fetched.feed
     // A newer version number is not the only thing worth installing. When the
     // packaged renderer is provably behind the checkout, the feed can already
     // match `current` and the banner stays up forever: only an installer
@@ -18693,7 +18772,7 @@ async function savantDownloadUpdate(
       : version
         ? { key: `Savant-${version}-setup.exe` }
         : {}),
-    stallMs: 30_000,
+    stallMs: 60_000,
     onProgress: p => {
       if (!progress) return
       if (p.status === 'retrying') {
@@ -19034,7 +19113,7 @@ async function applyPayloadUpdate(
       urls: [entry.artifact.url],
       destDir: downloadDir,
       sha256: entry.artifact.sha256,
-      stallMs: 30_000,
+      stallMs: 60_000,
       onProgress: p => {
         if (!progress) return
         if (p.status === 'retrying') {

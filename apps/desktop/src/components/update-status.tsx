@@ -101,6 +101,20 @@ export function deriveUpdateStatus(input: UpdateStatusInput): UpdateStatusView {
   return ordinaryUpdateStatus(input)
 }
 
+/**
+ * The line shown beside a failed update check. The backend names the cause in
+ * machine-readable codes (`feed-timeout`, `feed-http-<n>`, `feed-parse`) so the
+ * user is told WHY it failed instead of one blanket "couldn't reach" string.
+ */
+function feedErrorLine(code: string, u: Translations['updates']): string {
+  if (code === 'feed-timeout') return u.feedTimeout
+  const http = /^feed-http-(\d{3})$/.exec(code)
+  if (http) return u.feedHttpError(http[1])
+  if (code === 'feed-parse') return u.feedParseError
+  if (code === 'install-in-progress') return u.installing
+  return u.cantReach
+}
+
 /** The waiting update, or the older stable release it would move back to. */
 function availableLine(
   status: DesktopUpdateStatus | null,
@@ -156,7 +170,7 @@ function ordinaryUpdateStatus({
       applying,
       error: [status.message, status.error].filter(l => !!l).join('\n'),
       errorIsLog: true,
-      line: u.cantReach,
+      line: feedErrorLine(status.error, u),
       prestaging: false,
       readyToRestart: false,
       supported,

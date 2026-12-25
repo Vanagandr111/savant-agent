@@ -36,9 +36,11 @@ import path from 'node:path'
 import { URL } from 'node:url'
 
 /** No data (headers or body) for this long → destroy and retry. */
-export const DEFAULT_STALL_MS = 30_000
-/** 1 → 2 → 4 → 8 → 15 seconds, capped at the last entry. */
-export const DEFAULT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000]
+export const DEFAULT_STALL_MS = 60_000
+/** 1 → 2 → 4 → 8 → 15 → 30 seconds, capped at the last entry (30 s ceiling). */
+export const DEFAULT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
+/** Full re-downloads after a digest mismatch before the caller is told. */
+export const MIN_INTEGRITY_ATTEMPTS = 2
 
 export type DownloadStatus = 'connecting' | 'downloading' | 'retrying' | 'verifying' | 'done'
 
@@ -77,6 +79,14 @@ export type DownloadOptions = {
   stallMs?: number
   backoffMs?: number[]
   maxAttempts?: number
+  /**
+   * Safety ceiling on TRANSIENT failures (a wire that never heals). Terminal
+   * failures are bounded by `maxAttempts`; this one exists only so a dead
+   * network cannot spin forever — the real stop is the user's cancel signal.
+   */
+  maxTransientAttempts?: number
+  /** User cancel: an aborted signal ends the retry loop with `error: 'cancelled'`. */
+  signal?: AbortSignal
   onProgress?: (progress: DownloadProgress) => void
   /** Injected for tests; defaults to real timers. */
   sleep?: (ms: number) => Promise<void>
@@ -98,6 +108,20 @@ class RetryableError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'RetryableError'
+  }
+}
+
+/**
+ * A failure that will not heal by asking the same question again: a 4xx other
+ * than 408/429 (the asset is not there, the mirror refuses us) and a digest
+ * mismatch. ONLY these burn the attempt budget — a dropped socket, a stall or a
+ * 5xx is a bad minute on the wire, not evidence the update does not exist.
+ */
+class FatalError extends Error {
+  readonly retryable = false
+  constructor(message: string) {
+    super(message)
+    this.name = 'FatalError'
   }
 }
 
@@ -235,7 +259,11 @@ function attempt(opts: {
 
       if (status !== 200 && status !== 206) {
         res.resume()
-        fail(new RetryableError(`HTTP ${status}`))
+        // 408/429 and every 5xx are the wire having a bad minute: retryable and
+        // NOT counted against the attempt budget. Any other 4xx (404, 403) says
+        // this mirror will not serve the asset — that one is terminal.
+        const transient = status >= 500 || status === 408 || status === 429
+        fail(transient ? new RetryableError(`HTTP ${status}`) : new FatalError(`HTTP ${status}`))
         return
       }
 
@@ -312,10 +340,12 @@ function attempt(opts: {
 export async function downloadResumable(opts: DownloadOptions): Promise<DownloadResult> {
   const stallMs = opts.stallMs ?? DEFAULT_STALL_MS
   const backoffMs = opts.backoffMs ?? DEFAULT_BACKOFF_MS
+  // `maxAttempts` bounds TERMINAL failures only (4xx, digest mismatches). A
+  // dropped socket, a stall or a 5xx never spends this budget: a 135 MB file on
+  // a flapping link would otherwise exhaust it in the first minute.
   const maxAttempts = opts.maxAttempts ?? 12
+  const maxTransientAttempts = opts.maxTransientAttempts ?? 1_000
   const sleep = opts.sleep ?? sleepDefault
-  // Stable name: the digest when the feed carries one, else an explicit key.
-  // Either way retries find the SAME file and resume instead of restarting.
   const key = opts.key ?? opts.sha256
   if (!key) return { ok: false, error: 'neither sha256 nor key configured', attempts: 0 }
   const dest = downloadPath(opts.destDir, key)
@@ -344,9 +374,18 @@ export async function downloadResumable(opts: DownloadOptions): Promise<Download
   let mirror = 0
   let consecutiveFailures = 0
   let attemptNumber = 0
+  let terminalFailures = 0
+  let transientFailures = 0
+  let integrityFailures = 0
   let lastError = 'unknown'
 
-  while (attemptNumber < maxAttempts) {
+  const cancelled = (): DownloadResult | null =>
+    opts.signal?.aborted ? { ok: false, error: 'cancelled', attempts: attemptNumber } : null
+
+  while (terminalFailures < maxAttempts && transientFailures < maxTransientAttempts) {
+    const stop = cancelled()
+    if (stop) return stop
+
     attemptNumber += 1
     const url = opts.urls[mirror]
     const meta = readMeta(opts.destDir, key)
@@ -429,7 +468,9 @@ export async function downloadResumable(opts: DownloadOptions): Promise<Download
         }
       }
 
-      // Hash mismatch: the bytes are wrong, so they must not be resumed from.
+      // Digest mismatch: the bytes are wrong, so they must not be resumed from.
+      // Delete them and get a clean copy from the OTHER mirror; at least
+      // MIN_INTEGRITY_ATTEMPTS full re-downloads happen before the caller hears.
       lastError = `sha256 mismatch (got ${digest.slice(0, 12)}…)`
       try {
         fs.rmSync(dest, { force: true })
@@ -437,11 +478,29 @@ export async function downloadResumable(opts: DownloadOptions): Promise<Download
         /* best effort */
       }
       clearMeta(opts.destDir, key)
+      integrityFailures += 1
+      terminalFailures += 1
       consecutiveFailures += 1
+      if (integrityFailures < MIN_INTEGRITY_ATTEMPTS) {
+        if (opts.urls.length > 1) mirror = (mirror + 1) % opts.urls.length
+        consecutiveFailures = 0
+      }
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
       consecutiveFailures += 1
+      if (error instanceof FatalError) {
+        terminalFailures += 1
+      } else {
+        transientFailures += 1
+        // Bytes on disk are still progress: a wire that moves between drops is
+        // not a dead wire, so the safety ceiling starts again.
+        if (fs.existsSync(dest) && fs.statSync(dest).size > existing) transientFailures = 1
+      }
     }
+
+    if (integrityFailures >= MIN_INTEGRITY_ATTEMPTS) break
+    if (terminalFailures >= maxAttempts) break
+    if (transientFailures >= maxTransientAttempts) break
 
     // Two consecutive failures on one mirror → try the next one. The backoff
     // index keeps advancing across the switch so both are never hit in step.
@@ -451,12 +510,13 @@ export async function downloadResumable(opts: DownloadOptions): Promise<Download
       emit('retrying', `switching to mirror ${mirror + 1}/${opts.urls.length}`)
     }
 
-    if (attemptNumber >= maxAttempts) break
-
     const delay = backoffMs[Math.min(attemptNumber - 1, backoffMs.length - 1)]
-    emit('retrying', `${lastError}; retrying in ${Math.round(delay / 1000)}s (attempt ${attemptNumber + 1}/${maxAttempts})`)
+    emit('retrying', `${lastError}; retrying in ${Math.round(delay / 1000)}s (attempt ${attemptNumber + 1})`)
     await sleep(delay)
   }
+
+  const stop = cancelled()
+  if (stop) return stop
 
   return { ok: false, error: lastError, attempts: attemptNumber }
 }
