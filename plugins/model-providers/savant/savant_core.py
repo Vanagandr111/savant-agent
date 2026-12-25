@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -81,6 +82,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_retries": 1,
         "presence_penalty": 0.2,
         "frequency_penalty": 0.2,
+    },
+    # Детектор дегенерации ответа main-модели и один чистый ретрай на
+    # резервной модели (25.12: шесть срывов quasar-v0.2 в мусорные токены).
+    "degenerate_guard": {
+        "enabled": True,
+        "fallback_model": "quasar-subagent",
+        "max_retries": 1,
     },
     "router": {
         # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
@@ -1371,6 +1379,22 @@ def strip_badges(messages: list[dict]) -> list[dict]:
                 if cleaned is not None and cleaned != content:
                     message = {**message, "content": cleaned}
                     changed = True
+            # Дегенеративный или опустевший после снятия бейджа ассистент-ход
+            # в историю не возвращаем: 25.12 мусорный reasoning (пунктуационная
+            # каша, спам thinking, сырые </parameter>) оставался в контексте и
+            # тянул следующие ходы в ту же яму. Ход с tool_calls не трогаем —
+            # это валидный шаг работы.
+            if not message.get("tool_calls"):
+                stripped = message.get("content")
+                text = stripped if isinstance(stripped, str) else ""
+                reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+                if isinstance(reasoning, str) and text:
+                    if degenerate_reason(text, reasoning) is not None:
+                        changed = True
+                        continue
+                if isinstance(stripped, str) and not text.strip() and message.get("reasoning_content"):
+                    changed = True
+                    continue
             elif isinstance(content, list):
                 parts: list[Any] = []
                 touched = False
@@ -1607,6 +1631,267 @@ def runaway_guard_stream(stream: Any, retry_factory: Any = None, *, hold_chars: 
             return
         if src is None:
             return
+
+
+# ────────────────────────── детектор дегенерации ответа ──────────────────────────
+# 25.12: шесть срывов quasar-v0.2 — main уходил в «мусорные токены»: reasoning
+# заполнялся пунктуационной кашей, спамом «thinking», сырыми хвостами
+# tool-разметки («</parameter></invoke>»), а финальный content оставался пустым.
+# Такой ответ нельзя отдавать в чат и сохранять в историю: он тянет следующие
+# ходы в ту же яму. Детектор ниже — лёгкий, по явным сигналам распада.
+
+DEGENERATE_TAGS = (
+    "</parameter>", "</invoke>", "</tool_call>", "<parameter=", "<invoke name=",
+    "<thinking>", "</thinking>", "<think>", "</think>",
+)
+# «thinking» вмурованное в слово без пробела: thinking0, 415thinking, thinking1.
+# Обычное слово rethinking/thinking_tokens не цепляем — требует цифры/заглавной.
+_GLUED_THINK = re.compile(r"(?:[0-9]thinking|thinking[0-9])", re.IGNORECASE)
+_DEGENERATE_THINK = re.compile(r"(?:<think|</think|thinking)", re.IGNORECASE)
+_ALNUM_WORD = re.compile(r"[A-Za-zА-Яа-яЁё0-9]")
+_REAL_WORD = re.compile(r"[A-Za-zА-Яа-яЁё]{2,}")
+
+# Границы счётной/шаблонной петли (повтор одного и того же фрагмента подряд).
+_REPETITION_MIN_UNIT = 48
+_REPETITION_MIN_COUNT = 4
+_REPETITION_WINDOW = 2400
+# Окно скользящего хвоста для контроля середины стрима.
+_MID_TAIL_WINDOW = 2400
+
+
+def _smallest_period(block: str) -> int:
+    """Минимальный период строки (длина блока / её фундаментальный шаг)."""
+    size = len(block)
+    for step in range(1, size // 2 + 1):
+        if size % step == 0 and block == block[:step] * (size // step):
+            return step
+    return size
+
+
+def repetition_loop(text: str) -> bool:
+    r"""Петля повторения: один и тот же фрагмент подряд 4+ раза.
+
+    Числа нормализуются (\d+ → #), поэтому «...$66.java ...$67.java ...$77.java»
+    после нормализации — один и тот же фрагмент. Повторяющиеся короткие строки
+    («ok
+» × 40, «| a | b |
+» × 10) не считаются петлёй: anchor обязан быть
+    непериодичным блоком не короче _REPETITION_MIN_UNIT.
+    """
+    if not text:
+        return False
+    norm = re.sub(r"\d+", "#", text)
+    window = norm[-_REPETITION_WINDOW:]
+    n = len(window)
+    if n < _REPETITION_MIN_UNIT * _REPETITION_MIN_COUNT:
+        return False
+    anchor = window[-_REPETITION_MIN_UNIT:]
+    if not any(ch.isalpha() for ch in anchor):
+        return False
+    if _smallest_period(anchor) < _REPETITION_MIN_UNIT:
+        return False  # «ok\n» × N / таблица — не петля
+    positions: list[int] = []
+    pos = window.find(anchor)
+    while pos != -1:
+        if not positions or pos - positions[-1] >= _REPETITION_MIN_UNIT:
+            positions.append(pos)
+        pos = window.find(anchor, pos + 1)
+    if len(positions) < _REPETITION_MIN_COUNT:
+        return False
+    tail = positions[-_REPETITION_MIN_COUNT:]
+    diffs = {later - earlier for earlier, later in itertools.pairwise(tail)}
+    if len(diffs) != 1:
+        return False
+    period = diffs.pop()
+    return period >= _REPETITION_MIN_UNIT
+
+
+def _stream_tail_reason(text: str) -> str | None:
+    """Быстрые сигналы распада (tags/think/repetition_loop) по любому окну."""
+    if not text:
+        return None
+    low = text.lower()
+    if any(tag in low for tag in DEGENERATE_TAGS):
+        return "tags"
+    if len(_DEGENERATE_THINK.findall(text)) >= 3:
+        return "think"
+    if _GLUED_THINK.search(text):
+        return "think"
+    if repetition_loop(text):
+        return "repetition_loop"
+    return None
+
+
+def degenerate_reason(content: str, reasoning: str = "", *, final: bool = False) -> str | None:
+    """Причина считать ответ деградировавшим, или None.
+
+    Сигналы (любой — сработал):
+      * ``tags``   — сырые </parameter>/</invoke>/</tool_call>/<thinking> в тексте;
+      * ``think``  — 3+ «thinking»/<think подряд;
+      * ``think``  — «thinking», вмурованное в слово без пробела (thinking0, 415thinking);
+      * ``punct``  — доля пунктуации/спецсимволов очень высокая при
+                     почти полном отсутствии осмысленных слов (каша);
+      * ``empty``  — финальный content пуст, а reasoning непустой (final=True).
+    """
+    text = (content or "").strip()
+    reasoning_text = (reasoning or "").strip()
+    combined = f"{text}\n{reasoning_text}".strip()
+    if not combined:
+        return None
+    fast = _stream_tail_reason(combined)
+    if fast:
+        return fast
+    non_space = [ch for ch in combined if not ch.isspace()]
+    if len(non_space) >= 6:
+        alnum_ratio = sum(1 for ch in non_space if _ALNUM_WORD.match(ch)) / len(non_space)
+        words = _REAL_WORD.findall(combined)
+        # Пунктуационная каша: букв меньше трети — осмысленного текста нет.
+        if alnum_ratio <= 0.30:
+            return "punct"
+        # Средняя «каша»: осмысленных слов единицы при обилии пунктуации.
+        if len(non_space) >= 10 and alnum_ratio <= 0.55 and len(words) <= 1:
+            return "punct"
+    # «Пустой финальный ответ» ловим только в конце стрима (final=True):
+    # промежуточный tool-ход приходит с пустым content и нормальным reasoning.
+    if final and reasoning_text and not text:
+        return "empty"
+    return None
+
+
+def _response_degenerate(response: Any) -> str | None:
+    """Проверка не-стримового ответа: content-строка + reasoning в одном флаконе."""
+    try:
+        message = response.choices[0].message
+    except Exception:
+        return None
+    content = getattr(message, "content", None)
+    if not isinstance(content, str):
+        content = ""
+    reasoning = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None) or ""
+    if not isinstance(reasoning, str):
+        reasoning = ""
+    has_tools = bool(getattr(message, "tool_calls", None))
+    if has_tools:
+        return None
+    return degenerate_reason(content, reasoning, final=True)
+
+
+def _chunk_content(chunk: Any) -> str:
+    try:
+        if not getattr(chunk, "choices", None):
+            return ""
+        delta = chunk.choices[0].delta
+        value = getattr(delta, "content", None)
+        return value if isinstance(value, str) else ""
+    except Exception:
+        return ""
+
+
+def degenerate_guard_stream(stream: Any, retry_factory: Any = None, *,
+                            trace: dict | None = None, retry_note: dict | None = None,
+                            max_retries: int = 1) -> Any:
+    """Держит голову ответа, а после отпускания следит за серединой стрима.
+
+    Пока content пуст/подозрителен, чанки копятся. Как только пошёл осмысленный
+    content (2+ слова) — буфер отпускается и стрим идёт без задержки, НО скользящий
+    хвост продолжает проверяться на tags / think / repetition_loop: срыв может
+    начаться посреди ответа (валидный Python-блок, затем «</parameter> thinking
+    thinking» или счётная петля «$66…$77»).
+
+    Два исхода распада:
+      * до отдачи данных наружу — буфер отбрасывается, один чистый ретрай через
+        ``retry_factory`` (резервная модель);
+      * после отдачи — стрим немедленно обрывается (max_tokens не сжигается),
+        в трейс пишется ``main.degenerate`` с ``mid_stream: true``; ретрай невозможен,
+        склеились бы два ответа.
+    """
+    src = stream
+    retries = 0
+    while True:
+        held: list[Any] = []
+        content = ""
+        reasoning = ""
+        released = False
+        saw_tool = False
+        bad: str | None = None
+        mid_stream = False
+        for chunk in src:
+            piece = _chunk_content(chunk)
+            thought = _reasoning_of(chunk)
+            try:
+                if getattr(chunk.choices[0].delta, "tool_calls", None):
+                    saw_tool = True
+            except Exception:
+                pass
+            if released:
+                content += piece
+                reasoning += thought
+                if not saw_tool:
+                    tail = content[-_MID_TAIL_WINDOW:]
+                    if reasoning:
+                        tail += "\n" + reasoning[-_MID_TAIL_WINDOW:]
+                    bad = _stream_tail_reason(tail)
+                    if bad:
+                        mid_stream = True
+                        break
+                yield chunk
+                continue
+            held.append(chunk)
+            content += piece
+            reasoning += thought
+            bad = degenerate_reason(content, reasoning)
+            if bad and not saw_tool:
+                break
+            if len(_REAL_WORD.findall(content)) >= 2 or saw_tool:
+                released = True
+                for pending in held:
+                    yield pending
+                held = []
+
+        if mid_stream:
+            try:
+                close = getattr(src, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+            logger.warning("дегенерация посреди стрима (%s) — стрим прерван", bad)
+            if isinstance(trace, dict):
+                trace.setdefault("main", {})["degenerate"] = {
+                    "reason": bad, "mid_stream": True, **dict(retry_note or {})}
+            return
+
+        if not released and held:
+            if bad is None:
+                bad = degenerate_reason(content, reasoning, final=True)
+            if bad and not saw_tool:
+                try:
+                    close = getattr(src, "close", None)
+                    if callable(close):
+                        close()
+                except Exception:
+                    pass
+                if retries >= max_retries or retry_factory is None:
+                    logger.warning("ответ деградировал (%s) — ретрай недоступен, отбрасываю", bad)
+                    if isinstance(trace, dict):
+                        trace.setdefault("main", {})["degenerate"] = {"reason": bad, "retries": retries}
+                    return
+                retries += 1
+                logger.warning("ответ деградировал (%s) — ретрай на резервной модели", bad)
+                if isinstance(trace, dict):
+                    trace.setdefault("main", {})["degenerate"] = {
+                        "reason": bad, "retries": retries, **dict(retry_note or {})}
+                try:
+                    src = retry_factory()
+                except Exception:
+                    logger.warning("ретрай после дегенерации не удался", exc_info=True)
+                    return
+                if src is None:
+                    return
+                continue
+            for pending in held:
+                yield pending
+        return
 
 
 def _append_badge_stream(stream: Any, badge: Any) -> Any:
@@ -1997,6 +2282,41 @@ class SavantClient:
                 max_retries=int(rr_cfg.get("max_retries") or 1),
                 trace=trace,
                 retry_note={"model": level["model"], **penalties})
+        dg_cfg = cfg.get("degenerate_guard") or {}
+        if dg_cfg.get("enabled", True):
+            # Дегенерация main-ответа: не отдавать мусор и один раз повторить
+            # на резервной модели (по умолчанию quasar-subagent —
+            # deepseek-v4.1-flash). Штрафы runaway-ретрая тут не повторяем.
+            fallback_model = str(dg_cfg.get("fallback_model") or "quasar-subagent")
+            dg_retries = int(dg_cfg.get("max_retries") or 1)
+
+            def _degen_retry() -> Any:
+                fb_level = dict(level)
+                fb_level["model"] = fallback_model
+                fb_level.pop("effort", None)
+                fb_kwargs = dict(forwarded)
+                return self._forward(fb_kwargs, cfg, fallback_model, fb_level)
+
+            if forwarded.get("stream"):
+                out = degenerate_guard_stream(
+                    out, _degen_retry,
+                    trace=trace,
+                    retry_note={"from": level["model"], "fallback": fallback_model},
+                    max_retries=dg_retries)
+            else:
+                dg_reason = _response_degenerate(out)
+                if dg_reason and dg_retries > 0:
+                    logger.warning("ответ деградировал (%s) — ретрай на резервной модели %s",
+                                   dg_reason, fallback_model)
+                    if isinstance(trace, dict):
+                        trace.setdefault("main", {})["degenerate"] = {
+                            "reason": dg_reason, "from": level["model"],
+                            "fallback": fallback_model, "retries": 1}
+                    try:
+                        out = _degen_retry()
+                    except Exception:
+                        logger.warning("ретрай после дегенерации не удался", exc_info=True)
+
         if cfg.get("debug_badge"):
             advisor_state = self._advisor_state.get(key)
             if forwarded.get("stream"):

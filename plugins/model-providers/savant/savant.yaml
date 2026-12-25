@@ -42,6 +42,15 @@ runaway_retry:
   presence_penalty: 0.2
   frequency_penalty: 0.2
 
+# Детектор дегенерации ответа main-модели (25.12: срывы quasar-v0.2 в мусорные
+# токены). Если ответ распался (сырые </parameter>, спам thinking, пунктуационная
+# каша, пустой content при мусорном reasoning) — он не уходит в чат и не
+# сохраняется в историю, вместо него один чистый ретрай на резервной модели.
+degenerate_guard:
+  enabled: true
+  fallback_model: quasar-subagent    # глубокий резерв (deepseek-v4.1-flash)
+  max_retries: 1
+
 router:
   # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
   model: quasar-zero
