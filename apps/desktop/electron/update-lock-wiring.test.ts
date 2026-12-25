@@ -32,15 +32,19 @@ describe('zero-self-update: every check path holds the install lock', () => {
   test('savantCheckUpdate refuses before it touches the network', () => {
     const body = functionBody('savantCheckUpdate')
     const guard = body.indexOf('isInstallInProgress(HERMES_HOME)')
-    const fetchCall = body.indexOf('fetch(feedUrl')
+    const feedCall = body.indexOf('fetchSavantUpdateFeed(')
     expect(guard).toBeGreaterThan(-1)
     // The lock check must precede the request, not trail it.
-    expect(guard).toBeLessThan(fetchCall)
+    expect(guard).toBeLessThan(feedCall)
   })
 
-  test('savantCheckUpdate bounds the feed request with a 10s abort signal', () => {
-    const body = functionBody('savantCheckUpdate')
-    expect(body).toContain('AbortSignal.timeout(10_000)')
+  test('the feed request is bounded by growing timeouts and mirror alternation', () => {
+    const body = functionBody('fetchSavantUpdateFeed')
+    expect(body).toContain('AbortSignal.timeout(timeoutMs)')
+    // Retries get a longer lease each time (15s -> 30s -> 45s) instead of one
+    // fixed 10s shot, and they alternate between the two mirrors.
+    expect(source).toContain('const SAVANT_FEED_TIMEOUTS_MS = [15_000, 30_000, 45_000]')
+    expect(body).toContain('mirrors[index % mirrors.length]')
   })
 
   test('path 1 — the whenReady startup timer goes through the gated auto-update', () => {
@@ -62,9 +66,11 @@ describe('zero-self-update: every check path holds the install lock', () => {
   })
 
   test('no unguarded second implementation of a feed request exists', () => {
-    // Every direct feed fetch must live inside savantCheckUpdate: a second
-    // bare `fetch(feedUrl` would bypass the lock and the timeout.
-    const occurrences = source.split('fetch(feedUrl').length - 1
-    expect(occurrences).toBe(1)
+    // The ONLY feed fetch lives inside fetchSavantUpdateFeed, which is reached
+    // exclusively through savantCheckUpdate (the guarded funnel). A second bare
+    // `fetch(` would bypass the lock and the timeout.
+    const feedBody = functionBody('fetchSavantUpdateFeed')
+    expect(feedBody.split('fetch(url').length - 1).toBe(1)
+    expect(functionBody('savantCheckUpdate')).not.toContain('fetch(')
   })
 })

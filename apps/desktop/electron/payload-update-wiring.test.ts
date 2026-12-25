@@ -49,7 +49,10 @@ describe('split update: the plan decides which path runs', () => {
 
   test('the feed check computes a plan from the manifest and the recorded digests', () => {
     const body = functionBody('savantCheckUpdate')
-    expect(body).toContain('parseUpdateFeed(')
+    // The manifest is parsed inside fetchSavantUpdateFeed (retries + mirror)
+    // and the plan is computed from the digest the caller can name.
+    expect(functionBody('fetchSavantUpdateFeed')).toContain('parseUpdateFeed(')
+    expect(body).toContain('const feed = fetched.feed')
     expect(body).toContain('planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes })')
     // A feed whose parts are all applied is not an offer: without this a
     // payload-only update re-offers the same release forever.
