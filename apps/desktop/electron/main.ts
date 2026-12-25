@@ -133,7 +133,9 @@ import {
   relaunchIntoSwappedBundle
 } from './bundle-swap'
 import {
+  APPLY_PAYLOAD_SCRIPT_NAME,
   APPLY_TASK_NAME,
+  buildApplyPayloadPlan,
   buildApplyScript,
   buildApplyTaskCommand,
   describeStagedProblem,
@@ -19006,19 +19008,46 @@ async function extractArchiveTo(zip: string, target: string): Promise<void> {
  */
 function handOffStagedResources(staged: string, version: string, progress?: UpdateProgressWindow): true {
   const dir = path.dirname(staged)
+  const logPath = path.join(HERMES_HOME, 'logs', 'savant-apply.log')
 
-  const applyScript = path.join(dir, `apply-${version}.ps1`)
-  fs.writeFileSync(
-    applyScript,
-    buildApplyScript({
-      processId: process.pid,
-      stagedDir: staged,
+  // The privileged executor ships in resources (extraResources) and is driven
+  // by a plan TypeScript writes: it stops the app tree under appDir, waits out
+  // file locks, asks for UAC at most once, swaps atomically with a rollback,
+  // records the applied hashes, and relaunches WITHOUT the elevated token.
+  // A dev build without the packaged script keeps the inline generator so the
+  // update path is never missing an executor.
+  const packagedScript = path.join(process.resourcesPath, APPLY_PAYLOAD_SCRIPT_NAME)
+  let applyScript = path.join(dir, `apply-${version}.ps1`)
+  let scriptArgs: string[] = []
+
+  if (fs.existsSync(packagedScript)) {
+    const planPath = path.join(dir, `apply-plan-${version}.json`)
+    const plan = buildApplyPayloadPlan({
+      appDir: path.dirname(process.execPath),
       resourcesDir: process.resourcesPath,
+      stagedDir: staged,
+      hermesHome: HERMES_HOME,
       exePath: process.execPath,
-      logPath: path.join(HERMES_HOME, 'logs', 'savant-apply.log')
-    }),
-    'utf8'
-  )
+      logPath,
+      appliedHashes: readInstallState(HERMES_HOME).hashes
+    })
+    fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8')
+    rememberLog(`[savant] apply plan for ${version}: ${plan.artifacts.length} artifact(s) -> ${planPath}`)
+    applyScript = packagedScript
+    scriptArgs = ['-Plan', planPath]
+  } else {
+    fs.writeFileSync(
+      applyScript,
+      buildApplyScript({
+        processId: process.pid,
+        stagedDir: staged,
+        resourcesDir: process.resourcesPath,
+        exePath: process.execPath,
+        logPath
+      }),
+      'utf8'
+    )
+  }
 
   // The script outlives us: it waits for this process (and its helpers) to let
   // go of app.asar, copies the staged files over, and starts the app again.
@@ -19031,7 +19060,8 @@ function handOffStagedResources(staged: string, version: string, progress?: Upda
   progress?.show('Установка обновления…')
   const taskCommand = buildApplyTaskCommand({
     powershellPath: 'powershell.exe',
-    scriptPath: applyScript
+    scriptPath: applyScript,
+    scriptArgs
   })
   const createTask = spawn(
     'schtasks.exe',
