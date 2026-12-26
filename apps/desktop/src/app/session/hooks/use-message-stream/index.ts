@@ -14,6 +14,7 @@ import {
   type GatewayEventPayload,
   hasUnresolvedToolCall,
   isRedeliveredToolEvent,
+  latestTranscriptRowId,
   mergeFinalAssistantText,
   normalizeWs,
   partsText,
@@ -1146,6 +1147,28 @@ export function useMessageStream({
           message.pending ? { ...message, pending: false } : message
         )
         nextMessages = bindReceiptUserRows(sealOpenToolParts(nextMessages), persistedTurn)
+
+        // An interrupted `/stop` turn can land as a local assistant row with no stored receipt.
+        // Pin it to the durable row it followed; once the turn is over it is history, not the
+        // live tail that later server rows must push upward.
+        const isInterruptedLocalReply = (message: ChatMessage) =>
+          message.role === 'assistant' &&
+          message.rowId === undefined &&
+          message.anchorRowId === undefined &&
+          message.pending !== true &&
+          (status === 'interrupted' || /^Operation interrupted\b/.test(chatMessageText(message).trim()))
+
+        if (nextMessages.some(isInterruptedLocalReply)) {
+          nextMessages = nextMessages.map((message, index) => {
+            if (!isInterruptedLocalReply(message)) {
+              return message
+            }
+
+            const anchorRowId = latestTranscriptRowId(nextMessages, index)
+
+            return anchorRowId === undefined ? message : { ...message, anchorRowId }
+          })
+        }
 
         const hasInlineError = nextMessages.some(
           (m, index) => index > lastUserIndex && m.role === 'assistant' && m.error && !m.hidden

@@ -110,6 +110,10 @@ export type ChatMessage = {
   attachmentRefs?: string[]
   /** Durable backend `messages.id`. Absent until the row is persisted. */
   rowId?: number
+  /** Last durable row that preceded this renderer-local row when it was created.
+   *  Local rows never get a backend id; the anchor keeps them in their historical
+   *  slot across tail refreshes instead of drifting to the bottom. */
+  anchorRowId?: number
   /** The send a stored prompt row holds (`display_metadata.submission_id`); its live copy's id is `user-<it>`. */
   submissionId?: string
   /** Backend transcript rows this message represents — the hydration fold

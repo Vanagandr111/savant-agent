@@ -766,6 +766,122 @@ export function isLocalSystemNotice(message: ChatMessage): boolean {
   return message.role === 'system' && message.rowId === undefined
 }
 
+function storedRowIdsOf(message: ChatMessage): number[] {
+  const ids = message.parts.flatMap(part => (part.sourceRowId !== undefined ? [part.sourceRowId] : []))
+
+  return message.rowId === undefined ? ids : [message.rowId, ...ids]
+}
+
+/** Highest durable row id before `beforeIndex` in this window, if any. */
+export function latestTranscriptRowId(messages: ChatMessage[], beforeIndex = messages.length): number | undefined {
+  let latest: number | undefined
+
+  for (const message of messages.slice(0, beforeIndex)) {
+    for (const id of storedRowIdsOf(message)) {
+      latest = latest === undefined ? id : Math.max(latest, id)
+    }
+  }
+
+  return latest
+}
+
+/** A local row that already belongs to history: interrupted replies and system notices. Active
+ *  pending submissions and the still-streaming assistant stay outside this rule and follow the tail. */
+export function isAnchoredLocalHistory(message: ChatMessage): boolean {
+  return (
+    message.rowId === undefined &&
+    message.anchorRowId !== undefined &&
+    message.pending !== true &&
+    (message.role === 'system' || message.role === 'assistant')
+  )
+}
+
+function anchoredInsertIndex(nextMessages: ChatMessage[], message: ChatMessage): number {
+  const anchor = message.anchorRowId
+
+  if (anchor !== undefined) {
+    const afterAnchor = nextMessages.findIndex(row => storedRowIdsOf(row).includes(anchor))
+
+    if (afterAnchor >= 0) {
+      return afterAnchor + 1
+    }
+
+    const newerRow = nextMessages.findIndex(row => {
+      const ids = storedRowIdsOf(row)
+
+      return ids.length > 0 && Math.min(...ids) > anchor
+    })
+
+    if (newerRow >= 0) {
+      return newerRow
+    }
+  }
+
+  if (typeof message.timestamp === 'number') {
+    const newerRow = nextMessages.findIndex(
+      row => typeof row.timestamp === 'number' && row.timestamp > message.timestamp!
+    )
+
+    if (newerRow >= 0) {
+      return newerRow
+    }
+  }
+
+  return nextMessages.length
+}
+
+/**
+ * Put renderer-local historical rows (system notices, interrupted replies) back after the durable
+ * row they followed when they were created. Never appends them after newer stored rows that arrived
+ * later. Rows whose anchor was compacted/rewound fall back to the timestamp, then to the tail only
+ * when neither position is known.
+ */
+export function insertAnchoredLocalRows(nextMessages: ChatMessage[], localMessages: ChatMessage[]): ChatMessage[] {
+  if (!localMessages.length) {
+    return nextMessages
+  }
+
+  const presentIds = new Set(nextMessages.map(message => message.id))
+  const seen = new Set<string>()
+  const unique: ChatMessage[] = []
+
+  for (const message of localMessages) {
+    if (presentIds.has(message.id) || seen.has(message.id)) {
+      continue
+    }
+
+    seen.add(message.id)
+    unique.push(message)
+  }
+
+  if (!unique.length) {
+    return nextMessages
+  }
+
+  const insertions = new Map<number, ChatMessage[]>()
+
+  for (const message of unique) {
+    const at = anchoredInsertIndex(nextMessages, message)
+    insertions.set(at, [...(insertions.get(at) ?? []), message])
+  }
+
+  const merged: ChatMessage[] = []
+
+  for (let index = 0; index <= nextMessages.length; index += 1) {
+    const additions = insertions.get(index)
+
+    if (additions) {
+      merged.push(...additions)
+    }
+
+    if (index < nextMessages.length) {
+      merged.push(nextMessages[index])
+    }
+  }
+
+  return merged
+}
+
 /** Index in `messages` of the row `held` is, by id or stored row. */
 function heldRowIndex(messages: ChatMessage[], held: ChatMessage): number {
   return messages.findIndex(
@@ -794,13 +910,13 @@ export function preserveLocalSystemNotices(nextMessages: ChatMessage[], currentM
   }
 
   const merged = [...nextMessages]
-  let pending: ChatMessage[] = []
+  let pending: { index: number; message: ChatMessage }[] = []
   // Leading part of `pending` already followed by a row the refresh dropped.
   let orphaned = 0
 
-  for (const message of currentMessages) {
+  for (const [index, message] of currentMessages.entries()) {
     if (missing(message)) {
-      pending.push(message)
+      pending.push({ index, message })
 
       continue
     }
@@ -808,7 +924,7 @@ export function preserveLocalSystemNotices(nextMessages: ChatMessage[], currentM
     const at = pending.length ? heldRowIndex(merged, message) : -1
 
     if (at >= 0) {
-      merged.splice(at, 0, ...pending)
+      merged.splice(at, 0, ...pending.map(entry => entry.message))
       pending = []
       orphaned = 0
     } else if (message.role !== 'system') {
@@ -817,9 +933,33 @@ export function preserveLocalSystemNotices(nextMessages: ChatMessage[], currentM
   }
 
   const trailing = pending.slice(orphaned)
-  const preserved = trailing.length ? [...merged, ...trailing] : merged
 
-  return preserved.length === nextMessages.length ? nextMessages : preserved
+  if (!trailing.length) {
+    return merged.length === nextMessages.length ? nextMessages : merged
+  }
+
+  // A notice with no later held row still knows the durable row it followed when it was
+  // created (or at least the last durable row before it in the window). Pin it there so
+  // newer server rows arriving later cannot push it to the bottom.
+  const anchored: ChatMessage[] = []
+  const unanchored: ChatMessage[] = []
+
+  for (const { index, message } of trailing) {
+    const anchorRowId = message.anchorRowId ?? latestTranscriptRowId(currentMessages, index)
+
+    if (anchorRowId === undefined) {
+      unanchored.push(message)
+    } else {
+      anchored.push(message.anchorRowId === anchorRowId ? message : { ...message, anchorRowId })
+    }
+  }
+
+  const placed = insertAnchoredLocalRows(merged, anchored)
+  const preserved = unanchored.length ? [...placed, ...unanchored] : placed
+
+  return preserved.length === nextMessages.length && unanchored.length === 0 && placed === merged
+    ? nextMessages
+    : preserved
 }
 
 export function branchGroupForUser(userMessage: ChatMessage): string {

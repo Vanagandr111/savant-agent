@@ -1,7 +1,13 @@
 import { resolveSessionRpcOwner } from '@/app/contrib/wiring-routing'
 import { textWithoutReferenceLines } from '@/components/assistant-ui/reference-kinds'
 import { getSession } from '@/hermes'
-import { concatPartsByToolCall, keepWaitingToolCallsRunning, spliceOlderPreservedRows } from '@/lib/chat-messages'
+import {
+  concatPartsByToolCall,
+  insertAnchoredLocalRows,
+  isAnchoredLocalHistory,
+  keepWaitingToolCallsRunning,
+  spliceOlderPreservedRows
+} from '@/lib/chat-messages'
 import {
   assistantTextPart,
   type ChatMessage,
@@ -685,8 +691,12 @@ export function preserveLocalPendingTurnMessages(
 
     const isOptimisticUser = message.role === 'user' && message.id.startsWith('user-')
 
+    const isAnchoredHistoricalAssistant = message.role === 'assistant' && isAnchoredLocalHistory(message)
+
     const isPendingAssistant =
-      message.role === 'assistant' && (message.pending === true || message.id.startsWith('assistant-stream-'))
+      message.role === 'assistant' &&
+      !isAnchoredHistoricalAssistant &&
+      (message.pending === true || (message.id.startsWith('assistant-stream-') && !message.interrupted))
 
     // A settled live-tail reply the backend has not committed yet is the only
     // copy of that reply and must survive a stale refreshed page (#121613).
@@ -708,6 +718,7 @@ export function preserveLocalPendingTurnMessages(
     const isSettledUnpersistedAssistant =
       index === previousMessages.length - 1 &&
       message.role === 'assistant' &&
+      !isAnchoredHistoricalAssistant &&
       message.pending !== true &&
       message.interim !== true &&
       message.hidden !== true &&
@@ -715,7 +726,7 @@ export function preserveLocalPendingTurnMessages(
       chatMessageText(message).trim() !== '' &&
       !nextByRoleOrdinal.has(`assistant:${ordinal}`)
 
-    if (!isOptimisticUser && !isPendingAssistant && !isSettledUnpersistedAssistant) {
+    if (!isOptimisticUser && !isPendingAssistant && !isSettledUnpersistedAssistant && !isAnchoredHistoricalAssistant) {
       continue
     }
 
@@ -782,6 +793,17 @@ export function preserveLocalPendingTurnMessages(
     if (
       (isPendingAssistant || isSettledUnpersistedAssistant) &&
       message.pending !== true &&
+      candidates.some(
+        candidate =>
+          candidate.role === 'assistant' &&
+          textWithoutReferenceLines(chatMessageText(candidate)) === textWithoutReferenceLines(chatMessageText(message))
+      )
+    ) {
+      continue
+    }
+
+    if (
+      isAnchoredHistoricalAssistant &&
       candidates.some(
         candidate =>
           candidate.role === 'assistant' &&
@@ -879,10 +901,17 @@ export function preserveLocalPendingTurnMessages(
   const withReplacements =
     replacements.size > 0 ? nextMessages.map(message => replacements.get(message.id) ?? message) : nextMessages
 
+  const anchoredPreserved = preserved.filter(isAnchoredLocalHistory)
+  const trailingPreserved = preserved.filter(message => !isAnchoredLocalHistory(message))
+
   // #120978: a kept run whose rowIds predate the whole hydrated page belongs
   // earlier — splice it in front of the first newer row instead of appending it
   // below the newest turn (non-qualifying runs keep the trailing behavior).
-  return keepWaitingToolCallsRunning(spliceOlderPreservedRows(withReplacements, preserved), previousMessages)
+  // Anchored historical rows go back to the durable slot they followed at creation.
+  return insertAnchoredLocalRows(
+    keepWaitingToolCallsRunning(spliceOlderPreservedRows(withReplacements, trailingPreserved), previousMessages),
+    anchoredPreserved
+  )
 }
 
 /**

@@ -23,7 +23,10 @@ export type { UnspokenTurnSpeech } from './parts'
 export { parsePluginCard } from './plugin-card'
 export {
   branchGroupForUser,
+  insertAnchoredLocalRows,
+  isAnchoredLocalHistory,
   isLocalSystemNotice,
+  latestTranscriptRowId,
   preserveLocalAssistantErrors,
   preserveLocalSystemNotices,
   reconcileLocalAssistantTimeline,

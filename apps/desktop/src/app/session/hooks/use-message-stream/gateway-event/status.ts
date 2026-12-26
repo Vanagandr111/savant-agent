@@ -2,7 +2,7 @@ import { registryBackendScopeKey } from '@hermes/shared'
 
 import { isSessionNotOwnedError } from '@/app/session/hooks/use-prompt-actions/utils'
 import { runtimeTranslations, translateNow } from '@/i18n'
-import { chatMessageText, textPart } from '@/lib/chat-messages'
+import { chatMessageText, latestTranscriptRowId, textPart } from '@/lib/chat-messages'
 import { coerceGatewayText } from '@/lib/chat-runtime'
 import { type ErrorSurface, parseErrorSurface } from '@/lib/error-surface'
 import { errorCardText } from '@/lib/error-surface-copy'
@@ -289,18 +289,23 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
       // reconnect replays, remounts, chat switches and reloads render it settled.
       markLiveReviewArrival(id, event.replayed)
       flushQueuedDeltas(sessionId)
-      updateSessionState(sessionId, state => ({
-        ...state,
-        messages: [
-          ...state.messages,
-          {
-            id,
-            role: 'system',
-            parts: [textPart(body, occurredAt)],
-            timestamp: occurredAt
-          }
-        ]
-      }))
+      updateSessionState(sessionId, state => {
+        const anchorRowId = latestTranscriptRowId(state.messages)
+
+        return {
+          ...state,
+          messages: [
+            ...state.messages,
+            {
+              id,
+              role: 'system',
+              parts: [textPart(body, occurredAt)],
+              timestamp: occurredAt,
+              ...(anchorRowId !== undefined ? { anchorRowId } : {})
+            }
+          ]
+        }
+      })
     }
 
     return true
