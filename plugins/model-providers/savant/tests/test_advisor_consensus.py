@@ -76,8 +76,8 @@ def _setup(core, tmp_path, replies: list[str], level_name: str = "plus", key: st
     reg = core._consensus_registry()
     reg["state"].clear()
     reg["active"].clear()
-    reg["active"].update({"key": key, "client": client, "cfg": cfg, "level": level,
-                          "level_name": level_name, "branch": "dev", "messages": []})
+    reg["fallback"] = {"key": key, "client": client, "cfg": cfg, "level": level,
+                       "level_name": level_name, "branch": "dev", "messages": []}
     return cfg, level, client
 
 
@@ -87,6 +87,7 @@ def test_round1_need_data_then_round2_compromise(tmp_path) -> None:
 
     first = core.handle_advisor_consensus({"claim": "A ломает B", "evidence": "log: ok", "question": "Кто прав?"})
     assert "VERDICT=NEED_DATA" in first
+    core = _fresh()  # ядро могло подменить модуль после первого импорта провайдера
     second = core.handle_advisor_consensus({"claim": "A ломает B", "evidence": "x.py:10 def f(): ...",
                                             "question": "Кто прав?"})
     assert "VERDICT=COMPROMISE" in second
@@ -106,9 +107,11 @@ def test_round_limit_third_call_hits_no_api(tmp_path) -> None:
     core = _fresh()
     _cfg, _level, client = _setup(core, tmp_path, ["CONCEDE\nсогласен", "HOLD\nстою на своём"])
     core.handle_advisor_consensus({"claim": "c", "question": "q"})
+    core = _fresh()
     core.handle_advisor_consensus({"claim": "c", "evidence": "new", "question": "q"})
     assert len(client.calls) == 2
 
+    core = _fresh()
     third = core.handle_advisor_consensus({"claim": "c", "question": "q"})
 
     assert "round limit 2/2 reached" in third
@@ -133,6 +136,7 @@ def test_round2_need_data_coerced_to_hold(tmp_path) -> None:
     core = _fresh()
     _cfg, _level, _client = _setup(core, tmp_path, ["NEED_DATA\nдай лог", "NEED_DATA\nвсё ещё нужен лог"])
     core.handle_advisor_consensus({"claim": "c", "question": "q"})
+    core = _fresh()
 
     second = core.handle_advisor_consensus({"claim": "c", "evidence": "лог", "question": "q"})
 
@@ -153,8 +157,8 @@ def test_tool_gated_out_of_other_levels(level_name: str) -> None:
     assert gated == [other]
     reg = core._consensus_registry()
     reg["active"].clear()
-    reg["active"].update({"key": "k", "client": _FakeClient([]), "cfg": cfg,
-                          "level": dict(cfg["levels"][level_name]), "level_name": level_name})
+    reg["fallback"] = {"key": "k", "client": _FakeClient([]), "cfg": cfg,
+                       "level": dict(cfg["levels"][level_name]), "level_name": level_name}
     assert "доступен только на ступенях plus/ultra" in core.handle_advisor_consensus({"claim": "c", "question": "q"})
 
 
@@ -177,7 +181,9 @@ def test_badge_and_trace_carry_consensus(tmp_path) -> None:
     core = _fresh()
     cfg, level, _client = _setup(core, tmp_path, ["NEED_DATA\nдай файл", "COMPROMISE\nгибрид"])
     core.handle_advisor_consensus({"claim": "c", "question": "q"})
+    core = _fresh()
     core.handle_advisor_consensus({"claim": "c", "evidence": "e", "question": "q"})
+    core = _fresh()
 
     badge = core.build_badge(
         {"level": "plus", "mode": "none", "mode_source": "jev", "source": "jev", "confidence": 0.9, "domain": "dev"},
@@ -195,3 +201,63 @@ def test_badge_and_trace_carry_consensus(tmp_path) -> None:
     written = json.loads(lines[-1])
     assert [e["verdict"] for e in written["consensus"]] == ["NEED_DATA", "COMPROMISE"]
     assert written["consensus"][0]["round"] == 1
+
+
+def test_registration_adds_tool_to_telegram_and_api_server_bundles() -> None:
+    """Telegram/api_server: default_toolset — hermes-telegram / hermes-api-server,
+    а registry-тул лежит в hermes-cli; алиасы бандлов подмешивают его и туда."""
+    core = _fresh()
+    assert core.register_advisor_consensus_tool() is True
+
+    from tools.toolsets import resolve_toolset
+    for bundle in ("hermes-cli", "hermes-telegram", "hermes-api-server"):
+        assert core.ADVISOR_CONSENSUS_TOOL in resolve_toolset(bundle), bundle
+
+
+def test_provider_gate_hides_tool_from_other_providers() -> None:
+    core = _fresh()
+    assert core.register_advisor_consensus_tool() is True
+
+    from types import SimpleNamespace
+    from tools.registry import provider_gate_drops
+    from tools.toolsets import agent_tool_drops
+
+    assert core.ADVISOR_CONSENSUS_TOOL not in provider_gate_drops("savant")
+    assert core.ADVISOR_CONSENSUS_TOOL in provider_gate_drops("opencode-go")
+
+    savant_agent = SimpleNamespace(provider="savant", platform="telegram", side_agent=False)
+    other_agent = SimpleNamespace(provider="opencode-go", platform="telegram", side_agent=False)
+    assert core.ADVISOR_CONSENSUS_TOOL not in agent_tool_drops(savant_agent)
+    assert core.ADVISOR_CONSENSUS_TOOL in agent_tool_drops(other_agent)
+
+
+def test_active_turn_isolated_per_session(tmp_path) -> None:
+    """Два параллельных чата в одном процессе не перезаписывают контекст хода."""
+    core = _fresh()
+    cfg, level, _client = _setup(core, tmp_path, [])
+    reg = core._consensus_registry()
+    reg["state"].clear()
+    reg["active"].clear()
+    reg["fallback"] = {}
+    client_a = _FakeClient(["CONCEDE\nок"])
+    client_b = _FakeClient(["HOLD\nстою на своём"])
+
+    reg["pending"].session_id = "sess-A"
+    core._remember_active_turn({"key": "turn-A", "client": client_a, "cfg": cfg, "level": level,
+                                "level_name": "plus", "branch": "dev", "messages": []})
+    assert getattr(reg["pending"], "session_id", "") == ""
+    reg["pending"].session_id = "sess-B"
+    core._remember_active_turn({"key": "turn-B", "client": client_b, "cfg": cfg, "level": level,
+                                "level_name": "plus", "branch": "dev", "messages": []})
+
+    out_a = core.handle_advisor_consensus({"claim": "c", "question": "q"}, session_id="sess-A")
+    out_b = core.handle_advisor_consensus({"claim": "c", "question": "q"}, session_id="sess-B")
+
+    assert "VERDICT=CONCEDE" in out_a
+    assert "VERDICT=HOLD" in out_b
+    assert len(client_a.calls) == 1 and len(client_b.calls) == 1
+    assert core.consensus_summary("turn-A")["rounds"] == 1
+    assert core.consensus_summary("turn-B")["rounds"] == 1
+    # Без session_id (ядро не передало) — fallback на последний ход процесса.
+    core.handle_advisor_consensus({"claim": "c", "question": "q"})
+    assert len(client_b.calls) == 2 and len(client_a.calls) == 1

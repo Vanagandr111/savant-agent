@@ -596,6 +596,15 @@ def target_api_kwargs_extras(model: str | None, reasoning_config: dict | None, c
 
 
 def target_extra_body(context: dict) -> dict:
+    # Ядро зовёт build_extra_body(session_id=...) на том же потоке, где потом идёт
+    # create(): запоминаем session_id в thread-local, чтобы привязать активный ход
+    # советника к своей сессии (параллельные чаты/делегаты не перезаписывают друг друга).
+    try:
+        sid = str((context or {}).get("session_id") or "").strip()
+        if sid:
+            _consensus_registry()["pending"].session_id = sid
+    except Exception:
+        pass
     cfg = load_config()
     try:
         from providers import get_provider_profile
@@ -2241,12 +2250,45 @@ def _consensus_registry() -> dict[str, Any]:
     Ядро Hermes может перечитать savant_core (runtime-снимок плагина) между вызовами
     тула в одном ходе, обнуляя модульные глобалы. Состояние ходов и активный контекст
     хода держим на sys, а не в globals модуля.
+
+    Изоляция параллельных ходов: ``active`` — карта session_id → контекст хода;
+    ``fallback`` — последний ход процесса (если session_id неизвестен); ``pending`` —
+    thread-local мостик от ``target_extra_body(session_id=...)`` к ``create()``.
     """
     reg = getattr(sys, "_savant_consensus_registry", None)
     if not isinstance(reg, dict):
-        reg = {"state": OrderedDict(), "active": {}, "lock": threading.Lock()}
+        reg = {"state": OrderedDict(), "active": {}, "fallback": {}, "lock": threading.Lock(),
+               "pending": threading.local()}
         sys._savant_consensus_registry = reg
+    reg.setdefault("state", OrderedDict())
+    reg.setdefault("active", {})
+    reg.setdefault("fallback", {})
+    reg.setdefault("lock", threading.Lock())
+    reg.setdefault("pending", threading.local())
     return reg
+
+
+def _remember_active_turn(entry: dict[str, Any]) -> None:
+    """Запомнить контекст активного хода для handler'а advisor_consensus (per-session).
+
+    session_id приходит из ``target_extra_body`` (thread-local ``pending``) на том же
+    потоке, где строится запрос и вызывается ``create()``. Иначе ход попадает только
+    в ``fallback`` (последний ход процесса).
+    """
+    reg = _consensus_registry()
+    sid = ""
+    try:
+        pending = reg["pending"]
+        sid = str(getattr(pending, "session_id", "") or "").strip()
+        pending.session_id = ""
+    except Exception:
+        sid = ""
+    with reg["lock"]:
+        reg["fallback"] = dict(entry)
+        if sid:
+            reg["active"][sid] = dict(entry)
+            while len(reg["active"]) > 64:
+                reg["active"].pop(next(iter(reg["active"])))
 
 ADVISOR_CONSENSUS_SCHEMA: dict[str, Any] = {
     "name": ADVISOR_CONSENSUS_TOOL,
@@ -2352,11 +2394,15 @@ def _consensus_round_text(round_no: int, claim: str, evidence: str, question: st
     return "\n\n".join(blocks)
 
 
-def handle_advisor_consensus(args: dict[str, Any], **kwargs: Any) -> str:
+def handle_advisor_consensus(args: dict[str, Any], session_id: str | None = None, **kwargs: Any) -> str:
     """Агентский тул advisor_consensus: 2 раунда диалога с советником на plus/ultra."""
     args = args if isinstance(args, dict) else {}
     reg = _consensus_registry()
-    turn = dict(reg["active"] or {})
+    sid = str(session_id or "").strip()
+    with reg["lock"]:
+        # Свой контекст хода по session_id (параллельные чаты/делегаты не мешают друг другу);
+        # fallback — последний ход процесса, если ядро не передало session_id.
+        turn = dict(reg["active"].get(sid) or reg["fallback"] or {})
     key = str(turn.get("key") or "")
     level_name = str(turn.get("level_name") or "")
     client = turn.get("client")
@@ -2459,32 +2505,46 @@ def register_advisor_consensus_tool() -> bool:
 
     toolset=hermes-cli: включённый bundle hermes-cli подмешивает registry-тулы этого
     toolset в набор тулов модели, поэтому тул попадает в valid_tool_names и вызов
-    принимается ядром. Доступность по ступеням (plus/ultra) режет create().
+    принимается ядром. Телеграм/api_server и прочие hermes-* бандлы получают тул через
+    алиасы toolset-ов (get_toolset мержит registry-тулы алиас-цели). Доступность по
+    ступеням (plus/ultra) режет create(); провайдер-гейт прячет тул у не-savant моделей.
     """
     try:
-        from tools.registry import registry
+        from tools.registry import register_provider_gate, registry
     except Exception as exc:
         logger.warning("savant: tools.registry недоступен — advisor_consensus не зарегистрирован: %s", exc)
         return False
     try:
-        if registry.get_entry(ADVISOR_CONSENSUS_TOOL) is not None:
-            return True
-    except Exception:
-        pass
-    try:
-        registry.register(
-            name=ADVISOR_CONSENSUS_TOOL,
-            toolset="hermes-cli",
-            schema=dict(ADVISOR_CONSENSUS_SCHEMA),
-            handler=handle_advisor_consensus,
-            check_fn=_consensus_tool_available,
-            description=ADVISOR_CONSENSUS_SCHEMA["description"],
-        )
-        logger.info("savant: агентский тул %s зарегистрирован", ADVISOR_CONSENSUS_TOOL)
-        return True
+        if registry.get_entry(ADVISOR_CONSENSUS_TOOL) is None:
+            registry.register(
+                name=ADVISOR_CONSENSUS_TOOL,
+                toolset="hermes-cli",
+                schema=dict(ADVISOR_CONSENSUS_SCHEMA),
+                handler=handle_advisor_consensus,
+                check_fn=_consensus_tool_available,
+                description=ADVISOR_CONSENSUS_SCHEMA["description"],
+            )
+            logger.info("savant: агентский тул %s зарегистрирован", ADVISOR_CONSENSUS_TOOL)
     except Exception as exc:
         logger.warning("savant: advisor_consensus не зарегистрирован: %s", exc)
         return False
+    # Гейт по провайдеру: у не-savant агентов (deepseek/mimo через opencode-go и т.п.)
+    # tools.toolsets.agent_tool_drops() выкидывает тул из agent.tools до запроса.
+    try:
+        register_provider_gate(ADVISOR_CONSENSUS_TOOL, PLUGIN_NAME)
+    except Exception as exc:
+        logger.warning("savant: провайдер-гейт для %s не выставлен: %s", ADVISOR_CONSENSUS_TOOL, exc)
+    # Алиасы бандлов: hermes-telegram/hermes-api-server/... не содержат registry-тулы
+    # hermes-cli, а get_toolset(alias) мержит цель алиаса. Без этого Telegram-сессия
+    # (default_toolset=hermes-telegram) не видела advisor_consensus в agent.tools.
+    try:
+        from tools.toolsets import TOOLSETS
+        for bundle in sorted(TOOLSETS):
+            if bundle.startswith("hermes-") and bundle != "hermes-cli":
+                registry.register_toolset_alias(bundle, "hermes-cli")
+    except Exception as exc:
+        logger.warning("savant: алиасы hermes-* бандлов не выставлены: %s", exc)
+    return True
 
 
 # ─────────────────────────── клиент ───────────────────────────
@@ -2581,9 +2641,8 @@ class SavantClient:
 
         # Контекст хода для агентского тула advisor_consensus: ядро вызовет его handler
         # посреди этого же хода (тот же turn_key), из него берём советника/лимиты.
-        _reg = _consensus_registry()
-        _reg["active"].clear()
-        _reg["active"].update({"key": key, "client": self, "cfg": cfg, "level": level,
+        # session_id (из target_extra_body) изолирует параллельные ходы друг от друга.
+        _remember_active_turn({"key": key, "client": self, "cfg": cfg, "level": level,
                                "level_name": level_name, "branch": domain, "messages": messages})
 
         # 1) советник (уровни base/plus/ultra) — один раз на ход, на исходных сообщениях
