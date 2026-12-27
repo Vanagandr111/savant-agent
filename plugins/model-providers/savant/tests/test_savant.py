@@ -547,6 +547,35 @@ def main() -> int:
     ok("aux не тронут", captured.get("model") == "quasar-subagent", captured.get("model"))
     ok("aux без директив", "[quasar:" not in _user_text(captured["messages"]), _user_text(captured["messages"]))
 
+    print("== чужая модель не обслуживается провайдером savant")
+    # Провайдер-лоадер ядра (editable-установка Hermes) подменяет sys.modules["savant_core"]
+    # своим runtime-снимком — берём свежую копию именно этого файла для проверки.
+    _spec_guard = importlib.util.spec_from_file_location(
+        "savant_core_guard_check", os.path.join(PLUGIN_DIR, "savant_core.py"))
+    lf = importlib.util.module_from_spec(_spec_guard)
+    _spec_guard.loader.exec_module(lf)
+    foreign_seen: dict = {}
+    c_foreign = lf.SavantClient(config=cfg, client_kwargs={})
+    c_foreign._forward = lambda kw, config, model, level: (
+        foreign_seen.update({"model": model, "level": level is not None}), FakeResp())[1]
+    c_foreign.create({"model": "deepseek-v4.1-flash",
+                      "messages": [{"role": "user", "content": "#quasar:fast чужак"}],
+                      "stream": False})
+    ok("чужая модель не уходит в апстрим как есть",
+       foreign_seen.get("model") != "deepseek-v4.1-flash", foreign_seen)
+    ok("чужая модель обслужена лестницей как quasar-v0.2",
+       foreign_seen.get("model") in {spec["model"] for spec in cfg["levels"].values()}
+       and foreign_seen.get("level") is True, foreign_seen)
+
+    own_seen: dict = {}
+    c_own = lf.SavantClient(config=cfg, client_kwargs={})
+    c_own._forward = lambda kw, config, model, level: (
+        own_seen.update({"model": model, "level": level is not None}), FakeResp())[1]
+    c_own.create({"model": "quasar-subagent",
+                  "messages": [{"role": "user", "content": "aux"}], "stream": False})
+    ok("свой скрытый id (quasar-subagent) уходит как есть",
+       own_seen.get("model") == "quasar-subagent" and own_seen.get("level") is False, own_seen)
+
     print("== в /model светится одна модель")
     ok("MAIN_ID = quasar-v0.2", lc.MAIN_ID == "quasar-v0.2", lc.MAIN_ID)
     try:

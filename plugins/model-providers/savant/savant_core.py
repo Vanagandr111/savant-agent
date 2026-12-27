@@ -29,6 +29,9 @@ PLUGIN_NAME = "savant"        # провайдер, плагин, имя лог�
 PLUGIN_DISPLAY = "Savant"     # имя в пикере
 MAIN_ID = "quasar-v0.2"       # единственная модель, которую видит юзер в /model
 TIER_PREFIX = "quasar-"       # скрытые ступени: quasar-base, quasar-plus, ...
+# Секретные id портала Savant для aux/subagent-вызовов (советник, делегаты):
+# провайдер отдаёт их в апстрим как есть, без лестницы.
+SAVANT_OWN_IDS = ("quasar-main", "quasar-subagent", "quasar-zero")
 # Потолок вывода для quasar-v0.2. По каталогу opencode-go: mimo-v2.6-flash —
 # output 131072, deepseek-v4.1-flash — output 384000. Берём минимум, потому что
 # одна видимая модель ходит и в mimo, и в deepseek. Живая проба: 131072 принят.
@@ -2192,10 +2195,18 @@ class SavantClient:
         name = tier_name(requested)
 
         # В /model светится одна модель "quasar-v0.2"; ступени (quasar-<уровень>) принимаем
-        # только для отладки через #quasar:<уровень>. Всё чужое (aux-вызовы: сжатие,
-        # vision, заголовок) уходит в провайдер как есть, без роутинга.
+        # только для отладки через #quasar:<уровень>. Скрытые id портала (quasar-main,
+        # quasar-subagent, quasar-zero) — aux/subagent-вызовы — уходят в апстрим как есть.
+        # Всё прочее (чужое имя модели: deepseek-v4.1-flash после переключения провайдера,
+        # mimo-v2.6-flash и т.п.) провайдер savant НЕ обслуживает: громко пишем в лог и
+        # идём обычной лестницей как quasar-v0.2. Раньше чужой id уезжал в апстрим мимо
+        # лестницы — так deepseek-v4.1-flash «появлялся» под провайдером savant.
         if requested != MAIN_ID and name not in cfg["levels"]:
-            return self._forward(api_kwargs, cfg, requested, None)
+            if requested in SAVANT_OWN_IDS:
+                return self._forward(api_kwargs, cfg, requested, None)
+            logger.warning(
+                "savant: модель %r не из провайдера savant — обслуживаю как %s",
+                requested or "<пусто>", MAIN_ID)
 
         # Дебаг-бейдж прошлых ходов вырезаем: иначе модели начнут его копировать.
         messages = strip_badges(list(api_kwargs.get("messages") or []))
