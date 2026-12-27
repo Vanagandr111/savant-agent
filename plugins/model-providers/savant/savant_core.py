@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.request
@@ -55,6 +56,9 @@ logger = logging.getLogger(PLUGIN_NAME)
 BUILD_ID = "b3"  # метка версии ядра для диагностики перезагрузки
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+# Полные каталоги скиллов режимов (plan, grill-me и т.п.), которые едут в
+# payload релиза вместе с плагином и раскладываются в ~/.hermes/skills.
+BUNDLED_SKILLS_DIR = os.path.join(PLUGIN_DIR, "bundled_skills")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "provider": "custom",
@@ -1122,26 +1126,72 @@ def skill_name(cfg: dict[str, Any], mode: str) -> str:
     return str(skills.get(mode) or "").strip()
 
 
+def _hermes_home() -> str:
+    """Домашний каталог Hermes (профиль): для раскладки скиллов и проверки наличия."""
+    try:
+        from hermes_constants import get_hermes_home
+
+        return str(get_hermes_home())
+    except Exception:
+        return os.path.expanduser("~/.hermes")
+
+
+def _skill_in_root(root: str, name: str) -> bool:
+    """Есть ли скилл ``name`` (каталог с SKILL.md) где-нибудь под ``root``."""
+    if not root or not os.path.isdir(root):
+        return False
+    for dirpath, _dirs, files in os.walk(root):
+        if "SKILL.md" in files and os.path.basename(dirpath) == name:
+            return True
+    return False
+
+
 def _skill_available(name: str) -> bool:
     """Есть ли скилл с таким именем в активных каталогах (профиль + ядро)."""
     if not name:
         return False
-    roots: list[str] = []
-    try:
-        from hermes_constants import get_hermes_home
+    home = _hermes_home()
+    roots = [os.path.join(home, "skills"), os.path.join(home, "hermes-agent", "skills")]
+    return any(_skill_in_root(root, name) for root in roots)
 
-        home = str(get_hermes_home())
-    except Exception:
-        home = os.path.expanduser("~/.hermes")
-    roots.append(os.path.join(home, "skills"))
-    roots.append(os.path.join(home, "hermes-agent", "skills"))
-    for root in roots:
-        if not os.path.isdir(root):
+
+def ensure_bundled_skills(target_root: str | None = None) -> list[str]:
+    """Разложить встроенные скиллы плагина в ``~/.hermes/skills`` (идемпотентно).
+
+    Копирует ``bundled_skills/<name>/`` как ``<skills>/<name>/``, только если скилла
+    ``<name>`` ещё нет нигде в каталоге скиллов: пользовательские копии/правки не
+    затираются. Возвращает список имён, которые реально скопированы в этот вызов.
+    """
+    skills_root = target_root or os.path.join(_hermes_home(), "skills")
+    if not os.path.isdir(BUNDLED_SKILLS_DIR):
+        return []
+    copied: list[str] = []
+    try:
+        names = sorted(os.listdir(BUNDLED_SKILLS_DIR))
+    except OSError as exc:
+        logger.warning("savant: bundled_skills не читается: %s", exc)
+        return []
+    for name in names:
+        source = os.path.join(BUNDLED_SKILLS_DIR, name)
+        if not os.path.isfile(os.path.join(source, "SKILL.md")):
             continue
-        for dirpath, _dirs, files in os.walk(root):
-            if "SKILL.md" in files and os.path.basename(dirpath) == name:
-                return True
-    return False
+        if _skill_in_root(skills_root, name):
+            continue  # скилл уже есть (возможно, с правками юзера) — не трогаем
+        destination = os.path.join(skills_root, name)
+        try:
+            os.makedirs(skills_root, exist_ok=True)
+            shutil.copytree(source, destination)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            logger.warning("savant: встроенный скилл %s не разложен: %s", name, exc)
+            continue
+        copied.append(name)
+        logger.info("savant: встроенный скилл %s разложен в %s", name, destination)
+    return copied
+
+
+_skill_warned: set[str] = set()
 
 
 def _skill_view_target(call: dict) -> str:
@@ -1203,7 +1253,18 @@ def mode_directive(cfg: dict[str, Any], mode: str, messages: list[dict],
     выдан этой модели или скилл уже загружен в истории.
     """
     name = skill_name(cfg, mode)
-    if not name or not _skill_available(name) or not _tools_has_skill_view(tools):
+    if not name:
+        return ""
+    if not _skill_available(name):
+        # Скилл из mode_skills не найден (не разложился bundle, юзер удалил и т.п.) —
+        # это не норма, пишем явный WARNING, а не глотаем молча (один раз на имя).
+        if name not in _skill_warned:
+            _skill_warned.add(name)
+            logger.warning(
+                "savant: скилл режима %s (mode_skills.%s) не найден — директива режима не добавлена",
+                name, mode)
+        return ""
+    if not _tools_has_skill_view(tools):
         return ""
     # Идемпотентность по маркеру в последнем user-сообщении и по уже вызванному
     # skill_view(name=...) в истории.

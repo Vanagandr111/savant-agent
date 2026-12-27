@@ -129,6 +129,14 @@ savant_profile = SavantProfile(
 register_provider(savant_profile)
 logger.debug("профиль провайдера зарегистрирован (%s)", ", ".join(savant_core.level_ids(savant_core.DEFAULT_CONFIG)))
 
+# Встроенные скиллы режимов (plan, grill-me) из плагина раскладываем в ~/.hermes/skills:
+# на чистой машине/после апдейта payload их там нет, а mode_skills ссылается на них.
+# Идемпотентно, существующие копии юзера не затираются; импорт плагина не падает.
+try:
+    savant_core.ensure_bundled_skills()
+except Exception as _exc:  # pragma: no cover - защита импорта от любых сбоев ФС
+    logger.warning("savant: ensure_bundled_skills при загрузке не отработал: %s", _exc)
+
 
 def _re_register() -> None:
     """Повторная регистрация через 2 секунды.
