@@ -244,7 +244,10 @@ function TurnWorkSection({
   const open = useStore($toolDisclosureOpen(disclosureId)) ?? false
   const folded = Boolean(fold) && !open
 
-  const context = useMemo(() => (fold ? { cutoffs: fold.cutoffs, folded } : null), [fold, folded])
+  const context = useMemo(
+    () => (fold ? { answerTextIndexes: fold.answerTextIndexes, cutoffs: fold.cutoffs, folded } : null),
+    [fold, folded]
+  )
 
   return (
     <TurnWorkFoldContext.Provider value={context}>
