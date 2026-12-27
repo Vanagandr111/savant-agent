@@ -2510,7 +2510,7 @@ def register_advisor_consensus_tool() -> bool:
     ступеням (plus/ultra) режет create(); провайдер-гейт прячет тул у не-savant моделей.
     """
     try:
-        from tools.registry import register_provider_gate, registry
+        from tools.registry import registry
     except Exception as exc:
         logger.warning("savant: tools.registry недоступен — advisor_consensus не зарегистрирован: %s", exc)
         return False
@@ -2530,10 +2530,15 @@ def register_advisor_consensus_tool() -> bool:
         return False
     # Гейт по провайдеру: у не-savant агентов (deepseek/mimo через opencode-go и т.п.)
     # tools.toolsets.agent_tool_drops() выкидывает тул из agent.tools до запроса.
+    # Старое ядро без register_provider_gate (до релиза с гейтом) не роняет регистрацию:
+    # тул остаётся, гейт включается после обновления ядра.
     try:
+        from tools.registry import register_provider_gate
         register_provider_gate(ADVISOR_CONSENSUS_TOOL, PLUGIN_NAME)
     except Exception as exc:
-        logger.warning("savant: провайдер-гейт для %s не выставлен: %s", ADVISOR_CONSENSUS_TOOL, exc)
+        logger.warning(
+            "savant: провайдер-гейт для %s не выставлен (ядро без register_provider_gate?): %s — "
+            "тул будет видим всем провайдерам до обновления ядра", ADVISOR_CONSENSUS_TOOL, exc)
     # Алиасы бандлов: hermes-telegram/hermes-api-server/... не содержат registry-тулы
     # hermes-cli, а get_toolset(alias) мержит цель алиаса. Без этого Telegram-сессия
     # (default_toolset=hermes-telegram) не видела advisor_consensus в agent.tools.
