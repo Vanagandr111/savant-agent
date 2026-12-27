@@ -137,6 +137,13 @@ try:
 except Exception as _exc:  # pragma: no cover - защита импорта от любых сбоев ФС
     logger.warning("savant: ensure_bundled_skills при загрузке не отработал: %s", _exc)
 
+# Агентский тул advisor_consensus: kind=model-provider не проходит lifecycle
+# PluginManager, поэтому кладём тул в tools.registry напрямую (hermes-cli bundle).
+try:
+    savant_core.register_advisor_consensus_tool()
+except Exception as _exc:  # pragma: no cover
+    logger.warning("savant: register_advisor_consensus_tool при загрузке не отработал: %s", _exc)
+
 
 def _re_register() -> None:
     """Повторная регистрация через 2 секунды.

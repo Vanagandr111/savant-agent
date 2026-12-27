@@ -51,6 +51,14 @@ degenerate_guard:
   fallback_model: quasar-subagent    # глубокий резерв (deepseek-v4.1-flash)
   max_retries: 1
 
+# 2-раундовый консенсус с советником: агентский тул advisor_consensus (только plus/ultra).
+consensus:
+  enabled: true
+  max_rounds: 2
+  max_evidence_chars: 6000
+  max_tokens: 2000
+  timeout: 40
+
 router:
   # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
   model: quasar-zero
