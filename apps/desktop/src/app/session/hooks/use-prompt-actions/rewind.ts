@@ -22,6 +22,7 @@ import {
   chatMessageText,
   finalizeInterruptedMessages,
   hasUnresolvedToolCall,
+  latestTranscriptRowId,
   textPart
 } from '@/lib/chat-messages'
 import { readDesktopFileDataUrl } from '@/lib/desktop-fs'
@@ -672,7 +673,24 @@ export function finalizeStoppedMessages(
       : message
   )
 
-  return finalizeUserInterruptedMessages(flagged, streamId, occurredAt)
+  return finalizeUserInterruptedMessages(
+    flagged.map((message, index) => {
+      if (
+        message.role !== 'assistant' ||
+        !message.interrupted ||
+        message.rowId !== undefined ||
+        message.anchorRowId !== undefined
+      ) {
+        return message
+      }
+
+      const anchorRowId = latestTranscriptRowId(flagged, index)
+
+      return anchorRowId === undefined ? message : { ...message, anchorRowId }
+    }),
+    streamId,
+    occurredAt
+  )
 }
 
 /**
@@ -731,7 +749,12 @@ export function appendNoticeBeforeReply<State extends LiveStreamState>(state: St
   if (at < 0) {
     messages.push(message)
   } else {
-    messages.splice(at, 0, message)
+    const anchorRowId = latestTranscriptRowId(messages, at)
+    const anchored =
+      anchorRowId !== undefined && message.rowId === undefined
+        ? { ...message, anchorRowId }
+        : message
+    messages.splice(at, 0, anchored)
   }
 
   return { ...state, messages }

@@ -121,3 +121,17 @@ def test_the_real_repository_never_selects_its_own_junk() -> None:
     assert "hermes_cli/main.py" in arcs
     # The seed source the Atlas auto-seed depends on.
     assert any(arc.startswith("website/docs/") for arc in arcs)
+
+
+def test_savant_bundled_mode_skills_ship_in_the_runtime() -> None:
+    """Скиллы режимов plan/grill-me едут в payload вместе с плагином savant.
+
+    Они лежат в plugins/model-providers/savant/bundled_skills/ (не в tests/), поэтому
+    allowlist каталога plugins обязан их включать: после апдейта плагин раскладывает
+    их в ~/.hermes/skills через ensure_bundled_skills().
+    """
+    packager = _load_packager()
+    arcs = [arcname for _, arcname in packager.collect(REPO_ROOT)]
+
+    assert "plugins/model-providers/savant/bundled_skills/plan/SKILL.md" in arcs
+    assert "plugins/model-providers/savant/bundled_skills/grill-me/SKILL.md" in arcs

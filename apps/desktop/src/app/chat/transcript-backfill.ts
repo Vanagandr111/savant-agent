@@ -22,7 +22,13 @@ import {
 } from '@/app/chat/transcript-receipt-turns'
 import { transcriptRowIds } from '@/app/session/hooks/use-session-actions/pending-turn-identity'
 import { getOlderSessionMessages, getSessionMessages, type ProfileScope } from '@/hermes'
-import { type ChatMessage, chatMessageText, toChatMessages } from '@/lib/chat-messages'
+import {
+  type ChatMessage,
+  chatMessageText,
+  insertAnchoredLocalRows,
+  isAnchoredLocalHistory,
+  toChatMessages
+} from '@/lib/chat-messages'
 import {
   recordTranscriptBackfillPage,
   tailStateFromPage,
@@ -497,6 +503,9 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
   const receiptDrop = dropReceiptTurnsThePageHolds(previous, refreshedTail)
   // Local notices of a dropped turn, keyed by the page row they precede.
   const anchored = new Map<number, ChatMessage[]>()
+  // Local historical rows with an explicit creation anchor (slash output, review notice,
+  // interrupted reply), keyed by the durable row they followed.
+  const anchoredLocal = new Map<number, ChatMessage[]>()
 
   const anchorNotice = (message: ChatMessage): boolean => {
     const anchor = receiptDrop.noticeAnchors.get(message.id)
@@ -535,6 +544,15 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
       const rowId = covered ? (folded?.rowId ?? message.rowId) : message.rowId
 
       if (rowId === undefined) {
+        if (message.anchorRowId !== undefined) {
+          anchoredLocal.set(message.anchorRowId, [
+            ...(anchoredLocal.get(message.anchorRowId) ?? []),
+            message
+          ])
+
+          continue
+        }
+
         // The fresh page's copy of an unstored row wins over the window's.
         if (fresh || !refreshedIds.has(message.id)) {
           pending.push(message)
@@ -571,7 +589,12 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
 
   const stored = [...byRowId.entries()]
     .sort((left, right) => left[0] - right[0])
-    .flatMap(([rowId, { leading, message }]) => [...leading, ...(anchored.get(rowId) ?? []), message])
+    .flatMap(([rowId, { leading, message }]) => [
+      ...leading,
+      ...(anchored.get(rowId) ?? []),
+      ...(anchoredLocal.get(rowId) ?? []),
+      message
+    ])
 
   const previousTrailing = withoutLiveTurnsThePageStores(rawPreviousTrailing, [...stored, ...refreshedTrailing])
 
@@ -584,6 +607,19 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
 export function graftRefreshedTailOntoBackfill(refreshedTail: ChatMessage[], previous: ChatMessage[]): ChatMessage[] {
   if (refreshedTail.length === 0 || previous.length === 0) {
     return refreshedTail
+  }
+
+  const retainAnchored = (messages: ChatMessage[]): ChatMessage[] => {
+    const presentIds = new Set(messages.map(message => message.id))
+    const presentTexts = new Set(messages.map(message => `${message.role}:${chatMessageText(message).trim()}`))
+    const locals = previous.filter(
+      message =>
+        isAnchoredLocalHistory(message) &&
+        !presentIds.has(message.id) &&
+        !presentTexts.has(`${message.role}:${chatMessageText(message).trim()}`)
+    )
+
+    return insertAnchoredLocalRows(messages, locals)
   }
 
   // The first rendered message can be a page-local tool fold whose id is not
@@ -605,7 +641,7 @@ export function graftRefreshedTailOntoBackfill(refreshedTail: ChatMessage[], pre
     previous.slice(0, anchor).every(message => message.rowId === undefined || message.rowId < anchorRowId)
 
   if (anchor === 0) {
-    return retainCompletedTurnTools(refreshedTail, previous)
+    return retainAnchored(retainCompletedTurnTools(refreshedTail, previous))
   }
 
   if (prefixIsEarlier) {
@@ -624,7 +660,9 @@ export function graftRefreshedTailOntoBackfill(refreshedTail: ChatMessage[], pre
       .slice(0, anchor)
       .filter(message => message.rowId !== undefined || !refreshedIds.has(message.id))
 
-    return retainCompletedTurnTools(prefix.length ? [...prefix, ...refreshedTail] : refreshedTail, previous)
+    return retainAnchored(
+      retainCompletedTurnTools(prefix.length ? [...prefix, ...refreshedTail] : refreshedTail, previous)
+    )
   }
 
   const refreshedIds = new Set(refreshedTail.map(message => message.id))
@@ -633,10 +671,10 @@ export function graftRefreshedTailOntoBackfill(refreshedTail: ChatMessage[], pre
   // tail really did cover. Take the page. This is what keeps a finished reply
   // through a long tool turn.
   if (pageCoversWindow(previous, refreshedIds, refreshedRowIds)) {
-    return retainCompletedTurnTools(refreshedTail, previous)
+    return retainAnchored(retainCompletedTurnTools(refreshedTail, previous))
   }
 
-  return retainCompletedTurnTools(mergeOverlappingTail(previous, refreshedTail), previous)
+  return retainAnchored(retainCompletedTurnTools(mergeOverlappingTail(previous, refreshedTail), previous))
 }
 
 const REFRESH_OVERLAP_PAGE_LIMIT = 4

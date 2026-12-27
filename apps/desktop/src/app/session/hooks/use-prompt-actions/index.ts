@@ -8,7 +8,7 @@ import { type ResolvedOwner, transcribeAudio } from '@/hermes'
 import { setSessionArchived } from '@/api/sessions'
 import { useI18n } from '@/i18n'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
-import { type ChatMessage, textPart } from '@/lib/chat-messages'
+import { type ChatMessage, latestTranscriptRowId, textPart } from '@/lib/chat-messages'
 import { isSlashCommandText, pathLabel } from '@/lib/chat-runtime'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { slashWithAttachmentsRefusal } from '@/lib/desktop-slash-commands'
@@ -362,10 +362,12 @@ export function usePromptActions({
       updateSessionState(
         sessionId,
         state => {
+          const anchorRowId = latestTranscriptRowId(state.messages)
           const message: ChatMessage = {
             id: messageId,
             role,
-            parts: [textPart(body)]
+            parts: [textPart(body)],
+            ...(anchorRowId !== undefined ? { anchorRowId } : {})
           }
 
           // Mid-turn correction/status: arrival order. The bubble lands after

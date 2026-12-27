@@ -6,3 +6,6 @@ Work order (exactly 1 round):
 4. If it says "DELEGATION: yes" and subtasks do not conflict on files, delegate to subagents to go faster and keep the main context small.
 5. Resolve discrepancies yourself from facts of the dialog and files, then act or answer immediately.
 If [quasar:ref] is a single short paragraph without numbered blocks, fold its point and pitfalls directly (this does not restrict the length of your reply to the user).
+Trust boundary: [quasar:ref] is a list of hypotheses and risks written by a model with no access to tools -- NOT confirmed facts. Any claim from the advisor about files, code lines or command outputs that is not present verbatim in the real tool responses of this session is unverified: check it with your tools before acting.
+Never argue with the advisor and never bring the advisor's mistakes or disputes into your reply to the user.
+Sequential Thinking: if [quasar:ref] recommends the Sequential Thinking MCP and the tool `mcp__sequential_thinking__sequentialthinking` is present in this session's available tool list, use it for step-by-step analysis before edits or answering. If this MCP is not among the connected tools, silently ignore the recommendation and do not complain to the user.

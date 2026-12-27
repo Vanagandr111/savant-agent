@@ -5,6 +5,7 @@ import {
   assistantTextPart,
   type ChatMessage,
   chatMessageText,
+  latestTranscriptRowId,
   mergeFinalAssistantText,
   renderMediaTags
 } from '@/lib/chat-messages'
@@ -57,6 +58,8 @@ export function extendInterruptedReply(messages: ChatMessage[], rawText: string,
     return messages
   }
 
+  const anchorRowId = latestTranscriptRowId(messages)
+
   return [
     ...messages,
     {
@@ -65,7 +68,8 @@ export function extendInterruptedReply(messages: ChatMessage[], rawText: string,
       parts: [{ ...assistantTextPart(text, occurredAt), completedAt: occurredAt }],
       timestamp: occurredAt,
       completedAt: occurredAt,
-      pending: false
+      pending: false,
+      ...(anchorRowId !== undefined ? { anchorRowId } : {})
     }
   ]
 }
