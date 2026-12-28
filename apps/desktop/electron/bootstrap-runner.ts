@@ -42,7 +42,8 @@ import path from 'node:path'
 import { stripAnsi } from '../../shared/src/ansi'
 
 import { pathEnvKey, storeFirstPath } from './backend-env'
-import { readInstallState, recordStage } from './install-state'
+import { bindInstallJournal, readInstallState, recordStage } from './install-state'
+import { probeRuntimePython, type PythonProbeResult } from './runtime-python-probe'
 import { hiddenWindowsChildOptions } from './windows-child-options'
 
 const IS_WINDOWS = process.platform === 'win32'
@@ -1099,6 +1100,19 @@ async function runBootstrap(opts) {
     //    journal alone is not trusted — `stagePreconditionsHold` re-checks the
     //    on-disk facts each stage promises (repo dir, python, venv), because a
     //    journal can outlive the files it describes.
+    // Bind the stage journal to (runtimeRoot, commit) BEFORE trusting any
+    // recorded stage. A journal from home/savant-agent or from another target
+    // commit describes files that do not exist here and must not skip stages.
+    const journalBinding = bindInstallJournal(hermesHome, activeRoot, installStamp?.commit ?? null)
+    if (journalBinding.reset) {
+      emit({
+        type: 'log',
+        line:
+          `[bootstrap] journal invalidated: runtime/commit changed ` +
+          `(previous=${journalBinding.previousKey ?? '<none>'}, current=${journalBinding.key})`
+      })
+    }
+
     const journal = readInstallState(hermesHome)
     const alreadyDone = new Set(journal.stages.filter(s => s.state === 'done').map(s => s.name))
 
@@ -1109,7 +1123,11 @@ async function runBootstrap(opts) {
       })
     }
 
-    for (const stage of manifest.stages) {
+    const stagesToRun = opts.stages
+      ? manifest.stages.filter((stage: { name?: string }) => opts.stages!.includes(String(stage.name)))
+      : manifest.stages
+
+    for (const stage of stagesToRun) {
       if (abortSignal && abortSignal.aborted) {
         emit({ type: 'failed', error: 'bootstrap cancelled by user' })
 
@@ -1148,6 +1166,34 @@ async function runBootstrap(opts) {
       // journal — the record has to happen here or resume loses the stage.
       recordStage(hermesHome, name, 'done')
     }
+
+    // 3.5 Real Python-environment contract probe, not a journal/marker belief.
+    // `<root>/venv/.../python -c "import hermes_bootstrap"` must succeed in the
+    // checkout we just installed before the bootstrap may be called complete.
+    const pythonProbe: PythonProbeResult =
+      typeof opts.pythonProbe === 'function'
+        ? opts.pythonProbe(activeRoot)
+        : probeRuntimePython(activeRoot)
+    if (!pythonProbe.ok) {
+      emit({
+        type: 'failed',
+        stage: 'python-probe',
+        error:
+          `Python environment check failed (${pythonProbe.reason}): ` +
+          `${pythonProbe.stderr || pythonProbe.python}`
+      })
+      return {
+        ok: false,
+        failedStage: 'python-probe',
+        error:
+          `Python environment check failed (${pythonProbe.reason}): ` +
+          `${pythonProbe.stderr || pythonProbe.python}`
+      }
+    }
+    emit({
+      type: 'log',
+      line: `[bootstrap] python probe ok: import hermes_bootstrap (${pythonProbe.python})`
+    })
 
     // 4. Write the bootstrap-complete marker. Fallback (all-zero) stamps are
     // not real pins -- resolve HEAD from the checkout we just installed so

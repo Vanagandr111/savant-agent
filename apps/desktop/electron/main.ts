@@ -109,6 +109,7 @@ import {
   sshClientFailedError
 } from './backend-start-failure'
 import { describeBootstrapFailure } from './bootstrap-failure-copy'
+import { probeRuntimePython } from './runtime-python-probe'
 import {
   detectRemoteDisplay,
   isWindowsBinaryPathInWsl,
@@ -2204,6 +2205,8 @@ let bootstrapRepairRequested = false
 // to "hard reinstall" so a transient backend stall (issue #74874) stops
 // looping the user through a destructive venv reinstall.
 let bootstrapRepairAttempt = 0
+/** At most one silent venv/python-deps repair per launch when the Python probe fails. */
+let pythonProbeAutoRepairUsed = false
 // Set when the packaged frontend and the installed runtime disagree: the old
 // runtime tree is wiped and this launch must bootstrap the pinned commit.
 let runtimeReconcilePending = false
@@ -5260,6 +5263,76 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
     } else {
       neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog })
       neutralizeStaleProviderOverride(ACTIVE_HERMES_ROOT, { log: rememberLog, userPluginsDir: path.join(HERMES_HOME, 'plugins') })
+
+      // Startup readiness contract: a checkout + stamp is not enough if its
+      // venv cannot import hermes_bootstrap. Probe the real interpreter; on
+      // failure run AT MOST ONE automatic venv/python-deps repair (user data
+      // untouched), and surface the error screen only if the probe still fails.
+      if (fs.existsSync(ACTIVE_HERMES_ROOT)) {
+        const firstProbe = probeRuntimePython(ACTIVE_HERMES_ROOT)
+        if (!firstProbe.ok) {
+          rememberLog(
+            `[runtime] python probe failed (${firstProbe.reason}): ` +
+              `${firstProbe.stderr || firstProbe.python}`
+          )
+          const brokenError = (): Error & { isBootstrapFailure?: boolean } => {
+            const error = new Error(
+              `Part of Savant installation is missing: Python environment failed ` +
+                `"import hermes_bootstrap" after one automatic repair. ` +
+                `Choose Repair install. Details: ${firstProbe.stderr || firstProbe.python}`
+            ) as Error & { isBootstrapFailure?: boolean }
+            error.isBootstrapFailure = true
+            return error
+          }
+          if (!pythonProbeAutoRepairUsed) {
+            pythonProbeAutoRepairUsed = true
+            updatePromptGate.beginSetup()
+            abortInFlightUpdateChecks()
+            updateBootProgress({
+              error: null,
+              message: 'Исправление окружения Python…',
+              phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}python-repair`,
+              progress: 12,
+              running: true
+            })
+            try {
+              const repair = await runBootstrap({
+                installStamp: INSTALL_STAMP,
+                activeRoot: ACTIVE_HERMES_ROOT,
+                sourceRepoRoot: SOURCE_REPO_ROOT,
+                hermesHome: HERMES_HOME,
+                logRoot: path.join(HERMES_HOME, 'logs'),
+                stages: ['venv', 'python-deps'],
+                onEvent: (ev: unknown) => {
+                  try {
+                    rememberLog(`[bootstrap-repair] ${JSON.stringify(ev)}`)
+                  } catch {
+                    void 0
+                  }
+                }
+              })
+              if (!repair.ok) {
+                rememberLog(`[bootstrap-repair] failed: ${repair.error || 'stage failed'}`)
+              }
+            } catch (error) {
+              rememberLog(
+                `[bootstrap-repair] threw: ${error instanceof Error ? error.message : String(error)}`
+              )
+            } finally {
+              updatePromptGate.endSetup()
+            }
+            const secondProbe = probeRuntimePython(ACTIVE_HERMES_ROOT)
+            if (!secondProbe.ok) {
+              bootstrapFailure = brokenError() as any
+              throw bootstrapFailure
+            }
+            rememberLog(`[runtime] python probe recovered after one auto-repair (${secondProbe.python})`)
+          } else {
+            bootstrapFailure = brokenError() as any
+            throw bootstrapFailure
+          }
+        }
+      }
     }
   }
 

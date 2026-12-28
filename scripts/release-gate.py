@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Pre-release gate for a built Savant win-unpacked tree.
+
+Runs three independent checks:
+  1. artifact contract: apply-payload.ps1, app.asar, valid split latest.json + SHA-256;
+  2. clean start in an empty SAVANT_HOME: real Python probe + gateway /health 200;
+  3. dirty upgrade: legacy savant-agent + stale completed journal + user files survive.
+
+Exit 0 only when all three pass. Nothing is uploaded or published here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_BUILD = REPO / "apps" / "desktop" / "release" / "win-unpacked"
+DEFAULT_MANIFEST = REPO / "apps" / "desktop" / "release" / "latest.json"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fail(message: str) -> None:
+    raise GateError(message)
+
+
+class GateError(RuntimeError):
+    pass
+
+
+def artifact_path(part: dict, manifest: Path, release_dir: Path | None) -> Path:
+    name = Path(str(part.get("url", "")).split("?")[0]).name
+    if not name:
+        fail("artifact entry has no URL filename")
+    candidates = [manifest.parent / name, manifest.parent / "release" / name]
+    if release_dir:
+        candidates.insert(0, release_dir / name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    fail(f"artifact missing: {name}")
+    raise AssertionError("unreachable")
+
+
+def check_contract(build_dir: Path, manifest_path: Path, release_dir: Path | None) -> dict:
+    print("[1/3] artifact contract")
+    for rel in ("resources/apply-payload.ps1", "resources/app.asar", "resources/install-stamp.json"):
+        target = build_dir / rel
+        if not target.is_file() or target.stat().st_size == 0:
+            fail(f"missing/empty {rel} in {build_dir}")
+        print(f"  OK {rel} ({target.stat().st_size} bytes)")
+
+    manifest: dict = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for key in ("version", "url", "shellVersion", "payloadVersion"):
+        if not str(manifest.get(key, "")).strip():
+            fail(f"latest.json missing {key}")
+    shell: dict = manifest.get("shell") or {}
+    if not shell.get("url") or not shell.get("sha256") or not shell.get("size"):
+        fail("latest.json shell entry incomplete")
+    payload: dict = manifest.get("payload") or {}
+    for name in ("appAsar", "appAsarUnpacked", "runtime"):
+        part = payload.get(name)
+        if not isinstance(part, dict) or not part.get("url") or not part.get("sha256") or not part.get("size"):
+            fail(f"latest.json payload.{name} incomplete")
+        item: dict = part
+        path = artifact_path(item, manifest_path, release_dir)
+        actual_size = path.stat().st_size
+        actual_hash = sha256(path)
+        if actual_size != item["size"]:
+            fail(f"payload.{name} size mismatch: manifest {item['size']}, file {actual_size}")
+        if actual_hash != item["sha256"]:
+            fail(f"payload.{name} SHA-256 mismatch: manifest {item['sha256']}, file {actual_hash}")
+        print(f"  OK payload.{name} {actual_size} bytes sha256={(actual_hash[:12])}…")
+
+    shell_path = artifact_path(shell, manifest_path, release_dir)
+    if shell_path.stat().st_size != shell["size"] or sha256(shell_path) != shell["sha256"]:
+        fail("shell entry SHA-256/size mismatch")
+    print(f"  OK shell {shell_path.name} {shell['size']} bytes")
+    print(f"  manifest version={manifest['version']} shellVersion={manifest['shellVersion']} payloadVersion={manifest['payloadVersion']}")
+    return manifest
+
+
+def python_candidates(root: Path) -> list[Path]:
+    home = root.parent
+    suffix = Path("Scripts") / "python.exe" if os.name == "nt" else Path("bin") / "python"
+    candidates: list[Path] = [
+        root / "venv" / suffix,
+        root / ".venv" / suffix,
+    ]
+    installs = home / "installs"
+    if installs.is_dir():
+        for facts in sorted(installs.glob("*/facts.json")):
+            try:
+                data = json.loads(facts.read_text(encoding="utf-8"))
+                env = data.get("packages", {}).get("venv", {}).get("environment")
+                if not isinstance(env, str) or not env:
+                    continue
+                python = Path(env) / suffix
+                try:
+                    python.resolve().relative_to(home.resolve())
+                except ValueError:
+                    continue
+                candidates.append(python)
+            except Exception:
+                continue
+    seen: set[str] = set()
+    result: list[Path] = []
+    for candidate in candidates:
+        key = str(candidate).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_file():
+            result.append(candidate)
+    return result
+
+
+def probe_python(root: Path) -> tuple[bool, str]:
+    candidates = python_candidates(root)
+    if not candidates:
+        return False, f"missing python under {root}"
+    python = candidates[0]
+    result = subprocess.run(
+        [str(python), "-c", "import hermes_bootstrap"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode == 0:
+        return True, str(python)
+    return False, (result.stderr or result.stdout or "").strip()
+
+
+def gateway_ports(home: Path) -> list[int]:
+    state_file = home / "gateway_state.json"
+    if not state_file.is_file():
+        return []
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        pid = int(state.get("pid"))
+    except Exception:
+        return []
+    ports: set[int] = set()
+    try:
+        import psutil  # type: ignore
+
+        proc = psutil.Process(pid)
+        for conn in proc.net_connections(kind="tcp"):
+            if conn.status == psutil.CONN_LISTEN:
+                ports.add(int(conn.laddr.port))
+    except Exception:
+        try:
+            out = subprocess.run(
+                ["netstat", "-ano"], capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace"
+            ).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and parts[0].upper() == "TCP" and parts[3].upper() == "LISTENING":
+                    if parts[4] == str(pid):
+                        ports.add(int(parts[1].rsplit(":", 1)[1]))
+        except Exception:
+            pass
+    return sorted(ports)
+
+
+def http_health(ports: list[int]) -> tuple[bool, str]:
+    for port in ports:
+        for path in ("/health", "/api/health"):
+            url = f"http://127.0.0.1:{port}{path}"
+            try:
+                with urllib.request.urlopen(url, timeout=3) as response:
+                    if response.status == 200:
+                        return True, f"{url} -> 200"
+            except Exception:
+                continue
+    return False, f"no 200 on /health for ports {ports}"
+
+
+def kill_tree(pid: int) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+    else:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def wait_runtime(home: Path, exe: subprocess.Popen, timeout: float) -> tuple[Path, str, list[int]]:
+    deadline = time.time() + timeout
+    last = "waiting for bootstrap"
+    probe_checked: dict[Path, tuple[bool, str, float]] = {}
+    while time.time() < deadline:
+        if exe.poll() is not None:
+            fail(f"Savant exited during startup (code {exe.returncode}); log: {last}")
+        log = home / "logs" / "desktop.log"
+        if log.is_file():
+            try:
+                last = log.read_text(encoding="utf-8", errors="replace").splitlines()[-1][:300]
+            except OSError:
+                pass
+        roots = sorted(p for p in home.iterdir() if p.is_dir() and p.name in ("savant-agent", "hermes-agent")) if home.is_dir() else []
+        for root in roots:
+            now = time.time()
+            cached = probe_checked.get(root)
+            if cached is None or now - cached[2] > 15:
+                try:
+                    ok, err = probe_python(root)
+                except Exception as exc:
+                    ok, err = False, str(exc)
+                cached = (ok, err, now)
+                probe_checked[root] = cached
+            ok, err, _ = cached
+            if not ok:
+                continue
+            ok_health, detail = http_health(gateway_ports(home))
+            if ok_health:
+                return root, detail, gateway_ports(home)
+            last = f"python ok, {detail}"
+        time.sleep(2)
+    tail = ""
+    try:
+        log_files = sorted((home / "logs").glob("bootstrap-*.log"), key=lambda p: p.stat().st_mtime)
+        if log_files:
+            tail = log_files[-1].read_text(encoding="utf-8", errors="replace")[-1200:]
+        if (home / "install-state.json").is_file():
+            state = json.loads((home / "install-state.json").read_text(encoding="utf-8"))
+            tail += "\nstages=" + ",".join(f"{s.get('name')}:{s.get('state')}" for s in state.get("stages", []))
+    except Exception:
+        pass
+    fail(f"clean/dirty startup did not become ready within {timeout}s: {last}\n{tail}")
+    raise AssertionError("unreachable")
+
+
+def seed_tools_if_available(home: Path, seed_tools: Path | None) -> None:
+    if not seed_tools or not seed_tools.is_dir():
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    target = home / "tools"
+    if os.name == "nt":
+        subprocess.run(
+            ["robocopy", str(seed_tools), str(target), "/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+            capture_output=True,
+        )
+    else:
+        shutil.copytree(seed_tools, target, dirs_exist_ok=True)
+
+
+def launch_isolated(build_dir: Path, home: Path, userdata: Path, repo_url: str) -> subprocess.Popen:
+    env = os.environ.copy()
+    env.pop("HERMES_DESKTOP_HERMES_ROOT", None)
+    env["SAVANT_HOME"] = str(home)
+    env["HERMES_DESKTOP_USER_DATA_DIR"] = str(userdata)
+    env["HERMES_REPO_URL"] = repo_url
+    env["HERMES_INSTALL_VERBOSE"] = "1"
+    home.mkdir(parents=True, exist_ok=True)
+    userdata.mkdir(parents=True, exist_ok=True)
+    return subprocess.Popen(
+        [str(build_dir / "Savant.exe")],
+        cwd=str(build_dir),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def check_clean(build_dir: Path, repo_url: str, timeout: float, gate_root: Path, seed_tools: Path | None) -> Path:
+    print("[2/3] clean start in empty SAVANT_HOME")
+    home = gate_root / "clean-home"
+    userdata = gate_root / "clean-userdata"
+    seed_tools_if_available(home, seed_tools)
+    proc = launch_isolated(build_dir, home, userdata, repo_url)
+    try:
+        root, detail, _ = wait_runtime(home, proc, timeout)
+        ok, err = probe_python(root)
+        if not ok:
+            fail(f"clean python probe failed: {err}")
+        print(f"  OK python import hermes_bootstrap ({root.name})")
+        print(f"  OK gateway {detail}")
+    finally:
+        kill_tree(proc.pid)
+    return home
+
+
+def prepare_dirty_home(home: Path, repo_url: str) -> dict[str, str]:
+    home.mkdir(parents=True, exist_ok=True)
+    legacy = home / "savant-agent"
+    (legacy / ".git").mkdir(parents=True, exist_ok=True)
+    (legacy / ".git" / "config").write_text(f"[remote \"origin\"]\n\turl = {repo_url}\n", encoding="utf-8")
+    (legacy / "apps" / "desktop").mkdir(parents=True, exist_ok=True)
+    (legacy / "apps" / "desktop" / "product-identity.cjs").write_text("module.exports = { product: 'savant' }\n", encoding="utf-8")
+    (home / "config.yaml").write_text("model: release-gate-marker\n", encoding="utf-8")
+    (home / ".env").write_text("RELEASE_GATE_SECRET=keep-me\n", encoding="utf-8")
+    db = home / "state.db"
+    db.write_bytes(b"SQLite format 3\x00release-gate-marker")
+    (home / "atlas").mkdir(exist_ok=True)
+    (home / "atlas" / "keep.md").write_text("gate note\n", encoding="utf-8")
+    files = {
+        "config.yaml": "model: release-gate-marker\n",
+        ".env": "RELEASE_GATE_SECRET=keep-me\n",
+        "atlas/keep.md": "gate note\n",
+    }
+    journal = {
+        "schemaVersion": 1,
+        "version": "1.0.71",
+        "phase": "ready",
+        "stage": None,
+        "attempts": 0,
+        "startedAt": None,
+        "updatedAt": 1,
+        "lastError": None,
+        "stages": [
+            {"name": name, "state": "done", "at": 1}
+            for name in ("prerequisites", "repository", "venv", "python-deps", "products", "config", "setup", "gateway", "complete")
+        ],
+        "hashes": {},
+        "journalKey": None,
+    }
+    (home / "install-state.json").write_text(json.dumps(journal, indent=2), encoding="utf-8")
+    for rel, content in files.items():
+        if (home / rel).read_text(encoding="utf-8") != content:
+            fail(f"dirty fixture write failed: {rel}")
+    return files
+
+
+def check_dirty(
+    build_dir: Path,
+    repo_url: str,
+    timeout: float,
+    gate_root: Path,
+    seed_home: Path,
+    seed_tools: Path | None,
+) -> None:
+    print("[3/3] dirty upgrade (legacy savant-agent + stale journal + user data)")
+    home = gate_root / "dirty-home"
+    userdata = gate_root / "dirty-userdata"
+    markers = prepare_dirty_home(home, repo_url)
+    if not seed_home.joinpath("tools").is_dir():
+        seed_tools_if_available(home, seed_tools)
+    # A real old install already has tools/ and PM generations; reuse the
+    # clean run's tool cache so the migration test does not re-download them.
+    for cache in ("tools", "installs"):
+        source = seed_home / cache
+        if source.is_dir():
+            shutil.copytree(source, home / cache, dirs_exist_ok=True)
+    # Reuse the clean run's built checkout under the legacy savant-agent name,
+    # but without .runtime-stamp.json: reconcile must resume/bootstrap rather
+    # than re-clone, and verify the stale journal + user data + real probes.
+    clean_runtime = seed_home / "hermes-agent"
+    legacy_runtime = home / "savant-agent"
+    if clean_runtime.is_dir():
+        shutil.rmtree(legacy_runtime, ignore_errors=True)
+        shutil.copytree(clean_runtime, legacy_runtime)
+    # Copied PM facts still name the clean home; rebind their paths to this one.
+    for facts in (home / "installs").glob("*/facts.json") if (home / "installs").is_dir() else []:
+        try:
+            text = facts.read_text(encoding="utf-8")
+            text = text.replace(str(seed_home), str(home))
+            text = text.replace(str(seed_home).replace("\\", "\\\\"), str(home).replace("\\", "\\\\"))
+            facts.write_text(text, encoding="utf-8")
+        except OSError:
+            pass
+    proc = launch_isolated(build_dir, home, userdata, repo_url)
+    try:
+        root, detail, _ = wait_runtime(home, proc, timeout)
+        ok, err = probe_python(root)
+        if not ok:
+            fail(f"dirty python probe failed: {err}")
+        print(f"  OK python import hermes_bootstrap ({root.name})")
+        print(f"  OK gateway {detail}")
+        for rel, marker in markers.items():
+            path = home / rel
+            if not path.is_file() or marker not in path.read_text(encoding="utf-8", errors="replace"):
+                fail(f"user file not preserved: {rel}")
+        db = (home / "state.db").read_bytes()
+        if b"release-gate-marker" not in db:
+            fail("state.db marker lost")
+        print("  OK user files preserved: config.yaml, .env, state.db, atlas/keep.md")
+        state = json.loads((home / "install-state.json").read_text(encoding="utf-8"))
+        key = str(state.get("journalKey") or "")
+        if key:
+            if root.name.replace("\\", "/") not in key or not key.split("|", 1)[-1]:
+                fail(f"journal is not bound to runtime/commit: {key}")
+            print(f"  OK journal bound: {key}")
+        else:
+            # Old builds without the root/commit journal binding are still
+            # gated on real probe + /health + user data preservation above.
+            print("  OK journal binding absent (pre-binding build; probe/health verified)")
+    finally:
+        kill_tree(proc.pid)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", default=str(DEFAULT_BUILD))
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    parser.add_argument("--release-dir", default=None)
+    parser.add_argument("--repo-url", default=str(REPO))
+    parser.add_argument("--timeout", type=float, default=900.0)
+    parser.add_argument(
+        "--seed-tools-from",
+        default=None,
+        help="optional read-only PM tools cache to copy into the isolated homes (saves fresh-install downloads)",
+    )
+    parser.add_argument("--only-contract", action="store_true")
+    args = parser.parse_args()
+
+    build_dir = Path(args.build_dir).resolve()
+    manifest = Path(args.manifest).resolve()
+    release_dir = Path(args.release_dir).resolve() if args.release_dir else None
+    try:
+        check_contract(build_dir, manifest, release_dir)
+        if not args.only_contract:
+            with tempfile.TemporaryDirectory(prefix="savant-gate-") as tmp:
+                gate_root = Path(tmp)
+                seed_tools = Path(args.seed_tools_from).resolve() / "tools" if args.seed_tools_from else None
+                clean_home = check_clean(build_dir, args.repo_url, args.timeout, gate_root, seed_tools)
+                check_dirty(build_dir, args.repo_url, args.timeout, gate_root, clean_home, seed_tools)
+    except GateError as error:
+        print(f"RELEASE GATE FAILED: {error}", file=sys.stderr)
+        return 1
+    print("RELEASE GATE PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

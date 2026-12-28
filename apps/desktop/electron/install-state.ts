@@ -73,6 +73,8 @@ export type InstallState = {
   stages: StageRecord[]
   /** sha256 of downloaded/installed payload artifacts, recorded before swap. */
   hashes: Record<string, string>
+  /** Identity of the runtime root + target commit this stage journal describes. */
+  journalKey: string | null
 }
 
 export function installStatePath(home: string): string {
@@ -94,8 +96,38 @@ function emptyState(): InstallState {
     updatedAt: 0,
     lastError: null,
     stages: [],
-    hashes: {}
+    hashes: {},
+    journalKey: null
   }
+}
+
+/** Stable identity for a stage journal: runtime root AND target commit. */
+export function installJournalKey(runtimeRoot: string, commit: string | null | undefined): string {
+  const root = path.resolve(runtimeRoot || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  return `${root}|${(commit || '').trim()}`
+}
+
+/**
+ * Bind the journal to (runtimeRoot, commit). A journal inherited from another
+ * root (savant-agent ↔ hermes-agent) or another commit is invalid: its stages
+ * describe files that do not exist in the current checkout.
+ */
+export function bindInstallJournal(
+  home: string,
+  runtimeRoot: string,
+  commit: string | null | undefined
+): { state: InstallState; reset: boolean; previousKey: string | null; key: string } {
+  const key = installJournalKey(runtimeRoot, commit)
+  const current = readInstallState(home)
+  if (current.journalKey === key) {
+    return { state: current, reset: false, previousKey: current.journalKey, key }
+  }
+  const reset = current.stages.length > 0 || (current.journalKey !== null && current.journalKey !== key)
+  const state = writeInstallState(home, {
+    journalKey: key,
+    ...(reset ? { stages: [] } : {})
+  })
+  return { state, reset, previousKey: current.journalKey, key }
 }
 
 function atomicWrite(target: string, data: string): void {
@@ -134,7 +166,8 @@ function sanitize(raw: unknown): InstallState {
           }
         : null,
     stages,
-    hashes
+    hashes,
+    journalKey: typeof value.journalKey === 'string' ? value.journalKey : null
   }
 }
 
