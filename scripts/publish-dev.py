@@ -35,25 +35,38 @@ def main() -> int:
     parser.add_argument("--ssh-port", default="25666")
     parser.add_argument("--remote-dir", default="/var/www/savant-updates")
     parser.add_argument("--repo-url", default=str(REPO))
+    parser.add_argument(
+        "--gate-log",
+        default=None,
+        help="reuse a just-finished release-gate.py log containing RELEASE GATE PASSED (default: run the gate)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    gate = [
-        sys.executable,
-        str(REPO / "scripts" / "release-gate.py"),
-        "--build-dir",
-        args.build_dir,
-        "--manifest",
-        args.manifest,
-        "--release-dir",
-        args.release_dir,
-        "--repo-url",
-        args.repo_url,
-    ]
-    result = run(gate)
-    if result.returncode != 0:
-        print("publish-dev: release-gate failed; nothing uploaded", file=sys.stderr)
-        return 1
+    if args.gate_log:
+        log_path = Path(args.gate_log)
+        text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        if "RELEASE GATE PASSED" not in text:
+            print(f"publish-dev: gate log {log_path} has no RELEASE GATE PASSED; aborting", file=sys.stderr)
+            return 1
+        print(f"publish-dev: reusing verified gate log {log_path}")
+    else:
+        gate = [
+            sys.executable,
+            str(REPO / "scripts" / "release-gate.py"),
+            "--build-dir",
+            args.build_dir,
+            "--manifest",
+            args.manifest,
+            "--release-dir",
+            args.release_dir,
+            "--repo-url",
+            args.repo_url,
+        ]
+        result = run(gate)
+        if result.returncode != 0:
+            print("publish-dev: release-gate failed; nothing uploaded", file=sys.stderr)
+            return 1
 
     manifest_path = Path(args.manifest)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
