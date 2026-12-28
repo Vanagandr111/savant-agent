@@ -53,7 +53,9 @@ describe('split update: the plan decides which path runs', () => {
     // and the plan is computed from the digest the caller can name.
     expect(functionBody('fetchSavantUpdateFeed')).toContain('parseUpdateFeed(')
     expect(body).toContain('const feed = fetched.feed')
-    expect(body).toContain('planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes })')
+    expect(body).toContain('planUpdate({')
+    expect(body).toContain('currentVersion: current')
+    expect(body).toContain('shellVersion: currentShellVersion(), applied: state.hashes, currentVersion: current')
     // A feed whose parts are all applied is not an offer: without this a
     // payload-only update re-offers the same release forever.
     expect(body).toContain('hasWork')

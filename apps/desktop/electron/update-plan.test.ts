@@ -76,6 +76,34 @@ describe('parseUpdateFeed', () => {
   })
 })
 
+describe('planUpdate — nothing is planned for equal or older feeds', () => {
+  test('equal version with broken/empty runtime state plans nothing', () => {
+    const plan = planUpdate({
+      feed: parseUpdateFeed(splitFeed())!,
+      shellVersion: SHELL,
+      applied: {},
+      currentVersion: '1.0.67'
+    })
+    expect(plan).toEqual({ mode: 'none', reason: 'up-to-date', feedVersion: '1.0.67' })
+  })
+
+  test('older version is never a downgrade plan', () => {
+    const feed = parseUpdateFeed({ ...splitFeed(), version: '1.0.66' })!
+    const plan = planUpdate({ feed, shellVersion: SHELL, currentVersion: '1.0.67' })
+    expect(plan).toEqual({ mode: 'none', reason: 'feed-behind', feedVersion: '1.0.66' })
+  })
+
+  test('strictly newer version still gets a payload plan after backend.ready', () => {
+    const plan = planUpdate({
+      feed: parseUpdateFeed(splitFeed())!,
+      shellVersion: SHELL,
+      applied: {},
+      currentVersion: '1.0.66'
+    })
+    expect(plan.mode).toBe('payload')
+  })
+})
+
 describe('planUpdate — when the shell must be replaced', () => {
   test('a legacy feed plans as a shell update', () => {
     const feed = parseUpdateFeed({ version: '1.0.67', url: 'https://example.test/x.exe' })!

@@ -33,10 +33,12 @@ describe('savantUpdateAvailability', () => {
     })
   })
 
-  it('reinstalls the same version only when the user explicitly asks', () => {
-    expect(
-      savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.60', skewed: true, manual: true })
-    ).toEqual({ available: true, reason: 'skew-reinstall' })
+  it('never offers the same version for reinstall, even manually or skewed', () => {
+    for (const manual of [true, false]) {
+      expect(
+        savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.60', skewed: true, manual })
+      ).toEqual({ available: false, reason: 'up-to-date' })
+    }
   })
 
   it('reports up-to-date when the feed matches and nothing is skewed', () => {
@@ -62,12 +64,11 @@ describe('savantUpdateAvailability', () => {
     })
   })
 
-  // Switching a dev build to the stable channel: the stable feed's release is
-  // older than the running build and installing it is the rollback the switch asked for.
-  it('offers an older feed release as a rollback when the user switched a dev build to stable', () => {
+  // Switching channels never turns an older feed into an update offer.
+  it('never offers an older feed release as a rollback', () => {
     expect(
       savantUpdateAvailability({ feedVersion: '1.0.60', current: '1.0.61', skewed: false, rollback: true })
-    ).toEqual({ available: true, reason: 'rollback' })
+    ).toEqual({ available: false, reason: 'feed-behind' })
   })
 
   it('keeps the downgrade guard for a newer build without the rollback switch', () => {

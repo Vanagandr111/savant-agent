@@ -109,15 +109,12 @@ export function maxVersion(a: string, b: string): string {
  * - the offer must be STRICTLY newer than `max(current, target)`: a feed that
  *   merely matches what we already run — or what we are in the middle of
  *   installing — is not an update.
- * - same version while the packaged bundle is provably behind its checkout →
- *   offer a reinstall ONLY on an explicit `manual` request, because the same
- *   automatic branch put an "update available" dialog on top of an install of
- *   that very version (the reported loop).
- * - an OLDER feed version is never offered, skewed or not: `|| skewed` used to
- *   make any feed version "available", so a stale feed offered 57 to a user on
- *   60. Skew argues for reinstalling the current version, not downgrading.
- *   The one exception is an explicit channel switch: a dev build moved to the
- *   stable channel gets the stable feed's release offered as a rollback.
+ * - same version while the packaged bundle is provably behind its checkout → NEVER offered,
+ *   `manual` included. Reinstalling/repairing an existing install is bootstrap/reconcile,
+ *   not an «update available» dialog (the very bug where a setup screen offered the
+ *   version it was installing).
+ * - an OLDER feed version is never offered, skewed or not: an explicit dev→stable channel
+ *   switch uses the same feed check and must not downgrade here; rollback is not an update.
  */
 export function savantUpdateAvailability(args: {
   feedVersion: string
@@ -134,15 +131,6 @@ export function savantUpdateAvailability(args: {
   const cmp = compareVersions(args.feedVersion, baseline)
 
   if (cmp > 0) return { available: true, reason: 'newer' }
-
-  if (cmp === 0) {
-    const manualSkew = args.manual === true && args.skewed === true
-    return manualSkew
-      ? { available: true, reason: 'skew-reinstall' }
-      : { available: false, reason: 'up-to-date' }
-  }
-
-  if (args.rollback) return { available: true, reason: 'rollback' }
-
+  if (cmp === 0) return { available: false, reason: 'up-to-date' }
   return { available: false, reason: 'feed-behind' }
 }

@@ -1,28 +1,73 @@
 import { describe, expect, test } from 'vitest'
 
+import { planUpdate, parseUpdateFeed } from './update-plan'
 import {
   cancelBootstrapForUpdate,
   createUpdatePromptGate,
+  isNewerVersion,
+  mayCheckForUpdate,
+  mayShowUpdateOffer,
   probePreBootstrapUpdate,
   type FeedFetch
 } from './update-prompt-gate'
+import { savantUpdateAvailability } from './updater/savant-feed'
 
-describe('update prompt gate (bootstrap vs auto-updater exclusion)', () => {
-  test('no update prompt may appear while a bootstrap is active', () => {
+const readyGate = () => {
+  const gate = createUpdatePromptGate()
+  gate.setBackendReady(true)
+  return gate
+}
+
+describe('update prompt gate (global setup/bootstrap/install/boot exclusion)', () => {
+  test('all background triggers are silent during setup and bootstrap', () => {
     const gate = createUpdatePromptGate()
-    expect(gate.shouldPrompt()).toBe(true)
-
-    gate.beginBootstrap()
-    expect(gate.isBootstrapActive()).toBe(true)
+    // Before backend.ready nothing may even check the feed.
+    expect(gate.isUpdateUiBlocked()).toBe(true)
+    expect(mayCheckForUpdate(gate)).toBe(false)
     expect(gate.shouldPrompt()).toBe(false)
 
+    gate.setBackendReady(true)
+    expect(mayCheckForUpdate(gate)).toBe(true)
+
+    gate.beginSetup() // reconcile / «Настройка Savant»
+    expect(gate.isUpdateUiBlocked()).toBe(true)
+    expect(mayCheckForUpdate(gate)).toBe(false)
+    expect(gate.shouldPrompt()).toBe(false)
+    gate.endSetup()
+
+    gate.beginBootstrap() // install.ps1 owns the screen
+    expect(gate.isUpdateUiBlocked()).toBe(true)
+    expect(mayCheckForUpdate(gate)).toBe(false)
+    expect(gate.shouldPrompt()).toBe(false)
     gate.endBootstrap()
-    expect(gate.isBootstrapActive()).toBe(false)
-    expect(gate.shouldPrompt()).toBe(true)
+
+    gate.beginInstall() // download/apply or install lock
+    expect(gate.isUpdateUiBlocked()).toBe(true)
+    expect(mayCheckForUpdate(gate)).toBe(false)
+    expect(gate.shouldPrompt()).toBe(false)
+    gate.endInstall()
+
+    gate.setBackendReady(false)
+    expect(mayCheckForUpdate(gate)).toBe(false)
+    gate.setBackendReady(true)
+    expect(mayCheckForUpdate(gate)).toBe(true)
+  })
+
+  test('pre-bootstrap probe is allowed before setup starts, not while setup is active', () => {
+    const gate = createUpdatePromptGate()
+    expect(gate.shouldOfferPreBootstrap()).toBe(true)
+    gate.beginSetup()
+    expect(gate.shouldOfferPreBootstrap()).toBe(false)
+    gate.endSetup()
+    gate.beginBootstrap()
+    expect(gate.shouldOfferPreBootstrap()).toBe(false)
+    gate.endBootstrap()
+    expect(gate.shouldOfferPreBootstrap()).toBe(true)
   })
 
   test('one prompt per session: an «Отложить» closes the gate for the launch', () => {
-    const gate = createUpdatePromptGate()
+    const gate = readyGate()
+    expect(gate.shouldPrompt()).toBe(true)
     gate.notePromptShown()
     expect(gate.wasPromptShown()).toBe(true)
     expect(gate.shouldPrompt()).toBe(false)
@@ -36,8 +81,8 @@ describe('update prompt gate (bootstrap vs auto-updater exclusion)', () => {
   test('in-flight check that resolves AFTER the bootstrap began must not prompt', () => {
     // The exact race from the field: savantCheckUpdate() starts while idle,
     // the bootstrap begins during the await, the response arrives afterwards.
-    // The caller re-checks shouldPrompt() after every await — model that here.
-    const gate = createUpdatePromptGate()
+    const gate = readyGate()
+    expect(mayCheckForUpdate(gate)).toBe(true)
 
     let resolveFetch: (value: { ok: boolean; json(): Promise<unknown> }) => void
     const pending = new Promise<{ ok: boolean; json(): Promise<unknown> }>(resolve => {
@@ -61,7 +106,42 @@ describe('update prompt gate (bootstrap vs auto-updater exclusion)', () => {
     return check.then(offer => {
       expect(offer).toEqual({ version: '1.0.64', url: 'https://example.test/x.exe', notes: undefined })
       // The offer exists, but the second gate check after the await forbids the dialog.
+      expect(mayShowUpdateOffer(gate, { available: true, version: offer?.version }, '1.0.63')).toBe(false)
       expect(gate.shouldPrompt()).toBe(false)
+    })
+  })
+
+  test('same version with broken/empty runtime never offers the same version', () => {
+    const gate = readyGate()
+    const verdict = savantUpdateAvailability({
+      feedVersion: '1.0.72',
+      current: '1.0.72',
+      skewed: true,
+      manual: true
+    })
+    expect(verdict).toEqual({ available: false, reason: 'up-to-date' })
+
+    const feed = parseUpdateFeed({
+      version: '1.0.72',
+      url: 'https://example.test/Savant-1.0.72-win-x64.exe'
+    })!
+    const plan = planUpdate({ feed, shellVersion: 'electron-44.10.2', applied: {}, currentVersion: '1.0.72' })
+    expect(plan).toEqual({ mode: 'none', reason: 'up-to-date', feedVersion: '1.0.72' })
+
+    expect(gate.shouldPrompt()).toBe(true)
+    expect(mayShowUpdateOffer(gate, { available: true, version: '1.0.72' }, '1.0.72')).toBe(false)
+  })
+
+  test('a genuinely newer version works after backend.ready and gate release', () => {
+    const gate = createUpdatePromptGate()
+    expect(mayCheckForUpdate(gate)).toBe(false)
+    gate.setBackendReady(true)
+    expect(mayCheckForUpdate(gate)).toBe(true)
+    expect(isNewerVersion('1.0.73', '1.0.72')).toBe(true)
+    expect(mayShowUpdateOffer(gate, { available: true, version: '1.0.73' }, '1.0.72')).toBe(true)
+    expect(savantUpdateAvailability({ feedVersion: '1.0.73', current: '1.0.72', skewed: false })).toEqual({
+      available: true,
+      reason: 'newer'
     })
   })
 })

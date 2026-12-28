@@ -34,7 +34,7 @@ async function openWith(status: Partial<DesktopUpdateStatus>): Promise<void> {
   })
 }
 
-it('offers Change only where Settings can switch; a custom branch or older runtime gets the label alone', async () => {
+it('offers Change for installed source/handoff apps, including a local branch and older probes', async () => {
   await openWith({ channel: 'stable', channelSelectable: true })
   expect(screen.getByText('Channel')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
@@ -42,11 +42,11 @@ it('offers Change only where Settings can switch; a custom branch or older runti
 
   await openWith({ branch: 'feature/gui', channelSelectable: true })
   expect(screen.getByText(/Branch: feature\/gui/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
   cleanup()
 
-  // An older runtime cannot save a channel, so Settings shows no selector to land on.
+  // Older probe without channelSelectable still shows the selector now.
   await openWith({ channel: 'stable' })
-  expect(screen.getByText('Stable releases')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Change' })).toBeNull()
+  expect(screen.getByText(/Stable releases/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
 })

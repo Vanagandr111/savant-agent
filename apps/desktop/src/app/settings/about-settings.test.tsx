@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DesktopUpdatePrestagePreference, DesktopUpdateStatus, DesktopVersionInfo, SavantConnection } from '@/global'
 import { en } from '@/i18n/en'
+import { I18nProvider } from '@/i18n/context'
 import { $confirmRequest, settleConfirm } from '@/store/confirm'
 import { notifyError } from '@/store/notifications'
 import type * as SessionStore from '@/store/session'
@@ -21,6 +22,7 @@ import {
   refreshPrestagePreference,
   setPrestagePreference,
   setUpdateChannel,
+  sourceUpdateChannel,
   startActiveUpdate,
   type UpdateApplyState
 } from '@/store/updates'
@@ -204,13 +206,49 @@ describe('AboutSettings', (): void => {
     })
     expect($confirmRequest.get()).toBeNull()
 
-    // An older runtime cannot save a channel, and a packaged install owns its own.
+    // An older runtime no longer hides the selector: the installed app writes the
+    // channel directly in config.yaml. A packaged mechanism still owns its channel.
     $updateStatus.set({ ...source, channel: 'stable', channelSelectable: undefined })
     await waitFor((): void => {
-      expect(screen.queryByText(about.title)).toBeNull()
+      expect(screen.getByText(about.title)).toBeTruthy()
     })
     $updateStatus.set({ ...source, mechanism: 'electron-updater', channel: 'stable' })
     expect(screen.queryByText(about.title)).toBeNull()
+  })
+
+  it('always shows Stable / Dev on an installed Local savant-release app and switches the feed', async (): Promise<void> => {
+    const about = en.settings.about.channel
+    const installed = {
+      supported: true,
+      behind: 0,
+      mechanism: 'windows-handoff',
+      branch: 'savant-release',
+      channel: 'stable',
+      channelSelectable: true
+    } as const
+    vi.mocked(setUpdateChannel).mockImplementation(async channel => {
+      const next = { ...installed, channel }
+      $updateStatus.set(next)
+      return next
+    })
+    $updateStatus.set(installed)
+    render(
+      <I18nProvider configClient={null} initialLocale="en">
+        <AboutSettings />
+      </I18nProvider>
+    )
+    expect(screen.getByText(about.title)).toBeTruthy()
+    expect(screen.getByRole('button', { name: about.stable }).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: about.main }))
+    await waitFor((): void => {
+      expect(setUpdateChannel).toHaveBeenCalledWith('main')
+    })
+    // The store immediately paints the Dev choice, which selects updates/dev/latest.json.
+    await waitFor((): void => {
+      expect($updateStatus.get()?.channel).toBe('main')
+      expect(sourceUpdateChannel($updateStatus.get())).toBe('main')
+    })
   })
 
   it('a commit client refuses updates without hiding an unrelated backend update', (): void => {

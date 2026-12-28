@@ -146,6 +146,9 @@ import { savantUpdateAvailability } from './updater/savant-feed'
 import {
   cancelBootstrapForUpdate,
   createUpdatePromptGate,
+  isNewerVersion,
+  mayCheckForUpdate,
+  mayShowUpdateOffer,
   probePreBootstrapUpdate
 } from './update-prompt-gate'
 import { openUpdateProgressWindow, type UpdateProgressWindow } from './savant-update-window'
@@ -717,7 +720,7 @@ import { type CheckoutStrategy, createCheckoutStrategy } from './updater/checkou
 import { readSourceUpdate, sourceChannelName, type SourceUpdate } from './updater/checkout-source'
 import { createElectronUpdaterStrategy, type ElectronUpdaterClientDeps } from './updater/electron-updater-client'
 import { ExternalStrategy } from './updater/external'
-import { readSavedUpdateChannel, readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './updater/feed-config'
+import { readSavedUpdateChannel, readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl, updateFeedForChannel, writeSavedUpdateChannel } from './updater/feed-config'
 import { UpdateOperation } from './updater/operation'
 import { createDesktopPrestageController, registerPrestageIpc } from './updater/prestage-controller'
 import {
@@ -2164,6 +2167,26 @@ let bootstrapAbortController: AbortController | null = null
 // the updater's 20s timer drops its modal over an in-flight install.ps1 (see
 // update-prompt-gate.ts for the rules and their unit tests).
 const updatePromptGate = createUpdatePromptGate()
+// In-flight feed requests; bootstrap/reconcile aborts them so a late answer
+// cannot show a dialog or renderer offer over the setup screen.
+const updateCheckAbortControllers = new Set<AbortController>()
+function abortInFlightUpdateChecks(): void {
+  for (const controller of updateCheckAbortControllers) {
+    try {
+      controller.abort()
+    } catch {
+      void 0
+    }
+  }
+}
+function isUpdateUiBlocked(): boolean {
+  return (
+    updatePromptGate.isUpdateUiBlocked() ||
+    updateInFlight ||
+    isQuittingForHandoff ||
+    isInstallInProgress(HERMES_HOME)
+  )
+}
 // Settles when the in-flight bootstrap exits; the updater awaits it before
 // spawning an installer so no install.ps1/git/uv tree survives under the swap.
 let bootstrapSettlePromise: Promise<void> | null = null
@@ -5187,12 +5210,12 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
       // modal that used to land ON TOP of the running Repository step). The
       // probe is bounded (3.5s) and silent offline — no feed, no dialog, the
       //9-step install simply proceeds.
-      if (updatePromptGate.shouldPrompt()) {
+      if (updatePromptGate.shouldOfferPreBootstrap()) {
         const preOffer = await probePreBootstrapUpdate({
           feedUrl: savantUpdateFeedUrl(),
           current: app.getVersion()
         })
-        if (preOffer && updatePromptGate.shouldPrompt()) {
+        if (preOffer && updatePromptGate.shouldOfferPreBootstrap()) {
           updatePromptGate.notePromptShown()
           const choice = await dialog.showMessageBox({
             type: 'info',
@@ -5225,6 +5248,8 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
         }
       }
       runtimeReconcilePending = true
+      updatePromptGate.beginSetup()
+      abortInFlightUpdateChecks()
       updateBootProgress({
         error: null,
         message: 'Обновление ядра Savant…',
@@ -5453,6 +5478,7 @@ async function ensureRuntime(
     // From here the9-step setup owns the screen: the update gate closes until
     // the settle promise below resolves, and the updater's cancel path awaits
     // the same promise before spawning an installer.
+    abortInFlightUpdateChecks()
     updatePromptGate.beginBootstrap()
     bootstrapSettlePromise = new Promise<void>(resolve => {
       bootstrapSettleResolve = resolve
@@ -5569,6 +5595,7 @@ async function ensureRuntime(
       // bootstrap settled (success, failure or cancel) either way, and leaving
       // the gate closed here would silence update offers for the whole session.
       updatePromptGate.endBootstrap()
+      updatePromptGate.endSetup()
       bootstrapSettleResolve?.()
       bootstrapSettleResolve = null
       bootstrapSettlePromise = null
@@ -11730,6 +11757,9 @@ async function startSavant(requestedProfile?: string, inheritsPrimary = false) {
     throw new Error('Savant Desktop is already running in another window.')
   }
 
+  // Gate the whole startup: background update checks stay silent until the
+  // local backend reaches backend.ready (or until setup/reconcile finishes).
+  updatePromptGate.setBackendReady(false)
   await reapOrphanedBackendsOnce()
   localBackendLifecycle.assertCanStart()
 
@@ -11928,6 +11958,8 @@ async function startSavant(requestedProfile?: string, inheritsPrimary = false) {
     backendStartFailure = null
     getFirstRunSetupGate().markLocalGatewayReady()
     rememberLog('[backend] Savant gateway is ready')
+    updatePromptGate.endSetup()
+    updatePromptGate.setBackendReady(true)
     updateBootProgress({ phase: 'backend.ready', message: 'Savant gateway is ready', progress: 94, running: true, error: null })
     bootstrapRepairAttempt = 0
 
@@ -17129,6 +17161,7 @@ async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<Updat
   // with the version it was offering. The feed is the only thing allowed to
   // name a failure here; the probe's error/message are dropped on purpose.
   const { error: _probeError, message: _probeMessage, ...probe } = base
+  const channel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'), currentUpdateInstallId())
 
   return {
     ...probe,
@@ -17137,7 +17170,9 @@ async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<Updat
     sourceVersion: info.version ?? base.sourceVersion,
     behind: info.available ? (base.behind ?? null) : 0,
     targetSha: null,
-    rollback: info.rollback === true
+    rollback: info.rollback === true,
+    channel,
+    channelSelectable: true
   }
 }
 
@@ -17168,8 +17203,22 @@ ipcMain.handle('hermes:updates:apply', async (_event, payload) =>
 
 ipcMain.handle('hermes:updates:channel:set', async (_event, name: unknown): Promise<UpdaterStatusWire> => {
   assertSourceUpdateChannel(INSTALL_STAMP)
+  const channel = sourceChannelName(name)
 
-  const status = await resolveCheckoutUpdateStrategy().check({ force: true, setChannel: sourceChannelName(name) })
+  // Savant packaged builds (updateMechanism: self) choose their own feed:
+  // persist the channel directly, even when the runtime probe is unavailable.
+  if (IS_PACKAGED && INSTALL_STAMP?.updateMechanism === 'self') {
+    writeSavedUpdateChannel(
+      path.join(HERMES_HOME, 'config.yaml'),
+      currentUpdateInstallId(),
+      channel,
+      resolveUpdateRoot()
+    )
+    const status = await checkUpdates({ force: true })
+    return reconcileFeedAvailability(status)
+  }
+
+  const status = await resolveCheckoutUpdateStrategy().check({ force: true, setChannel: channel })
 
   // The About selector shows the same status the periodic check reports: for a
   // packaged self build that is the feed, so a channel switch to stable offers
@@ -18554,12 +18603,18 @@ const SAVANT_FEED_TIMEOUTS_MS = [15_000, 30_000, 45_000]
 const SAVANT_UPDATE_FEED_GITHUB =
   'https://github.com/Vanagandr111/savant-agent/releases/latest/download/latest.json'
 
+function currentUpdateInstallId(): string {
+  return installIdForRoot(resolveUpdateRoot(), canonicalizeInstallPath)
+}
+
 /** The descriptors this install checks, primary first, then the mirror. */
 function savantUpdateFeedMirrors(): string[] {
   if (process.env.SAVANT_UPDATE_FEED) return [process.env.SAVANT_UPDATE_FEED]
 
-  const channel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
-  if (channel === 'main') return [SAVANT_UPDATE_FEED_DEV]
+  const channel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'), currentUpdateInstallId())
+  if (channel === 'main') {
+    return [updateFeedForChannel(channel, SAVANT_UPDATE_FEED_STABLE, SAVANT_UPDATE_FEED_DEV)]
+  }
 
   return [SAVANT_UPDATE_FEED_STABLE, SAVANT_UPDATE_FEED_GITHUB]
 }
@@ -18577,18 +18632,21 @@ type FeedFetch =
  * error, and the code names the cause (`feed-timeout`, `feed-http-<n>`,
  * `feed-parse`) so the UI can say which one failed.
  */
-async function fetchSavantUpdateFeed(): Promise<FeedFetch> {
+async function fetchSavantUpdateFeed(signal?: AbortSignal): Promise<FeedFetch> {
   const mirrors = savantUpdateFeedMirrors()
   let lastError = 'feed-http'
 
   for (let index = 0; index < SAVANT_FEED_TIMEOUTS_MS.length; index += 1) {
+    if (signal?.aborted) return { ok: false, error: 'update-blocked' }
     const url = mirrors[index % mirrors.length]
     const timeoutMs = SAVANT_FEED_TIMEOUTS_MS[index]
 
     try {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs)
+      const attemptSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal
       const response = await fetch(url, {
         headers: { 'cache-control': 'no-cache' },
-        signal: AbortSignal.timeout(timeoutMs)
+        signal: attemptSignal
       })
 
       if (!response.ok) {
@@ -18643,6 +18701,8 @@ type SavantUpdateInfo = {
    * full installer is the only thing that can change the shell.
    */
   plan?: UpdatePlan
+  /** Why the check did or did not offer a version. */
+  reason?: string
 }
 
 /** A dev build carries the Dev suffix rule: the dev branch or the dev release channel. */
@@ -18652,15 +18712,20 @@ function isDevBuild(): boolean {
 
 async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<SavantUpdateInfo> {
   const current = app.getVersion()
-  // Zero-self-update: while an install owns the home, no path may even ask the
-  // feed. This one check guards all three callers (the 20s startup timer,
-  // `savant:update-check`, `hermes:updates:check`) — they all funnel here.
-  if (isInstallInProgress(HERMES_HOME)) {
-    rememberLog('[savant] update check suppressed: installInProgress lock is held')
+  // Zero-self-update: while an install/setup/reconcile/boot owns the screen,
+  // no path may even ask the feed. A manual check after backend.ready is fine.
+  if (isInstallInProgress(HERMES_HOME) || !mayCheckForUpdate(updatePromptGate) || isUpdateUiBlocked()) {
+    rememberLog('[savant] update check suppressed: setup/update gate is closed')
     return { available: false, current, error: 'install-in-progress' }
   }
+  const controller = new AbortController()
+  updateCheckAbortControllers.add(controller)
   try {
-    const fetched = await fetchSavantUpdateFeed()
+    const fetched = await fetchSavantUpdateFeed(controller.signal)
+    if (controller.signal.aborted || isUpdateUiBlocked()) {
+      rememberLog('[savant] update check result dropped: gate closed during fetch')
+      return { available: false, current, error: 'install-in-progress' }
+    }
     if (!fetched.ok) {
       // A dev-feed failure must be nameable: the user opted into dev builds, and a silent
       // available:false would stop every update with nothing in the log to explain it.
@@ -18677,10 +18742,6 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
     // that link by hand. `detectRendererSkew` fails quiet, so a dev run or a
     // non-git build simply reports no skew and the version compare decides.
     const skewed = (await detectRendererSkew()).outOfSync
-    // Switching a dev build to the stable channel: the stable feed's release is
-    // older than the running build, and that is the point of the switch.
-    const savedChannel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'))
-    const rollback = savedChannel !== 'main' && isDevBuild()
     // `target` is the version install-state says we are installing: a feed that
     // merely matches it is not news, it is the thing already in flight.
     const state = readInstallState(HERMES_HOME)
@@ -18689,18 +18750,18 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
       current,
       skewed,
       target: state.version ?? undefined,
-      manual: opts.manual === true,
-      rollback
+      manual: opts.manual === true
     })
 
     // Split-aware: with shellVersion/payloadVersion the client knows whether it
     // needs the 135 MB installer or only the parts that changed, and a feed
     // whose parts are all already applied is not an offer at all -- otherwise
     // the same release would be offered forever, since a payload-only update
-    // never changes the version the executable reports.
-    const plan = planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes })
-    const hasWork = plan.mode === 'shell' || plan.fetch.length > 0
-    const available = verdict.available && hasWork
+    // never changes the version the executable reports. planUpdate enforces
+    // the same strictly-newer invariant at its top.
+    const plan = planUpdate({ feed, shellVersion: currentShellVersion(), applied: state.hashes, currentVersion: current })
+    const hasWork = plan.mode === 'shell' || (plan.mode === 'payload' && plan.fetch.length > 0)
+    const available = verdict.available && hasWork && isNewerVersion(feed.version, current)
 
     // A feed older than the install is never offered; say so in the log so a
     // "why is there no update" report shows the cause instead of silence.
@@ -18708,8 +18769,8 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
       rememberLog(`[savant] feed ${feed.version} behind current ${current}; not offering`)
     }
 
-    if (verdict.reason === 'rollback') {
-      rememberLog(`[savant] rollback offered: dev build ${current} -> stable release ${feed.version}`)
+    if (verdict.reason === 'up-to-date') {
+      rememberLog(`[savant] feed ${feed.version} already matches current ${current}; not offering`)
     }
 
     if (verdict.available && !hasWork) {
@@ -18722,12 +18783,15 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
       version: feed.version,
       url: feed.url,
       notes: feed.notes,
-      rollback: verdict.reason === 'rollback',
+      rollback: false,
+      reason: verdict.reason,
       ...(feed.shell?.sha256 ? { shellSha256: feed.shell.sha256 } : {}),
       plan
     }
   } catch (error) {
     return { available: false, current, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    updateCheckAbortControllers.delete(controller)
   }
 }
 
@@ -18830,7 +18894,9 @@ function GITHUB_MIRRORS_FOR(url: string, version: string): string[] {
 
 async function savantPromptUpdate(): Promise<void> {
   if (!app.isPackaged) return
+  if (!mayCheckForUpdate(updatePromptGate) || isUpdateUiBlocked()) return
   const info = await savantCheckUpdate()
+  if (!mayShowUpdateOffer(updatePromptGate, info, app.getVersion())) return
   if (!info.available || !info.url) return
   const { response } = await dialog.showMessageBox({
     type: 'info',
@@ -19296,7 +19362,12 @@ async function installUpdateAndQuit(info: {
 }): Promise<void> {
   const version = info.version || 'update'
   if (!info.url) throw new Error('no url')
+  if (!isNewerVersion(version, app.getVersion())) {
+    rememberLog(`[savant] install refused: ${version} is not newer than ${app.getVersion()}`)
+    throw new Error(`refusing to install ${version}: not newer than ${app.getVersion()}`)
+  }
   const progress = openUpdateProgressWindow()
+  updatePromptGate.beginInstall()
   let handedOff = false
   try {
     // The split path first: when the feed says this build's shell is still
@@ -19330,35 +19401,36 @@ async function installUpdateAndQuit(info: {
       app.quit()
     }, 500)
   } finally {
-    if (!handedOff) progress.close()
+    if (!handedOff) {
+      progress.close()
+      updatePromptGate.endInstall()
+    }
   }
 }
 
 async function savantAutoUpdate(): Promise<void> {
   if (!app.isPackaged) return
-  // Zero-self-update: the install lock wins over everything below, including
-  // the dialog. A refused check must not even reach the feed.
-  if (isInstallInProgress(HERMES_HOME)) {
-    rememberLog('[savant] update offer skipped: installInProgress lock is held')
+  // Single global gate: setup, bootstrap, reconcile, install, lock and
+  // pre-backend.ready all suppress the background offer before any fetch.
+  if (isInstallInProgress(HERMES_HOME) || !mayCheckForUpdate(updatePromptGate) || isUpdateUiBlocked()) {
+    rememberLog('[savant] update offer skipped: setup/update gate is closed')
     return
   }
-  // The9-step setup owns the screen: never drop an update modal on top of it.
-  // The gate re-checks after every await, so a check that started while idle
-  // but resolves after the bootstrap began is dropped too.
-  if (!updatePromptGate.shouldPrompt()) {
-    rememberLog('[savant] update offer skipped: bootstrap owns the screen')
-    return
-  }
+  // The gate is re-checked after the await, so a check that started while idle
+  // but resolves after a bootstrap/reconcile began is dropped too.
   rememberStampMismatch()
   const info = await savantCheckUpdate()
-  if (!info.available || !info.url || !info.version) return
-  if (!updatePromptGate.shouldPrompt()) {
-    rememberLog('[savant] update offer dropped: bootstrap started during the check')
+  if (!mayShowUpdateOffer(updatePromptGate, info, app.getVersion())) {
+    if (info.available) {
+      rememberLog('[savant] update offer dropped: gate closed or version not newer')
+    }
     return
   }
+  if (!info.url || !info.version) return
   updatePromptGate.notePromptShown()
   // An update this app already handed off must not be offered a second time.
   if (await readLiveUpdateMarker(HERMES_HOME)) return
+  if (isUpdateUiBlocked()) return
 
   const { response } = await dialog.showMessageBox({
     type: 'info',
@@ -19395,11 +19467,14 @@ async function savantAutoUpdate(): Promise<void> {
   // reconcile may have started a bootstrap. Abort it and WAIT for the real
   // settle before any installer touches the files — a live install.ps1/git/uv
   // tree would otherwise keep locks on the runtime the swap needs.
-  const cancelled = await cancelBootstrapForUpdate({
-    abort: () => bootstrapAbortController?.abort(),
-    settle: bootstrapSettlePromise,
-    log: rememberLog
-  })
+  let cancelled = true
+  if (updatePromptGate.isBootstrapActive()) {
+    cancelled = await cancelBootstrapForUpdate({
+      abort: () => bootstrapAbortController?.abort(),
+      settle: bootstrapSettlePromise,
+      log: rememberLog
+    })
+  }
   if (!cancelled) return
 
   try {

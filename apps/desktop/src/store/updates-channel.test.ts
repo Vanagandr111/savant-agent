@@ -24,10 +24,11 @@ describe('sourceUpdateChannel', () => {
     expect(sourceUpdateChannel(status({ channel: 'pm-preview' }))).toBeNull()
     expect(sourceUpdateChannel(status({ supported: false, channel: 'stable' }))).toBeNull()
     expect(sourceUpdateChannel(null)).toBeNull()
-    // A runtime older than --set-channel answers checks but cannot save a channel.
-    expect(sourceUpdateChannel(status({ channel: 'stable', channelSelectable: undefined }))).toBeNull()
-    // A custom branch is neither stable releases nor every commit on main.
-    expect(sourceUpdateChannel(status({ branch: 'feature/gui' }))).toBeNull()
+    // The installed app keeps the selector even when an old probe omits channelSelectable.
+    expect(sourceUpdateChannel(status({ channel: 'stable', channelSelectable: undefined }))).toBe('stable')
+    // A custom branch still has the selector: stable is the safe default.
+    expect(sourceUpdateChannel(status({ branch: 'savant-release' }))).toBe('stable')
+    expect(sourceUpdateChannel(status({ channel: 'main', branch: 'savant-release' }))).toBe('main')
   })
 })
 

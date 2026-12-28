@@ -24,11 +24,26 @@
 import { compareVersions } from './updater/savant-feed'
 
 export type UpdatePromptGate = {
+  /** A first-run setup / reconcile flow owns the screen. */
+  beginSetup(): void
+  endSetup(): void
   /** A bootstrap started (install.ps1 spawn is imminent). */
   beginBootstrap(): void
   /** The bootstrap settled (success, failure or cancel) — prompt allowed again. */
   endBootstrap(): void
+  /** Downloading / applying an update or holding the install lock. */
+  beginInstall(): void
+  endInstall(): void
+  /** The local backend reached backend.ready. Auto checks stay silent before this. */
+  setBackendReady(ready: boolean): void
+  isSetupActive(): boolean
   isBootstrapActive(): boolean
+  isInstallActive(): boolean
+  isBackendReady(): boolean
+  /** Single source of truth: true while any setup/reconcile/install/boot gate is active. */
+  isUpdateUiBlocked(): boolean
+  /** Pre-bootstrap offer is deliberate, not an automatic check: allowed before setup starts. */
+  shouldOfferPreBootstrap(): boolean
   /** The one question this session may still ask. */
   shouldPrompt(): boolean
   /** The dialog is on screen (or was refused) — closes the gate for the session. */
@@ -37,21 +52,55 @@ export type UpdatePromptGate = {
 }
 
 export function createUpdatePromptGate(): UpdatePromptGate {
+  let setupActive = false
   let bootstrapActive = false
+  let installActive = false
+  let backendReady = false
   let promptShown = false
 
+  const isUpdateUiBlocked = (): boolean =>
+    setupActive || bootstrapActive || installActive || !backendReady
+
   return {
+    beginSetup() {
+      setupActive = true
+    },
+    endSetup() {
+      setupActive = false
+    },
     beginBootstrap() {
       bootstrapActive = true
     },
     endBootstrap() {
       bootstrapActive = false
     },
+    beginInstall() {
+      installActive = true
+    },
+    endInstall() {
+      installActive = false
+    },
+    setBackendReady(ready) {
+      backendReady = ready
+    },
+    isSetupActive() {
+      return setupActive
+    },
     isBootstrapActive() {
       return bootstrapActive
     },
+    isInstallActive() {
+      return installActive
+    },
+    isBackendReady() {
+      return backendReady
+    },
+    isUpdateUiBlocked,
+    shouldOfferPreBootstrap() {
+      return !promptShown && !setupActive && !bootstrapActive && !installActive
+    },
     shouldPrompt() {
-      return !bootstrapActive && !promptShown
+      return !isUpdateUiBlocked() && !promptShown
     },
     notePromptShown() {
       promptShown = true
@@ -60,6 +109,27 @@ export function createUpdatePromptGate(): UpdatePromptGate {
       return promptShown
     }
   }
+}
+
+/** Absolute invariant: only a STRICTLY newer feed version is ever offered. */
+export function isNewerVersion(feedVersion: string, currentVersion: string): boolean {
+  return compareVersions(feedVersion, currentVersion) > 0
+}
+
+/** May an automatic update check even start? */
+export function mayCheckForUpdate(gate: UpdatePromptGate): boolean {
+  return !gate.isUpdateUiBlocked()
+}
+
+/** May a finished check raise a dialog / renderer offer? */
+export function mayShowUpdateOffer(
+  gate: UpdatePromptGate,
+  info: { available: boolean; version?: string },
+  currentVersion?: string
+): boolean {
+  if (!gate.shouldPrompt() || !info.available || !info.version) return false
+  if (currentVersion && !isNewerVersion(info.version, currentVersion)) return false
+  return true
 }
 
 /** Structural shape of a feed response — keeps this module DOM-free for tests. */
@@ -98,9 +168,8 @@ export async function probePreBootstrapUpdate(opts: {
     if (!response.ok) return null
     const feed = (await response.json()) as { version?: string; url?: string; notes?: string }
     if (!feed.version || !feed.url) return null
-    // Equal or older feed → nothing to offer before the bootstrap; the normal
-    // startup check (skew/rollback aware) still runs later as before.
-    if (compareVersions(feed.version, current) <= 0) return null
+    // Equal or older feed → nothing to offer before the bootstrap.
+    if (!isNewerVersion(feed.version, current)) return null
     return { version: feed.version, url: feed.url, notes: feed.notes }
   } catch {
     // Offline / timeout / bad JSON: silent by design — the install continues.

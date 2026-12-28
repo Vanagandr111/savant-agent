@@ -87,20 +87,18 @@ describe('savantUpdateAvailability — remote > max(installed, target)', () => {
     ).toEqual({ available: true, reason: 'newer' })
   })
 
-  test('skew-reinstall is opt-in: only a manual request may set it', () => {
-    expect(
-      savantUpdateAvailability({ feedVersion: '1.0.66', current: '1.0.66', skewed: true, manual: true })
-    ).toEqual({ available: true, reason: 'skew-reinstall' })
-    expect(
-      savantUpdateAvailability({ feedVersion: '1.0.66', current: '1.0.66', skewed: true, manual: false })
-    ).toEqual({ available: false, reason: 'up-to-date' })
+  test('skew or manual never offers the same version for reinstall', () => {
+    for (const manual of [true, false]) {
+      expect(
+        savantUpdateAvailability({ feedVersion: '1.0.66', current: '1.0.66', skewed: true, manual })
+      ).toEqual({ available: false, reason: 'up-to-date' })
+    }
   })
 
-  test('an explicit channel switch keeps offering a rollback', () => {
+  test('even a rollback request never offers an older or equal version', () => {
     expect(
       savantUpdateAvailability({ feedVersion: '1.0.65', current: '1.0.67', skewed: false, rollback: true })
-    ).toEqual({ available: true, reason: 'rollback' })
-    // Without the explicit switch an older feed is never offered.
+    ).toEqual({ available: false, reason: 'feed-behind' })
     expect(savantUpdateAvailability({ feedVersion: '1.0.65', current: '1.0.67', skewed: false })).toEqual({
       available: false,
       reason: 'feed-behind'

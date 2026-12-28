@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 
-import { load } from 'js-yaml'
+import { dump, load } from 'js-yaml'
 
 import { channelPublicBase } from './channel-protocol'
 
@@ -61,7 +62,7 @@ export function readUpdatesFeedBaseFromConfig(configPath: string): string {
  * Absent, unreadable or malformed config resolves to 'stable' — the default must never be the
  * channel that hands a user an untested build.
  */
-export function readSavedUpdateChannel(configPath: string): 'stable' | 'main' {
+export function readSavedUpdateChannel(configPath: string, installId?: string): 'stable' | 'main' {
   try {
     const config: unknown = load(readFileSync(configPath, 'utf8'))
 
@@ -81,7 +82,12 @@ export function readSavedUpdateChannel(configPath: string): 'stable' | 'main' {
       return 'stable'
     }
 
-    for (const entry of Object.values(installs as Record<string, unknown>)) {
+    const entries = Object.entries(installs as Record<string, unknown>)
+    const selected = installId
+      ? entries.filter(([id]) => id === installId)
+      : entries
+
+    for (const [, entry] of selected) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
       if ((entry as { channel?: unknown }).channel === 'main') return 'main'
     }
@@ -90,4 +96,55 @@ export function readSavedUpdateChannel(configPath: string): 'stable' | 'main' {
   } catch {
     return 'stable'
   }
+}
+
+/** Pick the feed URL for the saved channel (single wiring point for tests). */
+export function updateFeedForChannel(
+  channel: 'stable' | 'main',
+  stableUrl: string,
+  devUrl: string
+): string {
+  return channel === 'main' ? devUrl : stableUrl
+}
+
+/** Persist one install's channel in config.yaml (the About selector's save path). */
+export function writeSavedUpdateChannel(
+  configPath: string,
+  installId: string,
+  channel: 'stable' | 'main',
+  installRoot?: string
+): void {
+  let config: Record<string, unknown> = {}
+
+  try {
+    const parsed: unknown = load(readFileSync(configPath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      config = parsed as Record<string, unknown>
+    }
+  } catch {
+    config = {}
+  }
+
+  const update = config.update && typeof config.update === 'object' && !Array.isArray(config.update)
+    ? (config.update as Record<string, unknown>)
+    : {}
+  const installs = update.installs && typeof update.installs === 'object' && !Array.isArray(update.installs)
+    ? (update.installs as Record<string, unknown>)
+    : {}
+  const previous = installs[installId] && typeof installs[installId] === 'object' && !Array.isArray(installs[installId])
+    ? (installs[installId] as Record<string, unknown>)
+    : {}
+
+  installs[installId] = {
+    ...previous,
+    ...(installRoot ? { path: installRoot } : {}),
+    channel
+  }
+  update.installs = installs
+  config.update = update
+
+  mkdirSync(path.dirname(configPath), { recursive: true })
+  const temp = `${configPath}.tmp-${process.pid}`
+  writeFileSync(temp, dump(config, { lineWidth: -1 }), 'utf8')
+  renameSync(temp, configPath)
 }

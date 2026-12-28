@@ -22,6 +22,8 @@
  */
 
 /** A named artifact the manifest points at. */
+import { compareVersions } from './updater/savant-feed'
+
 export interface ArtifactRef {
   url: string
   sha256: string
@@ -64,6 +66,8 @@ export const PAYLOAD_HASH_KEYS: Record<PayloadPart, string> = {
 }
 
 export type UpdatePlan =
+  /** Feed is not newer than the running app: no update may be planned or shown. */
+  | { mode: 'none'; reason: 'up-to-date' | 'feed-behind'; feedVersion: string }
   /** Shell is stale: only the full installer can replace it. */
   | { mode: 'shell'; reason: 'no-split-in-feed' | 'shell-changed'; feedVersion: string; url: string; sha256?: string }
   /** Shell is current: fetch the payload parts that are not already applied. */
@@ -145,9 +149,21 @@ export function planUpdate(opts: {
   feed: UpdateFeedManifest
   shellVersion: string
   applied?: Record<string, string>
+  /** Running app version. When given, equal/older feed never plans any work. */
+  currentVersion?: string
 }): UpdatePlan {
-  const { feed, shellVersion } = opts
+  const { feed, shellVersion, currentVersion } = opts
   const applied = opts.applied ?? {}
+
+  // Absolute invariant at the top level: no repair/reinstall of the current
+  // version is an "update", and an older feed is never a downgrade. Bootstrap
+  // and reconcile own missing runtimes; they must not turn into download prompts.
+  if (currentVersion !== undefined) {
+    const cmp = compareVersions(feed.version, currentVersion)
+    if (cmp <= 0) {
+      return { mode: 'none', reason: cmp === 0 ? 'up-to-date' : 'feed-behind', feedVersion: feed.version }
+    }
+  }
 
   // No split in the feed (a 1.0.64-1.0.66 era document) or an unknown shell:
   // only the installer can change the shell, so that is what gets offered.

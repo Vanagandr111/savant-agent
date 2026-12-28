@@ -4,7 +4,13 @@ import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
 
-import { readSavedUpdateChannel, readUpdatesFeedBaseFromConfig, resolveFeedBaseUrl } from './feed-config'
+import {
+  readSavedUpdateChannel,
+  readUpdatesFeedBaseFromConfig,
+  resolveFeedBaseUrl,
+  updateFeedForChannel,
+  writeSavedUpdateChannel
+} from './feed-config'
 
 it('reads only the updates feed across equivalent YAML representations', (): void => {
   const home: string = mkdtempSync(join(tmpdir(), 'hermes-feed-config-'))
@@ -107,6 +113,27 @@ it('reads the About selector channel from update.installs, not from the sibling 
     // An absent config file is the fresh-install case: stable, never dev.
     rmSync(config, { force: true })
     expect(readSavedUpdateChannel(config)).toBe('stable')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('persists stable ↔ dev per install and selects the matching feed URL', (): void => {
+  const home: string = mkdtempSync(join(tmpdir(), 'hermes-feed-channel-'))
+  const config: string = join(home, 'config.yaml')
+  const stable = 'https://savant.subagent.bond/updates/latest.json'
+  const dev = 'https://savant.subagent.bond/updates/dev/latest.json'
+
+  try {
+    writeFileSync(config, 'model: keep-me\nupdate:\n  installs:\n    other:\n      channel: stable\n')
+    writeSavedUpdateChannel(config, 'install-a', 'main', 'C:\\home\\hermes-agent')
+    expect(readSavedUpdateChannel(config, 'install-a')).toBe('main')
+    expect(readSavedUpdateChannel(config, 'other')).toBe('stable')
+    expect(updateFeedForChannel(readSavedUpdateChannel(config, 'install-a'), stable, dev)).toBe(dev)
+
+    writeSavedUpdateChannel(config, 'install-a', 'stable', 'C:\\home\\hermes-agent')
+    expect(readSavedUpdateChannel(config, 'install-a')).toBe('stable')
+    expect(updateFeedForChannel(readSavedUpdateChannel(config, 'install-a'), stable, dev)).toBe(stable)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

@@ -887,15 +887,19 @@ export function sourceUpdateTrack(status: DesktopUpdateStatus | null): SourceUpd
 export function sourceUpdateChannel(status: DesktopUpdateStatus | null): SourceUpdateChannel | null {
   const source = status?.mechanism === 'posix-handoff' || status?.mechanism === 'windows-handoff'
 
-  if (!status?.supported || !source || !status.channelSelectable) {
+  if (!status?.supported || !source) {
     return null
   }
 
-  if (status.channel === 'stable') {
-    return 'stable'
+  // The installed desktop app (Local savant-release included) always shows the
+  // selector; a missing channelSelectable flag from an older probe must not hide it.
+  if (status.channel === 'main') {
+    return 'main'
   }
-
-  return status.channel === undefined && status.branch === 'main' ? 'main' : null
+  if (status.channel === 'stable' || status.channel === undefined) {
+    return status.channel === undefined && status.branch === 'main' ? 'main' : 'stable'
+  }
+  return null
 }
 
 /**
