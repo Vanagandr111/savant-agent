@@ -46,10 +46,13 @@ describe('stagePreconditionsHold — journal is not trusted blindly', () => {
     expect(stagePreconditionsHold('prerequisites', activeRoot, home)).toBe(true)
   })
 
-  test('python-deps needs PM generations, not just a passing journal', () => {
+  test('python-deps is never skipped from the journal, even with installs present', () => {
     expect(stagePreconditionsHold('python-deps', activeRoot, home)).toBe(false)
+    // A shared PM store from an older runtime root does not prove the current
+    // checkout has a synced workspace; PM install must run to re-sync it.
     fs.mkdirSync(path.join(home, 'installs'), { recursive: true })
-    expect(stagePreconditionsHold('python-deps', activeRoot, home)).toBe(true)
+    expect(stagePreconditionsHold('python-deps', activeRoot, home)).toBe(false)
+    expect(stagePreconditionsHold('venv', activeRoot, home)).toBe(false)
   })
 
   test('stages with no provable artifact are never skipped', () => {
