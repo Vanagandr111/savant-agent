@@ -186,12 +186,18 @@ def main() -> int:
     push = run(
         [
             "git", "-C", str(REPO), "push", "--no-verify", "origin",
-            "dev", "savant-release", "main", f"refs/tags/v{args.version}",
+            "dev", "savant-release", "main",
         ],
         capture_output=True,
     )
     if push.returncode != 0:
-        return fail(f"git push failed: {push.stderr.strip() or push.stdout.strip()}")
+        return fail(f"git push branches failed: {push.stderr.strip() or push.stdout.strip()}")
+    push_tag = run(
+        ["git", "-C", str(REPO), "push", "--no-verify", "--force", "origin", f"refs/tags/v{args.version}"],
+        capture_output=True,
+    )
+    if push_tag.returncode != 0:
+        return fail(f"git push tag failed: {push_tag.stderr.strip() or push_tag.stdout.strip()}")
     ls_remote = run(
         [
             "git", "-C", str(REPO), "ls-remote", "origin",
