@@ -1091,8 +1091,12 @@ function Test-StagePrecondition([string]$Name) {
                 return ($LASTEXITCODE -eq 0)
             } catch { return $false }
         }
-        'venv' { return (Test-BootstrapPythonPresent -and (Test-DependencyVenvPresent)) }
-        'python-deps' { return (Test-BootstrapPythonPresent -and (Test-DependencyVenvPresent)) }
+        # Never skip these on the journal alone: a shared PM store can outlive
+        # the checkout it was synced from (old `savant-agent` root), leaving
+        # the new runtime without importable repo modules. PM install is
+        # idempotent and re-syncs the workspace, so always run it.
+        'venv' { return $false }
+        'python-deps' { return $false }
         'config' {
             foreach ($d in @('cron', 'sessions', 'logs', 'pairing', 'hooks', 'image_cache', 'audio_cache', 'memories', 'skills')) {
                 if (-not (Test-Path -LiteralPath (Join-Path $HermesHome $d))) { return $false }
@@ -1103,12 +1107,8 @@ function Test-StagePrecondition([string]$Name) {
             return (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'cli-config.yaml.example')))
         }
         'products' {
-            # Publish-UserCommand is the last thing Stage-Products writes, and
-            # it only runs after the build succeeded.
-            $binDir = Join-Path $HermesHome 'bin'
-            foreach ($launcher in @('hermes.cmd', 'hermes.exe', 'hermes.ps1')) {
-                if (Test-Path -LiteralPath (Join-Path $binDir $launcher)) { return $true }
-            }
+            # Build outputs are version-specific; a launcher in the shared
+            # home can come from an older runtime root. Rebuild on bootstrap.
             return $false
         }
         'gateway' { return [bool](Test-GatewayServiceEnabled) }

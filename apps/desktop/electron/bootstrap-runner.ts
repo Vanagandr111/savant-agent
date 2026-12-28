@@ -278,13 +278,18 @@ function stagePreconditionsHold(stageName: string, activeRoot: string, hermesHom
       return hasExistingGitCheckout(activeRoot)
     case 'venv':
     case 'python-deps':
-      // PM owns the environment; its generations live under installs/<key>.
-      return exists(path.join(hermesHome, 'installs'))
+      // Never skip on the journal alone: `hermesHome/installs` can exist from
+      // an older runtime root (a previous `savant-agent` checkout) while the
+      // current checkout has no synced workspace, which leaves the gateway
+      // without importable repo modules (`No module named 'hermes_bootstrap'`).
+      // Both stages are idempotent; re-running PM re-syncs the workspace.
+      return false
     case 'config':
       return exists(path.join(hermesHome, 'logs')) || exists(path.join(hermesHome, 'config.yaml'))
     case 'products':
-      // The TUI/web/desktop products land in the checkout's ui-tui/ui-web.
-      return exists(path.join(activeRoot, 'ui-tui')) || exists(path.join(activeRoot, 'ui-web'))
+      // Build outputs are version-specific; a source dir (ui-tui is tracked)
+      // does not prove the current checkout was built. Rebuild on bootstrap.
+      return false
     case 'gateway':
     case 'setup':
     case 'complete':
