@@ -852,6 +852,19 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
                 agent.session_id, exc,
             )
 
+    try:
+        from atlas.session_flag import chat_settings_fingerprint
+        _chat_fp = chat_settings_fingerprint(
+            getattr(agent, "session_id", None),
+            hermes_home=getattr(agent, "hermes_home", None),
+        )
+    except Exception:
+        _chat_fp = None
+    if _chat_fp is not None and getattr(agent, "_chat_settings_prompt_fingerprint", None) is not None \
+            and agent._chat_settings_prompt_fingerprint != _chat_fp:
+        stored_prompt = None
+        agent._cached_system_prompt = None
+
     if stored_prompt and _stored_prompt_matches_runtime(agent, stored_prompt):
         # NULL/empty rows never reach this probe: they already rebuild below.
         if _bot_chat_prompt_stale(agent, stored_prompt):

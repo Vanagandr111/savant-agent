@@ -12,6 +12,7 @@ import type { SessionInfo } from '@/types/hermes'
 
 import { titlebarHeaderBaseClass, titlebarHeaderShadowClass, titlebarHeaderTitleClass } from '../shell/titlebar'
 
+import { ChatSettingsIndicator } from '@/app/right-sidebar/chat-settings'
 import { ProfileTag } from './profile-tag'
 import { SessionActionsMenu } from './sidebar/session-actions-menu'
 
@@ -118,6 +119,7 @@ export function ChatHeader({
         >
           <ChatHeaderIdentitySlot sessionId={identitySessionId} title={title} />
         </SessionActionsMenu>
+        <ChatSettingsIndicator />
       </div>
     </header>
   )

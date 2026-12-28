@@ -717,6 +717,15 @@ async def get_session_detail(session_id: str, profile: Optional[str] = None):
         # clients resolve them to whichever gateway happened to be active.
         session["profile"] = _serving_profile(profile)
         session["is_default_profile"] = session["profile"] == "default"
+        try:
+            from atlas.session_flag import get_custom_system_prompt, is_atlas_enabled
+            _db = _session_db_path_for_profile(profile)
+            _sid = str(session.get("id") or sid or "")
+            session["atlas_enabled"] = is_atlas_enabled(_sid, db_path=_db)
+            session["custom_system_prompt"] = get_custom_system_prompt(_sid, db_path=_db)
+        except Exception:
+            session["atlas_enabled"] = True
+            session["custom_system_prompt"] = ""
         # A cron run's liveness is scheduler ownership, not the 300s activity
         # window (#88443): a run inside a long tool call is still owned. A
         # unified-runtime run's local id names no job, so stamp its identity first.
@@ -1233,6 +1242,22 @@ async def rename_session_endpoint(session_id: str, body: SessionRename, request:
     from hermes_cli.web_server_sessions import _mutate_session_request
     payload = {key: getattr(body, key) for key in ('title', 'archived', 'hidden', 'pinned', 'unread')
                if getattr(body, key) is not None}
+    extra: dict = {}
+    if body.atlas_enabled is not None:
+        from atlas.session_flag import set_atlas_enabled
+        set_atlas_enabled(
+            session_id, bool(body.atlas_enabled),
+            db_path=_session_db_path_for_profile(body.profile),
+        )
+        extra['atlas_enabled'] = bool(body.atlas_enabled)
+    if body.custom_system_prompt is not None:
+        from atlas.session_flag import set_custom_system_prompt
+        extra['custom_system_prompt'] = set_custom_system_prompt(
+            session_id, body.custom_system_prompt,
+            db_path=_session_db_path_for_profile(body.profile),
+        )
+    if extra and not payload:
+        return {'ok': True, **extra}
     if 'project_membership' in body.model_fields_set:
         if body.project_membership is None:
             raise HTTPException(status_code=400, detail='invalid_params')

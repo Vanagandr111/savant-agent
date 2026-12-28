@@ -997,6 +997,23 @@ def _load_tools(agent, enabled_toolsets, disabled_toolsets):
     agent.tools = agent_tool_surface(agent, tool_schemas.get_tool_definitions(
         enabled_toolsets=enabled_toolsets, disabled_toolsets=disabled_toolsets, quiet_mode=agent.quiet_mode) or [])
     agent.valid_tool_names = {tool["function"]["name"] for tool in agent.tools} if agent.tools else set()
+    # Per-session Atlas switch: when off, no atlas_* tool is offered to the model.
+    try:
+        from atlas.session_flag import is_atlas_enabled
+        if not is_atlas_enabled(
+            getattr(agent, "session_id", None),
+            hermes_home=getattr(agent, "hermes_home", None),
+        ):
+            from atlas.session_flag import filter_atlas_tools
+            agent.tools = filter_atlas_tools(
+                agent.tools or [], getattr(agent, "session_id", None),
+                hermes_home=getattr(agent, "hermes_home", None),
+            )
+            agent.valid_tool_names = {
+                name for name in agent.valid_tool_names if not str(name).startswith("atlas_")
+            }
+    except Exception:
+        logger.debug("atlas tool filter failed", exc_info=True)
     # Kanban guidance is session-static for the dispatcher-owned worker only. Profiles may
     # expose kanban_show interactively, and children/cron runs inherit the env var, without
     # owning a task.

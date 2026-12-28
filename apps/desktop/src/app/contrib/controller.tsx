@@ -88,6 +88,7 @@ import {
   sidebarSide
 } from '@/store/layout'
 import { $overviewOpen, closeOverviewPane, openOverviewPane, OVERVIEW_PANE_ID } from '@/store/overview-pane'
+import { $chatSettingsOpen, CHAT_SETTINGS_PANE_ID, closeChatSettings, openChatSettings } from '@/store/chat-settings-pane'
 import { $portalStatusBarOpen, setPortalStatusBarOpen } from '@/store/portal-status-bar'
 import { $profiles } from '@/store/profile'
 import { $profileRailVisible } from '@/store/profile-rail-prefs'
@@ -146,7 +147,7 @@ import { bindBotsPaneToShell } from './bots-pane-shell'
 import { DeveloperRail } from './developer-rail'
 import { BASIC_TREE, DEFAULT_TREE, registerLayoutPresets } from './layout-presets'
 import { bindLayoutSides } from './layout-sides'
-import { FilesPane, LogsPane, ReviewPaneContent } from './panes'
+import { ChatSettingsPaneContent, FilesPane, LogsPane, ReviewPaneContent } from './panes'
 import { PluginPreviewConsentDialog } from './plugin-preview-consent-dialog'
 import { LayoutTreeCover } from './route-cover'
 import { ContribWiring, WiredPane } from './wiring'
@@ -275,6 +276,7 @@ const renderOverviewPane = () => idle(<OverviewPane />)
 const renderTerminalPane = () => <WiredPane part="terminal" />
 const renderFilesPane = () => idle(<FilesPane />)
 const renderReviewPane = () => idle(<ReviewPaneContent />)
+const renderChatSettingsPane = () => idle(<ChatSettingsPaneContent />)
 
 const toolPanes = (portal: boolean) => [
   {
@@ -353,6 +355,22 @@ const toolPanes = (portal: boolean) => [
       tabTitleText: () => translateNow('sidebar.review')
     },
     render: renderReviewPane
+  },
+  {
+    id: CHAT_SETTINGS_PANE_ID,
+    area: 'panes',
+    title: translateNow('sidebar.chatSettings'),
+    data: {
+      placement: 'right',
+      collapsible: true,
+      ...(portal
+        ? developerToolSizing(FILE_BROWSER_MIN_WIDTH)
+        : { width: FILE_BROWSER_DEFAULT_WIDTH, minWidth: FILE_BROWSER_MIN_WIDTH, maxWidth: FILE_BROWSER_MAX_WIDTH }),
+      tabLead: portal ? () => <Codicon name="settings-gear" size="0.8125rem" /> : undefined,
+      tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.chatSettings} />,
+      tabTitleText: () => translateNow('sidebar.chatSettings')
+    },
+    render: renderChatSettingsPane
   }
 ]
 registry.registerMany(toolPanes($portalShell.get()))
@@ -690,6 +708,12 @@ bindPaneVisibility(
   computed([$reviewOpen, $hasWorkspace], (open, workspace) => open && workspace),
   closeReview,
   () => openReview($reviewScopeCwd.get(), $reviewScopeTarget.get())
+)
+bindPaneVisibility(
+  CHAT_SETTINGS_PANE_ID,
+  $chatSettingsOpen,
+  closeChatSettings,
+  openChatSettings
 )
 // Overview is the pinned default view of the consolidated right side panel in Portal (hidden in classic).
 bindPaneVisibility(

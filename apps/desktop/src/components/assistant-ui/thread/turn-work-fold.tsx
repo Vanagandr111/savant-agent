@@ -4,6 +4,7 @@ import { createContext, type ReactNode, use } from 'react'
 import { ranOnUserDevice, UserDeviceMark } from '@/components/assistant-ui/tool/user-device-badge'
 import { SCAFFOLD_LABEL_CLASS, ScaffoldRow } from '@/components/chat/scaffold-row'
 import { useI18n } from '@/i18n'
+import { atlasSummaryLabel, isAtlasTool, type AtlasToolSummary } from '@/lib/atlas-tools'
 import { isSilentTool, isVisibleWhenWorkFolded } from '@/lib/tool-render-class'
 
 import { contentHasVisibleText } from './content'
@@ -34,6 +35,8 @@ export interface TurnWorkRow {
   tools: number
   /** A call acted on the user's computer: the folded line says so, like the row it hides. */
   userDevice: boolean
+  /** Calls to the Knowledge Atlas in this row. */
+  atlas?: AtlasToolSummary
   /** Unix seconds: earliest part start, latest part end, and the measured turn length. */
   startedAt?: number
   completedAt?: number
@@ -51,6 +54,7 @@ export interface TurnWorkFold {
   answerTextIndexes?: Readonly<Record<string, readonly number[]>>
   durationS?: number
   userDevice: boolean
+  atlas?: AtlasToolSummary
 }
 
 /**
@@ -91,6 +95,10 @@ export function turnWorkFold(rows: readonly TurnWorkRow[], promptAt?: number): n
     durationS = completedAt - startedAt
   }
 
+  const atlasTotals = rows.reduce<AtlasToolSummary>((acc, row) => {
+    if (!row.atlas) return acc
+    return { reads: acc.reads + row.atlas.reads, writes: acc.writes + row.atlas.writes, searches: acc.searches + row.atlas.searches, total: acc.total + row.atlas.total }
+  }, { reads: 0, writes: 0, searches: 0, total: 0 })
   const totalTools = rows.reduce((total, row) => total + row.tools, 0)
   const boundaryRow = rows[boundary]
   const hasAnswerAfterBoundary = rows.slice(boundary + 1).some(row => row.textIndexes.length > 0)
@@ -112,6 +120,7 @@ export function turnWorkFold(rows: readonly TurnWorkRow[], promptAt?: number): n
     cutoffs,
     ...(Object.keys(answerTextIndexes).length ? { answerTextIndexes } : {}),
     userDevice: rows.some(row => row.userDevice),
+    ...(atlasTotals.total ? { atlas: atlasTotals } : {}),
     ...(durationS !== undefined ? { durationS: Math.round(durationS) } : {})
   }
 }
@@ -139,6 +148,9 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
   let lastWorkIndex = -1
   let tools = 0
   let userDevice = false
+  let atlasReads = 0
+  let atlasWrites = 0
+  let atlasSearches = 0
   const starts: number[] = []
   const ends: number[] = []
   const textIndexes: number[] = []
@@ -159,6 +171,12 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
     if (drawnCall && !isVisibleWhenWorkFolded(part.toolName ?? '')) {
       tools += 1
       userDevice ||= ranOnUserDevice(part.args)
+    }
+    if (drawnCall && isAtlasTool(part.toolName)) {
+      const n = part.toolName
+      if (n === 'atlas_search' || n === 'atlas_map' || n === 'atlas_core_digest') atlasSearches += 1
+      else if (n === 'atlas_upsert_note' || n === 'atlas_delete_note' || n === 'atlas_file_back' || n === 'atlas_generate_architecture') atlasWrites += 1
+      else atlasReads += 1
     }
 
     for (const value of [part.timestamp, part.completedAt]) {
@@ -198,6 +216,7 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
     textIndexes,
     tools,
     userDevice,
+    ...((atlasReads + atlasWrites + atlasSearches) ? { atlas: { reads: atlasReads, writes: atlasWrites, searches: atlasSearches, total: atlasReads + atlasWrites + atlasSearches } } : {}),
     ...(starts.length ? { startedAt: Math.min(...starts) } : {}),
     ...(ends.length ? { completedAt: Math.max(...ends) } : {}),
     ...(measured !== undefined ? { durationS: measured } : {})
@@ -296,12 +315,14 @@ export function TurnWorkSummary({
   durationS,
   onToggle,
   open,
-  userDevice
+  userDevice,
+  atlas
 }: {
   durationS?: number
   onToggle: () => void
   open: boolean
   userDevice: boolean
+  atlas?: AtlasToolSummary
 }): ReactNode {
   const { t } = useI18n()
   const copy = t.assistant.thread
@@ -313,6 +334,11 @@ export function TurnWorkSummary({
           {durationS === undefined ? copy.worked : copy.workedFor(formatWorkDuration(durationS))}
         </span>
         {userDevice && <UserDeviceMark />}
+        {atlas?.total ? (
+          <span className="ms-1.5 rounded-full border border-[rgba(212,179,106,.45)] bg-[rgba(212,179,106,.1)] px-1.5 py-0 text-[10px] text-[#D4B36A]" data-slot="aui_atlas-work-badge">
+            {atlasSummaryLabel(atlas)}
+          </span>
+        ) : null}
       </ScaffoldRow>
     </div>
   )

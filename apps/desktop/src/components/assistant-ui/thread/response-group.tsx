@@ -258,6 +258,7 @@ function TurnWorkSection({
             onToggle={() => setToolDisclosureOpen(disclosureId, !open)}
             open={open}
             userDevice={fold.userDevice}
+            atlas={fold.atlas}
           />
         )}
         {children}

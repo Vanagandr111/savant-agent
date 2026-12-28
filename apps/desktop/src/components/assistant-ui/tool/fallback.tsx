@@ -49,6 +49,7 @@ import { connectorCalls, mcpTargets } from '@/lib/connector-tools'
 import { PrettyLink, LinkifiedText as SharedLinkifiedText, urlSlugTitleLabel } from '@/lib/external-link'
 import { AlertCircle, CheckCircle2 } from '@/lib/icons'
 import { isVisibleWhenWorkFolded } from '@/lib/tool-render-class'
+import { isAtlasTool } from '@/lib/atlas-tools'
 import { toolResultRecord } from '@/lib/tool-result-metadata'
 import { type EnterAnimationRef, useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
@@ -767,11 +768,13 @@ function ToolEntry({ part }: ToolEntryProps) {
     <div
       className={cn(
         'group/tool-block min-w-0 max-w-full overflow-hidden text-[length:var(--conversation-tool-font-size)] text-(--ui-text-tertiary)',
+        isAtlasTool(part.toolName) && 'border-l-2 border-[#D4B36A]/60 pl-2 bg-[rgba(212,179,106,.05)]',
         open && TOOL_EXPANDED_SHELL_CLASS
       )}
       data-conversation-scaffold=""
       data-file-edit={isFileEdit && open ? '' : undefined}
       data-slot="tool-block"
+      data-atlas-tool={isAtlasTool(part.toolName) ? 'true' : undefined}
       data-tool-open={open ? '' : undefined}
       data-tool-row=""
       ref={enterRef}

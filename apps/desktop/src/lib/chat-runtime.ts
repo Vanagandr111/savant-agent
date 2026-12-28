@@ -512,6 +512,7 @@ export function toRuntimeMessage(message: ChatMessage): ThreadMessage {
           ...timelineMeta,
           ...(message.asyncResult ? { asyncResult: message.asyncResult } : {}),
           ...(message.asyncResultKind ? { asyncResultKind: message.asyncResultKind } : {}),
+          ...(message.atlasPrefetch ? { atlasPrefetch: message.atlasPrefetch } : {}),
           ...pluginCardMeta(message),
           ...contentRefusedMeta(message),
           ...failedTurnRetryMeta(message)

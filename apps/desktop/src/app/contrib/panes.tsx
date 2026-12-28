@@ -16,6 +16,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef } from 'react'
 import { useChatItemsCopy } from '@/app/chat/items/chat-items-copy'
 import { RightSidebarPane } from '@/app/right-sidebar'
 import { ReviewPane } from '@/app/right-sidebar/review'
+import { ChatSettingsPane } from '@/app/right-sidebar/chat-settings'
 import type { GroupSetter } from '@/app/shell/group-setter'
 import type { StatusbarItem } from '@/app/shell/statusbar-controls'
 import type { TitlebarTool } from '@/app/shell/titlebar-controls'
@@ -168,6 +169,10 @@ export function ReviewPaneContent() {
       <ReviewPane key={cwd || 'no-cwd'} />
     </div>
   )
+}
+
+export function ChatSettingsPaneContent() {
+  return <div className={ZONE_CONTENT}><ChatSettingsPane /></div>
 }
 
 // ---------------------------------------------------------------------------

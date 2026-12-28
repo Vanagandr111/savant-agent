@@ -1111,6 +1111,15 @@ def _memory_turn_start_and_prefetch(
             _recall_indicator = agent._memory_manager.describe_recall()
             if _recall_indicator:
                 agent._emit_status(_recall_indicator)
+        with suppress(Exception):
+            for _provider in getattr(agent._memory_manager, "providers", []) or []:
+                _meta_fn = getattr(_provider, "prefetch_metadata", None)
+                _meta = _meta_fn() if callable(_meta_fn) else None
+                if _meta and _meta.get("notes"):
+                    _cb = getattr(agent, "atlas_prefetch_callback", None)
+                    if callable(_cb):
+                        _cb(_meta)
+                    break
     return ext_prefetch_cache
 
 

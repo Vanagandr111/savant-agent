@@ -107,6 +107,34 @@ function markLiveReviewArrival(id: string, replayed?: boolean): void {
 }
 
 export function handleStatusEvent(ctx: GatewayEventContext): boolean {
+  if ((ctx.event.type as string) === 'atlas.prefetch' && ctx.sessionId) {
+    const p = (ctx.payload || {}) as any
+    const notes = Array.isArray(p.notes)
+      ? p.notes.filter((n: any) => n && typeof n.path === 'string').map((n: any) => ({ path: String(n.path), title: String(n.title || '') }))
+      : []
+    if (notes.length) {
+      const id = `atlas-prefetch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      ctx.deps.updateSessionState(ctx.sessionId, state => {
+        const anchorRowId = latestTranscriptRowId(state.messages)
+        return {
+          ...state,
+          messages: [
+            ...state.messages,
+            {
+              id,
+              role: 'system',
+              parts: [{ type: 'text', text: `Атлас · подтянуто ${notes.length} ссылок` }],
+              timestamp: ctx.occurredAt,
+              atlasPrefetch: { core: p.core ?? null, core_name: p.core_name ?? null, notes },
+              ...(anchorRowId !== undefined ? { anchorRowId } : {})
+            }
+          ]
+        }
+      })
+    }
+    return true
+  }
+
   const { deps, event, payload, sessionId, isActiveEvent, occurredAt } = ctx
 
   const {
