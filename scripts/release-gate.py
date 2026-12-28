@@ -184,20 +184,100 @@ def gateway_ports(home: Path) -> list[int]:
     return sorted(ports)
 
 
-def http_health(ports: list[int]) -> tuple[bool, str]:
-    for port in ports:
-        for path in ("/health", "/api/health"):
-            url = f"http://127.0.0.1:{port}{path}"
-            try:
-                with urllib.request.urlopen(url, timeout=3) as response:
-                    if response.status == 200:
-                        return True, f"{url} -> 200"
-            except Exception:
+def gateway_origin(home: Path, root: Path) -> str | None:
+    """Ask the isolated runtime's gateway ensure client for its loopback API origin."""
+    candidates = python_candidates(root)
+    if not candidates:
+        return None
+    env = os.environ.copy()
+    env["HERMES_HOME"] = str(home)
+    env["SAVANT_HOME"] = str(home)
+    try:
+        result = subprocess.run(
+            [str(candidates[0]), str(root / "hermes_cli" / "main.py"), "gateway", "ensure", "--json"],
+            cwd=str(root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+            encoding="utf-8",
+            errors="replace",
+        )
+        for line in reversed(result.stdout.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
                 continue
-    return False, f"no 200 on /health for ports {ports}"
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            origin = (payload.get("endpoint") or {}).get("api_origin")
+            if isinstance(origin, str) and origin.startswith("http"):
+                return origin
+    except Exception:
+        return None
+    return None
 
 
-def kill_tree(pid: int) -> None:
+def http_health(ports: list[int], origin: str | None = None) -> tuple[bool, str]:
+    urls: list[str] = []
+    if origin:
+        base = origin.rstrip("/")
+        urls.extend([f"{base}/health", f"{base}/api/health"])
+    for port in ports:
+        urls.extend([f"http://127.0.0.1:{port}/health", f"http://127.0.0.1:{port}/api/health"])
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as response:
+                if response.status == 200:
+                    return True, f"{url} -> 200"
+        except Exception:
+            continue
+    return False, f"no 200 on /health for ports {ports} origin {origin}"
+
+
+def kill_test_processes(pid: int, home: Path, build_dir: Path) -> None:
+    """Kill only this gate's own test tree (marker env or exe under isolated paths)."""
+    home_s = str(home).lower().replace("\\", "/")
+    build_s = str(build_dir).lower().replace("\\", "/")
+
+    def matches(proc) -> bool:
+        try:
+            if proc.pid == pid:
+                return True
+            env = proc.environ()
+            if env.get("SAVANT_RELEASE_GATE") == "1" and env.get("SAVANT_HOME", "").lower() == str(home).lower():
+                return True
+            exe = (proc.exe() or "").lower().replace("\\", "/")
+            if exe.startswith(home_s) or exe.startswith(build_s):
+                return True
+        except Exception:
+            pass
+        return False
+
+    try:
+        import psutil  # type: ignore
+
+        root_proc = psutil.Process(pid)
+        targets = [root_proc] + root_proc.children(recursive=True)
+        for proc in psutil.process_iter(["pid"]):
+            try:
+                if proc.pid in [p.pid for p in targets]:
+                    continue
+                if matches(proc):
+                    targets.append(proc)
+            except Exception:
+                pass
+        for proc in targets:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        psutil.wait_procs(targets, timeout=5)
+        return
+    except Exception:
+        pass
+
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
     else:
@@ -234,7 +314,8 @@ def wait_runtime(home: Path, exe: subprocess.Popen, timeout: float) -> tuple[Pat
             ok, err, _ = cached
             if not ok:
                 continue
-            ok_health, detail = http_health(gateway_ports(home))
+            origin = gateway_origin(home, root)
+            ok_health, detail = http_health(gateway_ports(home), origin)
             if ok_health:
                 return root, detail, gateway_ports(home)
             last = f"python ok, {detail}"
@@ -274,6 +355,10 @@ def launch_isolated(build_dir: Path, home: Path, userdata: Path, repo_url: str) 
     env["HERMES_DESKTOP_USER_DATA_DIR"] = str(userdata)
     env["HERMES_REPO_URL"] = repo_url
     env["HERMES_INSTALL_VERBOSE"] = "1"
+    env["SAVANT_RELEASE_GATE"] = "1"
+    # The gateway API binds port 0 by default; no shared port with the live app.
+    for key in ("HERMES_GATEWAY_PORT", "HERMES_API_PORT", "HERMES_DASHBOARD_PORT"):
+        env.pop(key, None)
     home.mkdir(parents=True, exist_ok=True)
     userdata.mkdir(parents=True, exist_ok=True)
     return subprocess.Popen(
@@ -299,7 +384,7 @@ def check_clean(build_dir: Path, repo_url: str, timeout: float, gate_root: Path,
         print(f"  OK python import hermes_bootstrap ({root.name})")
         print(f"  OK gateway {detail}")
     finally:
-        kill_tree(proc.pid)
+        kill_test_processes(proc.pid, home, build_dir)
     return home
 
 
@@ -408,7 +493,7 @@ def check_dirty(
             # gated on real probe + /health + user data preservation above.
             print("  OK journal binding absent (pre-binding build; probe/health verified)")
     finally:
-        kill_tree(proc.pid)
+        kill_test_processes(proc.pid, home, build_dir)
 
 
 def main() -> int:
