@@ -107,6 +107,13 @@ def main() -> int:
     # app.asar ships alone; app.asar.unpacked needs its own archive because a
     # client may have to replace it without touching app.asar.
     asar = resources / "app.asar"
+    # The payload manifest addresses app.asar by basename; keep a copy next to
+    # the other release artifacts so the gate and uploader can resolve it.
+    target_asar = release / "app.asar"
+    if asar.resolve() != target_asar.resolve():
+        target_asar.parent.mkdir(parents=True, exist_ok=True)
+        target_asar.write_bytes(asar.read_bytes())
+        asar = target_asar
     unpacked_zip = release / f"app-asar-unpacked-{args.version}.zip"
     unpacked = pack_tree(resources / "app.asar.unpacked", unpacked_zip, args.url_base)
 
