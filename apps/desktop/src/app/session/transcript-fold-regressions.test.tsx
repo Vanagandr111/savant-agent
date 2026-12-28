@@ -1,5 +1,5 @@
 import type { ThreadMessage } from '@assistant-ui/react'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { stubThreadEnvironment, ThreadRuntime } from '@/components/assistant-ui/test-utils'
@@ -159,4 +159,165 @@ it('folds a normal thought/tool/thought chain while leaving the final answer vis
   expect(container.querySelectorAll('[data-slot="aui_turn-work-summary"]')).toHaveLength(1)
   expect(container.textContent).not.toContain('first thought')
   expect(container.textContent).not.toContain('second thought')
+})
+
+function orderedFoldMarkers(root: HTMLElement, commentary: string[], finalAnswer: string): string[] {
+  const relevant = new Set([...commentary, finalAnswer])
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: { marker: string; node: Node }[] = []
+  let toolRowCount = 0
+  let node = walker.nextNode()
+
+  while (node) {
+    const value = node.textContent ?? ''
+    const marker = [...relevant].find(marker => value.includes(marker))
+
+    if (marker) {
+      nodes.push({ marker, node })
+    }
+
+    node = walker.nextNode()
+  }
+
+  for (const row of root.querySelectorAll('[data-tool-row]')) {
+    toolRowCount += 1
+    nodes.push({ marker: `tool_${toolRowCount}`, node: row })
+  }
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      if (nodes[j].node.compareDocumentPosition(nodes[i].node) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        ;[nodes[i], nodes[j]] = [nodes[j], nodes[i]]
+      }
+    }
+  }
+
+  return nodes.map(({ marker }) => marker)
+}
+
+function expectCommentaryInsideFoldAndFinalBelow(messages: ThreadMessage[]): void {
+  const { container } = render(
+    <ThreadRuntime messages={messages}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  expect(container.querySelectorAll('[data-slot="aui_turn-work-summary"]')).toHaveLength(1)
+  expect(container.textContent).toContain('final_answer')
+  expect(container.textContent).not.toContain('commentary_1')
+  expect(container.textContent).not.toContain('commentary_2')
+  expect(container.textContent).not.toContain('commentary_3')
+  expect(container.querySelectorAll('[data-tool-row]')).toHaveLength(0)
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '[data-slot="aui_turn-work-summary"] [data-slot="disclosure-row-toggle"]'
+  )
+  expect(toggle).not.toBeNull()
+  fireEvent.click(toggle!)
+
+  expect(orderedFoldMarkers(container, ['commentary_1', 'commentary_2', 'commentary_3'], 'final_answer')).toEqual([
+    'commentary_1',
+    'tool_1',
+    'commentary_2',
+    'tool_2',
+    'commentary_3',
+    'tool_3',
+    'final_answer'
+  ])
+  fireEvent.click(toggle!)
+}
+
+it('keeps multi-step commentary inside Работал ... in the live transcript, leaving only final_answer outside', () => {
+  const messages = runtime([
+    { id: 'u1', role: 'user', parts: [text('do the work')], timestamp: 1 } as ChatMessage,
+    assistant(
+      'a1',
+      [text('commentary_1'), call('t1'), text('commentary_2'), call('t2'), text('commentary_3'), call('t3'), text('final_answer')],
+      { durationS: 625 }
+    )
+  ])
+
+  expectCommentaryInsideFoldAndFinalBelow(messages)
+})
+
+it('keeps multi-step commentary inside Работал ... for live interim bubbles', () => {
+  const messages = runtime([
+    { id: 'u1', role: 'user', parts: [text('do the work')], timestamp: 1 } as ChatMessage,
+    assistant('a1', [text('commentary_1'), call('t1')], { durationS: 625, interim: true }),
+    assistant('a2', [text('commentary_2'), call('t2')], { durationS: 625, interim: true }),
+    assistant('a3', [text('commentary_3'), call('t3')], { durationS: 625, interim: true }),
+    assistant('a4', [text('final_answer')], { durationS: 625 })
+  ])
+
+  expectCommentaryInsideFoldAndFinalBelow(messages)
+})
+
+it('renders a turn that ends on a tool call without leaking commentary or breaking the fold', () => {
+  const messages = runtime([
+    { id: 'u1', role: 'user', parts: [text('do the work')], timestamp: 1 } as ChatMessage,
+    assistant('a1', [
+      text('commentary_1'),
+      call('t1'),
+      text('commentary_2'),
+      call('t2'),
+      text('commentary_3'),
+      call('t3')
+    ])
+  ])
+
+  const { container } = render(
+    <ThreadRuntime messages={messages}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  expect(container.querySelectorAll('[data-slot="aui_turn-work-summary"]')).toHaveLength(1)
+  expect(container.textContent).not.toContain('commentary_1')
+  expect(container.textContent).not.toContain('commentary_2')
+  expect(container.textContent).not.toContain('commentary_3')
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '[data-slot="aui_turn-work-summary"] [data-slot="disclosure-row-toggle"]'
+  )
+  fireEvent.click(toggle!)
+
+  expect(orderedFoldMarkers(container, ['commentary_1', 'commentary_2', 'commentary_3'], '')).toEqual([
+    'commentary_1',
+    'tool_1',
+    'commentary_2',
+    'tool_2',
+    'commentary_3',
+    'tool_3'
+  ])
+  fireEvent.click(toggle!)
+})
+
+it('keeps multi-step commentary inside Работал ... after hydration from stored history', () => {
+  const stored: SessionMessage[] = [
+    { role: 'user', content: 'do the work', timestamp: 1 },
+    {
+      role: 'assistant',
+      content: 'commentary_1',
+      tool_calls: [{ id: 't1', type: 'function', function: { name: 'terminal', arguments: '{"command":"echo 1"}' } }],
+      timestamp: 2
+    },
+    { role: 'tool', tool_call_id: 't1', tool_name: 'terminal', content: 'ok1', timestamp: 3 },
+    {
+      role: 'assistant',
+      content: 'commentary_2',
+      tool_calls: [{ id: 't2', type: 'function', function: { name: 'terminal', arguments: '{"command":"echo 2"}' } }],
+      timestamp: 4
+    },
+    { role: 'tool', tool_call_id: 't2', tool_name: 'terminal', content: 'ok2', timestamp: 5 },
+    {
+      role: 'assistant',
+      content: 'commentary_3',
+      tool_calls: [{ id: 't3', type: 'function', function: { name: 'terminal', arguments: '{"command":"echo 3"}' } }],
+      timestamp: 6
+    },
+    { role: 'tool', tool_call_id: 't3', tool_name: 'terminal', content: 'ok3', timestamp: 7 },
+    { role: 'assistant', content: 'final_answer', timestamp: 8 }
+  ]
+
+  expectCommentaryInsideFoldAndFinalBelow(toChatMessages(stored).map(toRuntimeMessage))
 })

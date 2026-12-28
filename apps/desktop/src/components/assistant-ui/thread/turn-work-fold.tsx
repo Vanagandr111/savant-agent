@@ -1,4 +1,4 @@
-import { useAuiState } from '@assistant-ui/react'
+import { useAui, useAuiState } from '@assistant-ui/react'
 import { createContext, type ReactNode, use } from 'react'
 
 import { ranOnUserDevice, UserDeviceMark } from '@/components/assistant-ui/tool/user-device-badge'
@@ -27,6 +27,8 @@ export interface TurnWorkRow {
   id: string
   /** Index of the message's last reasoning or drawn tool-call part; -1 when it holds none. */
   lastWorkIndex: number
+  /** Indexes of non-empty assistant prose parts in this message. */
+  textIndexes: number[]
   /** Tool calls the fold hides: silent tools such as `todo` draw no row, and an image or a consent
    *  card stays outside the fold, so neither is work it can fold away. */
   tools: number
@@ -44,6 +46,9 @@ export const ALL_PARTS = Number.MAX_SAFE_INTEGER
 export interface TurnWorkFold {
   /** Per message id: parts at or below this index are work, the rest are the answer. */
   cutoffs: Readonly<Record<string, number>>
+  /** Text parts kept outside the fold even at/below the cutoff: an answer written before a
+   *  trailing tool call in the same persisted row (the c448 invariant). */
+  answerTextIndexes?: Readonly<Record<string, readonly number[]>>
   durationS?: number
   userDevice: boolean
 }
@@ -86,8 +91,26 @@ export function turnWorkFold(rows: readonly TurnWorkRow[], promptAt?: number): n
     durationS = completedAt - startedAt
   }
 
+  const totalTools = rows.reduce((total, row) => total + row.tools, 0)
+  const boundaryRow = rows[boundary]
+  const hasAnswerAfterBoundary = rows.slice(boundary + 1).some(row => row.textIndexes.length > 0)
+  const hasBoundaryTextAfterWork = boundaryRow.textIndexes.some(index => index > boundaryRow.lastWorkIndex)
+  const answerTextIndexes: Record<string, number[]> = {}
+
+  // A persisted row can carry the answer before a trailing tool call. When the turn has no
+  // later prose and only one folded call, keep that last text outside the fold without
+  // exposing earlier commentary. Multi-step turns must fold every pre-tool paragraph.
+  if (!hasAnswerAfterBoundary && !hasBoundaryTextAfterWork && totalTools === 1) {
+    const answerIndex = boundaryRow.textIndexes.filter(index => index <= boundaryRow.lastWorkIndex).at(-1)
+
+    if (answerIndex !== undefined) {
+      answerTextIndexes[boundaryRow.id] = [answerIndex]
+    }
+  }
+
   return {
     cutoffs,
+    ...(Object.keys(answerTextIndexes).length ? { answerTextIndexes } : {}),
     userDevice: rows.some(row => row.userDevice),
     ...(durationS !== undefined ? { durationS: Math.round(durationS) } : {})
   }
@@ -96,6 +119,7 @@ export function turnWorkFold(rows: readonly TurnWorkRow[], promptAt?: number): n
 interface WorkPart {
   args?: unknown
   completedAt?: number
+  text?: string
   timestamp?: number
   toolName?: string
   type: string
@@ -117,6 +141,7 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
   let userDevice = false
   const starts: number[] = []
   const ends: number[] = []
+  const textIndexes: number[] = []
 
   parts.forEach((part, index) => {
     // A silent call (a `todo` update) draws no row, so it is not where the work
@@ -125,6 +150,10 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
 
     if (part.type === 'reasoning' || drawnCall) {
       lastWorkIndex = index
+    }
+
+    if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+      textIndexes.push(index)
     }
 
     if (drawnCall && !isVisibleWhenWorkFolded(part.toolName ?? '')) {
@@ -166,6 +195,7 @@ export function turnWorkRow(id: string, parts: readonly WorkPart[], times: WorkM
   return {
     id,
     lastWorkIndex,
+    textIndexes,
     tools,
     userDevice,
     ...(starts.length ? { startedAt: Math.min(...starts) } : {}),
@@ -194,6 +224,7 @@ export function formatWorkDuration(seconds: number): string {
 }
 
 interface FoldState {
+  answerTextIndexes?: Readonly<Record<string, readonly number[]>>
   cutoffs: Readonly<Record<string, number>>
   folded: boolean
 }
@@ -216,27 +247,48 @@ export function useWorkFolded(messageId: string, index: number): boolean {
  * message root, so a turn settling never re-renders the root.
  */
 export function FoldedMessageMark(): ReactNode {
+  const fold = use(TurnWorkFoldContext)
   const messageId = useAuiState(s => s.message.id)
-  const whole = cutoffFor(use(TurnWorkFoldContext), messageId) === ALL_PARTS
+  const whole = cutoffFor(fold, messageId) === ALL_PARTS
 
-  const keepsSomething = useAuiState(
-    s =>
+  const keepsSomething = useAuiState(s => {
+    const cutoff = cutoffFor(fold, messageId)
+    const answerText = fold?.answerTextIndexes?.[messageId] ?? []
+    const hasVisibleText = s.message.content.some(
+      (part, index) => contentHasVisibleText([part]) && (index > cutoff || answerText.includes(index))
+    )
+
+    return (
       s.message.status?.type === 'incomplete' ||
-      contentHasVisibleText(s.message.content) ||
+      hasVisibleText ||
       s.message.content.some(part => part.type === 'tool-call' && isVisibleWhenWorkFolded(part.toolName))
-  )
+    )
+  })
 
   return whole && !keepsSomething ? <span aria-hidden className="hidden" data-slot="aui_work-folded-message" /> : null
 }
 
 /**
- * Assistant prose is never work: only reasoning and tool calls fold. Keeping
- * every text part outside the fold also keeps live/interrupted bubbles aligned
- * with hydrated history, where a final answer can sit before a trailing tool
- * call in the same persisted row.
+ * A text part's own index; assistant-ui hands it only to group components. A
+ * part rendered outside an indexed provider (a quote, a standalone text) has
+ * none and is never work.
+ *
+ * Prose before or between tool calls is part of the folded work, like the
+ * calls around it. The exception is the final answer kept outside by
+ * `answerTextIndexes` (an answer persisted before a trailing call).
  */
-export function useTextPartFolded(_messageId: string): boolean {
-  return false
+export function useTextPartFolded(messageId: string): boolean {
+  const part = useAui().part
+  const query = part.source ? (part.query as { index?: unknown } | null) : null
+  const index = typeof query?.index === 'number' ? query.index : Number.POSITIVE_INFINITY
+  const fold = use(TurnWorkFoldContext)
+  const cutoff = cutoffFor(fold, messageId)
+
+  if (index > cutoff) {
+    return false
+  }
+
+  return !fold?.answerTextIndexes?.[messageId]?.includes(index)
 }
 
 /** The single line a finished turn's work folds into. */

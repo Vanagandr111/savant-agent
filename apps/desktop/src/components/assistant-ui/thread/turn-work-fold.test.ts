@@ -40,6 +40,32 @@ describe('turnWorkFold', () => {
     expect(fold?.cutoffs).toEqual({ a: 1, b: -1, c: -1 })
   })
 
+  it('folds every commentary paragraph between tools while keeping the final answer after the last call', () => {
+    const said = (text: string) => ({ text, type: 'text' })
+    const row = turnWorkRow('a', [
+      said('commentary_1'),
+      ran(110),
+      said('commentary_2'),
+      ran(120),
+      said('commentary_3'),
+      ran(130),
+      said('final_answer')
+    ])
+
+    const fold = turnWorkFold([row], 100)
+
+    expect(fold?.cutoffs).toEqual({ a: 5 })
+    expect(fold?.answerTextIndexes).toBeUndefined()
+  })
+
+  it('keeps an answer written before a single trailing call visible', () => {
+    const said = { text: 'final answer', type: 'text' }
+    const fold = turnWorkFold([turnWorkRow('a', [{ text: 'thinking', type: 'reasoning' }, said, ran(110)])], 100)
+
+    expect(fold?.cutoffs).toEqual({ a: 2 })
+    expect(fold?.answerTextIndexes).toEqual({ a: [1] })
+  })
+
   it('leaves a turn whose only calls stay outside the fold unfolded, so no empty "Worked for" line', () => {
     // Generated images stay in the chat when the work folds; a fold over them alone would open onto nothing.
     const image = { args: { prompt: 'orb' }, completedAt: 120, toolName: 'image_generate', type: 'tool-call' }

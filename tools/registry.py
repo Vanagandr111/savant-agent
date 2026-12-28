@@ -1182,3 +1182,33 @@ def _kwargs_accepted_by(handler: Callable, kwargs: dict) -> dict:
         return kwargs
     keyword_kinds = {inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY}
     return {k: v for k, v in kwargs.items() if k in parameters and parameters[k].kind in keyword_kinds}
+
+
+# Provider-gated tools: a plugin tool may exist only while the agent's main provider
+# matches (e.g. savant's advisor_consensus). ToolEntry has no provider field, so a small
+# process-global map keeps the rule and tools.toolsets.agent_tool_drops() applies it —
+# other providers never get the schema into agent.tools/valid_tool_names.
+_provider_gates: dict[str, str] = {}
+_provider_gates_lock = threading.Lock()
+
+
+def register_provider_gate(tool_name: str, provider: str) -> None:
+    """Declare that *tool_name* is offered only when the agent's provider is *provider*."""
+    if not tool_name or not provider:
+        return
+    with _provider_gates_lock:
+        _provider_gates[str(tool_name)] = str(provider)
+
+
+def unregister_provider_gate(tool_name: str) -> None:
+    """Drop the provider gate of *tool_name* (no-op when it had none)."""
+    with _provider_gates_lock:
+        _provider_gates.pop(str(tool_name), None)
+
+
+def provider_gate_drops(provider: str | None) -> frozenset:
+    """Tools whose gate names a provider different from *provider* (None matches nothing)."""
+    wanted = str(provider or "").strip().lower()
+    with _provider_gates_lock:
+        return frozenset(name for name, gate in _provider_gates.items()
+                         if gate.strip().lower() != wanted)

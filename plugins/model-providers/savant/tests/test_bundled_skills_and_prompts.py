@@ -32,6 +32,7 @@ def _fresh():
     if os.path.normcase(current) != os.path.normcase(_SAVANT_CORE_PATH):
         reload_spec = importlib.util.spec_from_file_location("savant_core", _SAVANT_CORE_PATH)
         assert reload_spec is not None and reload_spec.loader is not None
+        lc.__file__ = _SAVANT_CORE_PATH
         reload_spec.loader.exec_module(lc)  # type: ignore[union-attr]
     return lc
 

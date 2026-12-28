@@ -135,3 +135,15 @@ def test_savant_bundled_mode_skills_ship_in_the_runtime() -> None:
 
     assert "plugins/model-providers/savant/bundled_skills/plan/SKILL.md" in arcs
     assert "plugins/model-providers/savant/bundled_skills/grill-me/SKILL.md" in arcs
+
+
+def test_savant_consensus_prompt_and_code_ship_in_the_runtime() -> None:
+    """Новые файлы консенсуса (промпт, ядро плагина) входят в payload автоматически."""
+    packager = _load_packager()
+    arcs = [arcname for _, arcname in packager.collect(REPO_ROOT)]
+
+    assert "plugins/model-providers/savant/planning/advisor_consensus.md" in arcs
+    assert "plugins/model-providers/savant/planning/advisor_read.md" in arcs
+    assert "plugins/model-providers/savant/savant_core.py" in arcs
+    # тесты плагина в payload не едут
+    assert not any("plugins/model-providers/savant/tests/" in arc for arc in arcs)

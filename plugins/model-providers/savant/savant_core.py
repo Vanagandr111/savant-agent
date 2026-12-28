@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import urllib.request
@@ -96,6 +97,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enabled": True,
         "fallback_model": "quasar-subagent",
         "max_retries": 1,
+    },
+    # 2-раундовый консенсус с советником (тул advisor_consensus, только plus/ultra).
+    "consensus": {
+        "enabled": True,
+        "max_rounds": 2,
+        "max_evidence_chars": 6000,
+        "max_tokens": 2000,
+        "timeout": 40,
     },
     "router": {
         # Секретная decision-модель Portal: System One (/v1/systemone, не chat).
@@ -587,6 +596,15 @@ def target_api_kwargs_extras(model: str | None, reasoning_config: dict | None, c
 
 
 def target_extra_body(context: dict) -> dict:
+    # Ядро зовёт build_extra_body(session_id=...) на том же потоке, где потом идёт
+    # create(): запоминаем session_id в thread-local, чтобы привязать активный ход
+    # советника к своей сессии (параллельные чаты/делегаты не перезаписывают друг друга).
+    try:
+        sid = str((context or {}).get("session_id") or "").strip()
+        if sid:
+            _consensus_registry()["pending"].session_id = sid
+    except Exception:
+        pass
     cfg = load_config()
     try:
         from providers import get_provider_profile
@@ -1483,7 +1501,8 @@ def _short_effort(value: str) -> str:
 
 
 def build_badge(decision: dict, level_spec: dict, advisor_state: dict | None,
-                advisor_fresh: bool | None = None, think_tokens: int | None = None) -> str:
+                advisor_fresh: bool | None = None, think_tokens: int | None = None,
+                consensus: dict | None = None) -> str:
     """Бейдж: ступень | кто выбрал | режим, затем модели и реальный reasoning.
 
     Одна модель:  ``[quasar: base | jev(0.94) | none] m (effort: low↑, think: 12t)``
@@ -1522,8 +1541,11 @@ def build_badge(decision: dict, level_spec: dict, advisor_state: dict | None,
         if advisor_fresh is False:
             status = f"{status}, cached"
         seconds = f"{int(state.get('ms') or 0) / 1000:.1f}"
+        consensus_part = ""
+        if isinstance(consensus, dict) and consensus.get("rounds"):
+            consensus_part = f" | consensus: {int(consensus['rounds'])}r({consensus.get('verdict') or '?'})"
         return (f"{head} adv: {adv_model}({adv_effort}, {seconds}s, {status}) → "
-                f"main: {main_model}({main_effort}, think: {think})")
+                f"main: {main_model}({main_effort}, think: {think}){consensus_part}")
     return f"{head} {main_model} (effort: {main_effort}, think: {think})"
 
 
@@ -2210,6 +2232,326 @@ def _new_trace(decision: dict[str, Any], level: dict[str, Any], messages: list[d
     }
 
 
+# ─────────────────── консенсус с советником (advisor_consensus) ───────────────────
+# 2-раундовый диалог основной модели с советником. Активен только на plus/ultra:
+# в create() тул режется из списка tools модели на base/fast/life и добавляется на plus/ultra.
+# Плагин-провайдер (kind: model-provider) не входит в lifecycle PluginManager, поэтому
+# тул регистрируется прямо в tools.registry (см. register_advisor_consensus_tool).
+
+ADVISOR_CONSENSUS_TOOL = "advisor_consensus"
+CONSENSUS_LEVELS = ("plus", "ultra")
+CONSENSUS_PROMPT_FILE = "planning/advisor_consensus.md"
+_VERDICT_RE = re.compile(r"\b(CONCEDE|COMPROMISE|NEED_DATA|HOLD)\b")
+
+
+def _consensus_registry() -> dict[str, Any]:
+    """Процесс-глобальный реестр консенсуса (переживает перезагрузку модуля ядром).
+
+    Ядро Hermes может перечитать savant_core (runtime-снимок плагина) между вызовами
+    тула в одном ходе, обнуляя модульные глобалы. Состояние ходов и активный контекст
+    хода держим на sys, а не в globals модуля.
+
+    Изоляция параллельных ходов: ``active`` — карта session_id → контекст хода;
+    ``fallback`` — последний ход процесса (если session_id неизвестен); ``pending`` —
+    thread-local мостик от ``target_extra_body(session_id=...)`` к ``create()``.
+    """
+    reg = getattr(sys, "_savant_consensus_registry", None)
+    if not isinstance(reg, dict):
+        reg = {"state": OrderedDict(), "active": {}, "fallback": {}, "lock": threading.Lock(),
+               "pending": threading.local()}
+        sys._savant_consensus_registry = reg
+    reg.setdefault("state", OrderedDict())
+    reg.setdefault("active", {})
+    reg.setdefault("fallback", {})
+    reg.setdefault("lock", threading.Lock())
+    reg.setdefault("pending", threading.local())
+    return reg
+
+
+def _remember_active_turn(entry: dict[str, Any]) -> None:
+    """Запомнить контекст активного хода для handler'а advisor_consensus (per-session).
+
+    session_id приходит из ``target_extra_body`` (thread-local ``pending``) на том же
+    потоке, где строится запрос и вызывается ``create()``. Иначе ход попадает только
+    в ``fallback`` (последний ход процесса).
+    """
+    reg = _consensus_registry()
+    sid = ""
+    try:
+        pending = reg["pending"]
+        sid = str(getattr(pending, "session_id", "") or "").strip()
+        pending.session_id = ""
+    except Exception:
+        sid = ""
+    with reg["lock"]:
+        reg["fallback"] = dict(entry)
+        if sid:
+            reg["active"][sid] = dict(entry)
+            while len(reg["active"]) > 64:
+                reg["active"].pop(next(iter(reg["active"])))
+
+ADVISOR_CONSENSUS_SCHEMA: dict[str, Any] = {
+    "name": ADVISOR_CONSENSUS_TOOL,
+    "description": (
+        "Ask the internal advisor (quasar-subagent) to re-check one specific claim from "
+        "[quasar:ref] when you disagree or have new tool evidence. Two rounds max: the advisor "
+        "replies with one status CONCEDE / COMPROMISE / NEED_DATA / HOLD. On NEED_DATA run your "
+        "own tools for the requested data and call again for the final round. Available on plus "
+        "and ultra levels only."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "claim": {"type": "string",
+                      "description": "Advisor claim you disagree with (or a new conflict with the code)."},
+            "evidence": {"type": "string",
+                         "description": "Real facts from your tools: log excerpts, code lines, diff, traceback. ~6000 chars max."},
+            "question": {"type": "string",
+                         "description": "The concrete question to settle with the advisor."},
+        },
+        "required": ["claim", "question"],
+    },
+}
+
+
+def consensus_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
+    raw = cfg.get("consensus") or {}
+    return {
+        "enabled": bool(raw.get("enabled", True)),
+        "max_rounds": int(raw.get("max_rounds") or 2),
+        "max_evidence_chars": int(raw.get("max_evidence_chars") or 6000),
+        "max_tokens": int(raw.get("max_tokens") or 2000),
+        "timeout": float(raw.get("timeout") or 40),
+    }
+
+
+def clip_evidence(text: Any, limit: int) -> str:
+    """Жёсткий потолок evidence: лишнее режем с явной пометкой, чтобы не подвесить советника."""
+    value = str(text or "")
+    if limit <= 0 or len(value) <= limit:
+        return value
+    return value[:limit] + f"\n…[обрезано: evidence > {limit} символов]"
+
+
+def parse_consensus_verdict(text: str) -> str:
+    match = _VERDICT_RE.search(str(text or "").upper())
+    return match.group(1) if match else "UNKNOWN"
+
+
+def consensus_summary(key: str) -> dict[str, Any] | None:
+    """Сводка консенсуса хода для трейса и бейджа: rounds, последний verdict, события."""
+    reg = _consensus_registry()
+    with reg["lock"]:
+        state = reg["state"].get(key)
+        events = [dict(e) for e in (state.get("events") or [])] if state else []
+        rounds = int(state.get("rounds") or 0) if state else 0
+    if not events:
+        return None
+    return {"rounds": rounds or len(events), "verdict": events[-1].get("verdict") or "UNKNOWN", "events": events}
+
+
+def consensus_trace(key: str) -> list[dict[str, Any]] | None:
+    """Поле consensus в savant_trace.jsonl: [{round, verdict, ms, status}] или None."""
+    summary = consensus_summary(key)
+    return list(summary["events"]) if summary else None
+
+
+def _consensus_tool_available() -> bool:
+    try:
+        return consensus_cfg(load_config())["enabled"]
+    except Exception:
+        return False
+
+
+def _gate_consensus_tools(tools: Any, cfg: dict[str, Any], level_name: str) -> Any:
+    """advisor_consensus в списке tools модели: только plus/ultra и только при enabled."""
+    if not isinstance(tools, list):
+        return tools
+
+    def _is_consensus(tool: Any) -> bool:
+        return isinstance(tool, dict) and ((tool.get("function") or {}).get("name") == ADVISOR_CONSENSUS_TOOL)
+
+    allowed = consensus_cfg(cfg)["enabled"] and level_name in CONSENSUS_LEVELS
+    if not allowed:
+        return [tool for tool in tools if not _is_consensus(tool)]
+    if any(_is_consensus(tool) for tool in tools):
+        return tools
+    return list(tools) + [{"type": "function", "function": dict(ADVISOR_CONSENSUS_SCHEMA)}]
+
+
+def _consensus_round_text(round_no: int, claim: str, evidence: str, question: str) -> str:
+    blocks = [
+        f"ROUND {round_no}: the working model disagrees with a claim from your [quasar:ref] advice.",
+        f"CLAIM (disputed):\n{claim}",
+    ]
+    if evidence.strip():
+        blocks.append(f"EVIDENCE (real tool output from the working model):\n{evidence.strip()}")
+    blocks.append(f"QUESTION:\n{question}")
+    blocks.append("Answer compactly (200-300 words). Start the first line with exactly one status: "
+                  "CONCEDE, COMPROMISE, NEED_DATA or HOLD.")
+    if round_no > 1:
+        blocks.append("This is the FINAL round: NEED_DATA is forbidden — reply CONCEDE, COMPROMISE or HOLD only.")
+    return "\n\n".join(blocks)
+
+
+def handle_advisor_consensus(args: dict[str, Any], session_id: str | None = None, **kwargs: Any) -> str:
+    """Агентский тул advisor_consensus: 2 раунда диалога с советником на plus/ultra."""
+    args = args if isinstance(args, dict) else {}
+    reg = _consensus_registry()
+    sid = str(session_id or "").strip()
+    with reg["lock"]:
+        # Свой контекст хода по session_id (параллельные чаты/делегаты не мешают друг другу);
+        # fallback — последний ход процесса, если ядро не передало session_id.
+        turn = dict(reg["active"].get(sid) or reg["fallback"] or {})
+    key = str(turn.get("key") or "")
+    level_name = str(turn.get("level_name") or "")
+    client = turn.get("client")
+    cfg = turn.get("cfg") or {}
+    level = turn.get("level") or {}
+    consensus = consensus_cfg(cfg)
+    if not consensus["enabled"] or not turn or client is None:
+        return "advisor_consensus: консенсус выключен конфигом или нет активного хода."
+    if level_name not in CONSENSUS_LEVELS:
+        return f"advisor_consensus: доступен только на ступенях plus/ultra (сейчас {level_name or '?'})."
+    claim = str(args.get("claim") or "").strip()
+    question = str(args.get("question") or "").strip()
+    if not claim or not question:
+        return "advisor_consensus: нужны непустые поля claim и question."
+    evidence = clip_evidence(args.get("evidence") or "", consensus["max_evidence_chars"])
+    max_rounds = consensus["max_rounds"]
+    with reg["lock"]:
+        state = reg["state"].get(key)
+        if state is None:
+            state = {"rounds": 0, "events": [], "messages": []}
+            reg["state"][key] = state
+            while len(reg["state"]) > 64:
+                reg["state"].popitem(last=False)
+        if int(state["rounds"]) >= max_rounds:
+            return (f"advisor_consensus: round limit {max_rounds}/{max_rounds} reached; resolve per tie-breaker: "
+                    "reversible edits — decide yourself from tool facts; big irreversible forks — "
+                    "stop and bring both arguments to the user.")
+        round_no = int(state["rounds"]) + 1
+        if not state["messages"]:
+            prompt = read_protocol(CONSENSUS_PROMPT_FILE).strip()
+            if not prompt:
+                return "advisor_consensus: промпт planning/advisor_consensus.md не найден."
+            state["messages"] = [{"role": "system", "content": prompt}]
+        state["messages"].append({"role": "user",
+                                  "content": _consensus_round_text(round_no, claim, evidence, question)})
+        messages = [dict(m) for m in state["messages"]]
+
+    reference_model = str(level.get("reference") or "quasar-subagent")
+    provider = str(level.get("provider") or cfg.get("provider") or "custom")
+    timeout = consensus["timeout"]
+    ref_kwargs: dict[str, Any] = {
+        "model": reference_model,
+        "messages": messages,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "max_tokens": consensus["max_tokens"],
+        "temperature": 0.2,
+        "timeout": timeout,
+    }
+    ref_kwargs = with_reasoning(ref_kwargs, provider, reference_model,
+                                str(level.get("reference_effort") or "") or None)
+    started = time.monotonic()
+    status = "ok"
+    answer = ""
+    try:
+        stream = client._forward(ref_kwargs, cfg, reference_model, None)
+        parts: list[str] = []
+        for chunk in stream:  # wall-clock дедлайн, как у основного советника
+            if (time.monotonic() - started) > timeout:
+                status = "truncated"
+                try:
+                    closer = getattr(stream, "close", None)
+                    if callable(closer):
+                        closer()
+                except Exception:
+                    pass
+                break
+            try:
+                if getattr(chunk, "choices", None):
+                    piece = getattr(getattr(chunk.choices[0], "delta", None), "content", None) or ""
+                    if piece:
+                        parts.append(piece)
+            except Exception:
+                pass
+        answer = "".join(parts).strip()
+    except Exception as exc:
+        status = "fallback"
+        logger.warning("советник (consensus) не ответил: %s", exc)
+    ms = int((time.monotonic() - started) * 1000)
+    if not answer:
+        with reg["lock"]:
+            state["rounds"] = round_no
+            state["events"].append({"round": round_no, "verdict": "ERROR", "ms": ms, "status": status})
+        return f"advisor_consensus round {round_no}/{max_rounds}: советник не ответил ({status})."
+    verdict = parse_consensus_verdict(answer)
+    note = ""
+    if round_no >= max_rounds and verdict == "NEED_DATA":
+        verdict = "HOLD"  # NEED_DATA в финальном раунде запрещён — считаем как HOLD
+        note = "\n[note: NEED_DATA запрещён в финальном раунде — считаю как HOLD]"
+    with reg["lock"]:
+        state["messages"].append({"role": "assistant", "content": answer})
+        state["rounds"] = round_no
+        state["events"].append({"round": round_no, "verdict": verdict, "ms": ms, "status": status})
+    logger.info("advisor_consensus: раунд %s/%s → %s (%s мс)", round_no, max_rounds, verdict, ms)
+    return f"advisor_consensus round {round_no}/{max_rounds}: VERDICT={verdict}{note}\n{answer}"
+
+
+def register_advisor_consensus_tool() -> bool:
+    """Зарегистрировать advisor_consensus в глобальном реестре тулов (идемпотентно).
+
+    toolset=hermes-cli: включённый bundle hermes-cli подмешивает registry-тулы этого
+    toolset в набор тулов модели, поэтому тул попадает в valid_tool_names и вызов
+    принимается ядром. Телеграм/api_server и прочие hermes-* бандлы получают тул через
+    алиасы toolset-ов (get_toolset мержит registry-тулы алиас-цели). Доступность по
+    ступеням (plus/ultra) режет create(); провайдер-гейт прячет тул у не-savant моделей.
+    """
+    try:
+        from tools.registry import registry
+    except Exception as exc:
+        logger.warning("savant: tools.registry недоступен — advisor_consensus не зарегистрирован: %s", exc)
+        return False
+    try:
+        if registry.get_entry(ADVISOR_CONSENSUS_TOOL) is None:
+            registry.register(
+                name=ADVISOR_CONSENSUS_TOOL,
+                toolset="hermes-cli",
+                schema=dict(ADVISOR_CONSENSUS_SCHEMA),
+                handler=handle_advisor_consensus,
+                check_fn=_consensus_tool_available,
+                description=ADVISOR_CONSENSUS_SCHEMA["description"],
+            )
+            logger.info("savant: агентский тул %s зарегистрирован", ADVISOR_CONSENSUS_TOOL)
+    except Exception as exc:
+        logger.warning("savant: advisor_consensus не зарегистрирован: %s", exc)
+        return False
+    # Гейт по провайдеру: у не-savant агентов (deepseek/mimo через opencode-go и т.п.)
+    # tools.toolsets.agent_tool_drops() выкидывает тул из agent.tools до запроса.
+    # Старое ядро без register_provider_gate (до релиза с гейтом) не роняет регистрацию:
+    # тул остаётся, гейт включается после обновления ядра.
+    try:
+        from tools.registry import register_provider_gate
+        register_provider_gate(ADVISOR_CONSENSUS_TOOL, PLUGIN_NAME)
+    except Exception as exc:
+        logger.warning(
+            "savant: провайдер-гейт для %s не выставлен (ядро без register_provider_gate?): %s — "
+            "тул будет видим всем провайдерам до обновления ядра", ADVISOR_CONSENSUS_TOOL, exc)
+    # Алиасы бандлов: hermes-telegram/hermes-api-server/... не содержат registry-тулы
+    # hermes-cli, а get_toolset(alias) мержит цель алиаса. Без этого Telegram-сессия
+    # (default_toolset=hermes-telegram) не видела advisor_consensus в agent.tools.
+    try:
+        from tools.toolsets import TOOLSETS
+        for bundle in sorted(TOOLSETS):
+            if bundle.startswith("hermes-") and bundle != "hermes-cli":
+                registry.register_toolset_alias(bundle, "hermes-cli")
+    except Exception as exc:
+        logger.warning("savant: алиасы hermes-* бандлов не выставлены: %s", exc)
+    return True
+
+
 # ─────────────────────────── клиент ───────────────────────────
 
 class _Completions:
@@ -2302,6 +2644,12 @@ class SavantClient:
         level["effort"] = decision.get("effective_effort")
         provider = str(level.get("provider") or cfg["provider"])
 
+        # Контекст хода для агентского тула advisor_consensus: ядро вызовет его handler
+        # посреди этого же хода (тот же turn_key), из него берём советника/лимиты.
+        # session_id (из target_extra_body) изолирует параллельные ходы друг от друга.
+        _remember_active_turn({"key": key, "client": self, "cfg": cfg, "level": level,
+                               "level_name": level_name, "branch": domain, "messages": messages})
+
         # 1) советник (уровни base/plus/ultra) — один раз на ход, на исходных сообщениях
         advisor_fresh: bool | None = None
         if level.get("reference"):
@@ -2320,6 +2668,9 @@ class SavantClient:
 
         forwarded = dict(api_kwargs)
         forwarded["messages"] = messages
+        # advisor_consensus предлагается модели только на plus/ultra (см. CONSENSUS_LEVELS).
+        if isinstance(forwarded.get("tools"), list):
+            forwarded["tools"] = _gate_consensus_tools(forwarded["tools"], cfg, level_name)
         # effort ступени (например max у ultra) — напрямую в запрос main-модели:
         # иначе quasar-v0.2 не резолвится в ступень и thinking до mimo не доходит.
         if str(level.get("effort") or ""):
@@ -2391,16 +2742,18 @@ class SavantClient:
 
         if cfg.get("debug_badge"):
             advisor_state = self._advisor_state.get(key)
+            consensus_state = consensus_summary(key)
             if forwarded.get("stream"):
                 # think-токены приходят в usage-чанке: бейдж считаем в конце стрима.
                 def _badge_builder(_usage: dict | None = None) -> str:
                     return build_badge(decision, level, advisor_state, advisor_fresh,
-                                       think_tokens=(_usage or {}).get("reasoning_tokens"))
+                                       think_tokens=(_usage or {}).get("reasoning_tokens"),
+                                       consensus=consensus_state)
                 out = _append_badge_stream(out, _badge_builder)
             else:
                 think = _usage_dict(getattr(response, "usage", None)).get("reasoning_tokens")
                 badge = build_badge(decision, level, advisor_state, advisor_fresh,
-                                    think_tokens=think)
+                                    think_tokens=think, consensus=consensus_state)
                 logger.debug("бейдж → %s", badge)
                 out = _append_badge(out, badge)
         if trace is not None:
@@ -2423,6 +2776,9 @@ class SavantClient:
         иначе в логе появлялось бы несколько строк на один ход.
         """
         usage = record["main"].get("usage") or {}
+        # Консенсус-раунды копятся в состоянии хода по мере вызовов тула advisor_consensus;
+        # на запись трейса кладём актуальный список [{round, verdict, ms, status}].
+        record["consensus"] = consensus_trace(key)
         with self._lock:
             turn = self._turn_usage.get(key)
             if turn is None:
