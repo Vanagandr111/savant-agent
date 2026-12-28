@@ -1,6 +1,7 @@
 import { stripAnsi } from '@hermes/shared/ansi'
 
 import { type ToolTitleKey, translateNow } from '@/i18n'
+import { atlasToolLabel, isAtlasTool } from '@/lib/atlas-tools'
 import { normalizeExternalUrl } from '@/lib/external-link'
 import { isLocalFilesystemImageTarget, mediaKind } from '@/lib/media'
 import { shellCopy } from '@/lib/shell-copy'
@@ -1540,9 +1541,10 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
 
   const unavailable = part.result === undefined && part.completedAt !== undefined
 
+  const atlasTool = isAtlasTool(part.toolName)
   const title = unavailable
     ? translateNow(part.interrupted ? 'assistant.tool.resultInterrupted' : 'assistant.tool.resultUnavailable')
-    : titleParts.title
+    : atlasTool ? atlasToolLabel(part.toolName, argsRecord) : titleParts.title
 
   const titleEnriched = title !== baseTitle
   const baseSubtitle = error || toolSubtitle(part, argsRecord, resultRecord)
@@ -1591,7 +1593,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     detail,
     detailLabel: error ? 'Error details' : toolDetailLabel(part.toolName),
     durationLabel: durationLabel(resultRecord),
-    icon: meta.icon,
+    icon: atlasTool ? 'book' : meta.icon,
     imageUrl: toolImageUrl(argsRecord, resultRecord),
     inlineDiff,
     previewTarget: toolPreviewTarget(part.innerToolName || part.toolName, argsRecord, resultRecord),
@@ -1606,6 +1608,6 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     subtitle,
     title,
     titleAction: unavailable ? undefined : titleParts.action,
-    tone: meta.tone
+    tone: atlasTool ? 'agent' : meta.tone
   }
 }

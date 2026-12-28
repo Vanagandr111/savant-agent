@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from agent.memory_provider import MemoryProvider, RecallStatus
 from atlas.resolve import resolve_active_core
+from atlas.session_flag import is_atlas_enabled
 from atlas.vault import AtlasVault
 
 logger = logging.getLogger(__name__)
@@ -82,12 +83,17 @@ def build_prefetch_context(
 ) -> dict[str, Any]:
     """Build ``{text, count, core}`` for the active core (deterministic, bounded)."""
     vault_instance = vault or AtlasVault(hermes_home=hermes_home)
+    if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+        return {"text": "", "count": 0, "core": None, "core_name": None,
+                "hint": False, "notes": []}
     active = resolve_active_core(session_id=session_id, hermes_home=hermes_home, vault=vault_instance)
     if active is None:
-        return {"text": "", "count": 0, "core": None, "hint": False}
+        return {"text": "", "count": 0, "core": None, "core_name": None,
+                "hint": False, "notes": []}
     if not active.get("core_exists"):
         hint = active.get("hint") or ""
-        return {"text": hint, "count": 0, "core": active.get("slug"), "hint": bool(hint)}
+        return {"text": hint, "count": 0, "core": active.get("slug"),
+                "core_name": active.get("name") or active.get("slug"), "hint": bool(hint), "notes": []}
     slug = active["slug"]
     note_results = _relevant_notes(vault_instance, query, slug)
     header_lines = [
@@ -111,7 +117,13 @@ def build_prefetch_context(
             note_lines.pop()
         lines = header_lines + (["Notes:"] + note_lines if note_lines else [])
         text = "\n".join(lines).strip()[:PREFETCH_CHAR_BUDGET].rstrip()
-    return {"text": text, "count": len(note_results), "core": slug, "hint": False}
+    notes = [
+        {"path": str(item.get("path") or ""),
+         "title": _clip_line(item.get("title") or Path(str(item.get("path") or "")).stem, 120)}
+        for item in note_results
+    ]
+    return {"text": text, "count": len(note_results), "core": slug,
+            "core_name": active.get("name") or slug, "hint": False, "notes": notes}
 
 
 def build_prefetch_text(
@@ -159,6 +171,7 @@ class AtlasMemoryProvider(MemoryProvider):
         self._agent_context = "primary"
         self._last_recall_count = 0
         self._last_core_found = False
+        self._last_prefetch_meta: dict[str, Any] = {}
         self._initialized = False
 
     @property
@@ -209,7 +222,15 @@ class AtlasMemoryProvider(MemoryProvider):
             return ""
         self._last_recall_count = int(data.get("count") or 0)
         self._last_core_found = bool(data.get("core") and not data.get("hint"))
+        self._last_prefetch_meta = {
+            "core": data.get("core"),
+            "core_name": data.get("core_name"),
+            "notes": list(data.get("notes") or []),
+        }
         return str(data.get("text") or "")
+
+    def prefetch_metadata(self) -> Optional[dict[str, Any]]:
+        return dict(self._last_prefetch_meta) if self._last_prefetch_meta else None
 
     def recall_status(self) -> Optional[RecallStatus]:
         if not self._last_core_found:
@@ -230,7 +251,9 @@ class AtlasMemoryProvider(MemoryProvider):
 
     def on_pre_compress(self, messages: list[dict[str, Any]]) -> str:
         """Best-effort raw checkpoint under ``cores/<slug>/raw/``; no LLM calls."""
-        if self._agent_context not in ("primary", ""):
+        if self._agent_context not in ("primary", "") or not is_atlas_enabled(
+            self._session_id, hermes_home=self._hermes_home
+        ):
             return ""
         try:
             vault = self._vault_instance()
@@ -256,7 +279,9 @@ class AtlasMemoryProvider(MemoryProvider):
 
     def on_session_end(self, messages: list[dict[str, Any]]) -> None:
         """Cheap trigger: enqueue background Librarian ingest for contentful sessions."""
-        if self._agent_context not in ("primary", ""):
+        if self._agent_context not in ("primary", "") or not is_atlas_enabled(
+            self._session_id, hermes_home=self._hermes_home
+        ):
             return
         try:
             from atlas import librarian

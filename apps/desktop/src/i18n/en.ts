@@ -3621,6 +3621,7 @@ export const en: Translations = {
     terminal: 'Terminal',
     files: 'Files',
     review: 'Review',
+    chatSettings: 'Chat settings',
     logs: 'Logs',
     cronJobs: 'Cron jobs',
     groupAriaGrouped: 'Show sessions as a single list',

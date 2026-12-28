@@ -664,6 +664,8 @@ export interface SessionInfo {
   actual_cost_usd?: null | number
   estimated_cost_usd?: null | number
   is_active: boolean
+  atlas_enabled?: boolean
+  custom_system_prompt?: string
   /** Cron run rows only (`source === 'cron'`): the scheduler still OWNS this
    *  never-closed run — its in-flight execution is held by a live process.
    *  Unlike {@link is_active} (a 300s activity window) it stays true through a

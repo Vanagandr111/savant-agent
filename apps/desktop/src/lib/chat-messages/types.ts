@@ -65,6 +65,7 @@ export interface FailedTurnRetry {
 }
 
 export type ChatMessage = {
+  atlasPrefetch?: { core?: null | string; core_name?: null | string; notes: { path: string; title: string }[] }
   id: string
   role: SessionMessage['role']
   parts: ChatMessagePart[]

@@ -1117,6 +1117,24 @@ export function deleteSession(id: string, profile?: ProfileScope): Promise<{ ok:
   return mutateSessionHttp(id, 'DELETE', {}, profile)
 }
 
+export function setSessionAtlasEnabled(
+  id: string,
+  enabled: boolean,
+  profile?: ProfileScope
+): Promise<{ ok: boolean; atlas_enabled: boolean }> {
+  return mutateSessionHttp(id, 'PATCH', { atlas_enabled: enabled },
+    profile && typeof profile === 'object' ? profile : sessionWriteProfile(profile))
+}
+
+export function setSessionCustomPrompt(
+  id: string,
+  prompt: string,
+  profile?: ProfileScope
+): Promise<{ ok: boolean; custom_system_prompt: string }> {
+  return mutateSessionHttp(id, 'PATCH', { custom_system_prompt: prompt },
+    profile && typeof profile === 'object' ? profile : sessionWriteProfile(profile))
+}
+
 export function renameSession(
   id: string,
   title: string,

@@ -21,6 +21,7 @@ import { OVERVIEW_PANE_ID } from '@/store/overview-pane'
 import { $visiblePreviewTabs, browserTabFor, newBrowserTab, openBrowserTab } from '@/store/preview'
 import { PREVIEW_TILE_PREFIX } from '@/store/preview-explicit'
 import { openReview } from '@/store/review'
+import { $chatSettingsOpen, CHAT_SETTINGS_PANE_ID, openChatSettings } from '@/store/chat-settings-pane'
 import { $focusedWorkspaceCwd } from '@/store/session-states'
 
 import { $widthClass } from './breakpoints'
@@ -265,6 +266,7 @@ export function PortalPanelAddToolMenu({ groupId, shownPanes }: { groupId: strin
   const terminalOpen = useStore($paneVisible('terminal'))
   const previewTabs = useStore($visiblePreviewTabs)
   const activeTabId = useStore($rightRailActiveTabId)
+  const chatSettingsOpen = useStore($chatSettingsOpen)
   const browserTab = browserTabFor(previewTabs, activeTabId)
   const browserPaneId = browserTab ? `${PREVIEW_TILE_PREFIX}:${browserTab.id}` : null
   const browserOpen = useStore($paneVisible(browserPaneId ?? ''))
@@ -316,6 +318,13 @@ export function PortalPanelAddToolMenu({ groupId, shownPanes }: { groupId: strin
       label: t.sidebar.review,
       open: reviewOpen,
       onSelect: () => openOrFocus('review', reviewOpen, () => openReview($focusedWorkspaceCwd.get() ?? undefined))
+    },
+    {
+      icon: 'settings-gear',
+      id: CHAT_SETTINGS_PANE_ID,
+      label: t.sidebar.chatSettings,
+      open: chatSettingsOpen,
+      onSelect: () => openOrFocus(CHAT_SETTINGS_PANE_ID, chatSettingsOpen, openChatSettings)
     }
   ]
 

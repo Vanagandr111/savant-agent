@@ -851,6 +851,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
         : {}),
       ...(message.display_kind === 'process_complete' ? { asyncResultKind: 'process' as const } : {}),
       ...pluginCardField(message),
+      ...(((message.display_metadata as any)?.atlas_prefetch) ? { atlasPrefetch: (message.display_metadata as any).atlas_prefetch } : {}),
       timestamp: earliestTimestamp(message.timestamp, ...parts.map(part => part.timestamp)),
       ...(rowId !== undefined ? { rowId } : {}),
       ...promptSubmission(message),

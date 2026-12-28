@@ -51,7 +51,7 @@ import { PREVIEW_TILE_PREFIX } from '@/store/preview-explicit'
 import { $lastApprovalContentPane } from '@/store/session-focus'
 import { $portalShell } from '@/store/shell-variant'
 import { isRegisteredToolPanelPane, registerToolPanelPreparer } from '@/store/tool-panel-panes'
-const TOOLS = ['files', 'review', 'terminal']
+const TOOLS = ['files', 'review', 'chat-settings', 'terminal']
 const WIDTH_PROPERTY = '--developer-tool-panel-width'
 
 /** The redesign's tool panel has ONE width, whatever tool it shows: a user's resize (px), or null for

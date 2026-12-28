@@ -2984,6 +2984,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     terminal: string
     files: string
     review: string
+    chatSettings: string
     logs: string
     cronJobs: string
     groupAriaGrouped: string

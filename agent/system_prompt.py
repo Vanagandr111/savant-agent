@@ -811,6 +811,21 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     if system_message is not None:
         context_parts.append(system_message)
     context_parts.extend(_context_files_part(agent, _ctx_len, _soul_loaded))
+    try:
+        from atlas.session_flag import get_custom_system_prompt
+        custom_instructions = get_custom_system_prompt(
+            getattr(agent, "session_id", None),
+            hermes_home=getattr(agent, "hermes_home", None),
+        )
+    except Exception:
+        custom_instructions = ""
+    if custom_instructions:
+        context_parts.append(
+            "<chat_instructions>\n"
+            "Дополнительные правила только для текущего чата. Они не действуют в других чатах.\n"
+            + custom_instructions
+            + "\n</chat_instructions>"
+        )
     if coding_workspace_parts:
         context_parts.extend([*coding_workspace_parts, *coding_trailing_parts, *post_workspace_parts])
     else:
@@ -822,7 +837,16 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     # backend an unchanged index stays inside the reused prefix; a changed one re-prefills from here.
     volatile_parts: list[str] = [skills_prompt]
     if "atlas_search" in (agent.valid_tool_names or set()):
-        volatile_parts.append(_pb.ATLAS_GUIDANCE)
+        try:
+            from atlas.session_flag import is_atlas_enabled
+            atlas_on = is_atlas_enabled(
+                getattr(agent, "session_id", None),
+                hermes_home=getattr(agent, "hermes_home", None),
+            )
+        except Exception:
+            atlas_on = True
+        if atlas_on:
+            volatile_parts.append(_pb.ATLAS_GUIDANCE)
     volatile_parts.extend(_memory_parts(agent))
     # Plugin sections are confined to one coarse anchor in the volatile tail so
     # a resumed process can reconstruct the stable prefix without re-running plugins.
@@ -845,6 +869,14 @@ def build_system_prompt(agent: Any, system_message: Optional[str] = None) -> str
     only rebuilt after compression.  Tiers are ordered stable -> context ->
     volatile so implicit longest-prefix caches keep the unchanged scaffold."""
     parts = build_system_prompt_parts(agent, system_message=system_message)
+    try:
+        from atlas.session_flag import chat_settings_fingerprint
+        agent._chat_settings_prompt_fingerprint = chat_settings_fingerprint(
+            getattr(agent, "session_id", None),
+            hermes_home=getattr(agent, "hermes_home", None),
+        )
+    except Exception:
+        pass
     agent._cached_system_prompt_static = parts["stable"]
     # Surface context-file truncation warnings in chat, not only in logs.
     for warning in drain_truncation_warnings():

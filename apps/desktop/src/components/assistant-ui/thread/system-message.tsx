@@ -21,6 +21,7 @@ import type { FailedTurnRetry } from '@/lib/chat-messages'
 import { LinkifiedText } from '@/lib/external-link'
 import { triggerHaptic } from '@/lib/haptics'
 import { cn } from '@/lib/utils'
+import { AtlasPrefetchPlaque } from './atlas-prefetch'
 import { $cronRunReadOnlyVerdicts, $readOnlyStoredTranscripts, isReadOnlyRuntimeId } from '@/store/read-only-transcript'
 import { isWatchWindow } from '@/store/windows'
 
@@ -208,6 +209,7 @@ const SystemMessageBody: FC = () => {
   const asyncResult = useAuiState(s => s.message.metadata.custom?.asyncResult)
   const processResult = useAuiState(s => s.message.metadata.custom?.asyncResultKind === 'process')
   const pluginCard = useClaimedPluginCard()
+  const atlasPrefetch = useAuiState(s => (s.message.metadata?.custom as any)?.atlasPrefetch)
 
   const contentRefused = useAuiState(
     s => s.message.metadata.custom?.contentRefused as undefined | { notice?: string }
@@ -217,6 +219,14 @@ const SystemMessageBody: FC = () => {
   // and non-interactive, with a short notice. Not a user bubble, not a reply.
   if (contentRefused) {
     return <ContentRefusedNote notice={contentRefused.notice ?? t.assistant.thread.contentRefusedNotice} userText={text} />
+  }
+
+  if (atlasPrefetch?.notes?.length) {
+    return (
+      <MessagePrimitive.Root className="w-full min-w-0 self-start" data-role="system" data-slot="aui_system-message-root">
+        <AtlasPrefetchPlaque meta={atlasPrefetch} />
+      </MessagePrimitive.Root>
+    )
   }
 
   if (!text) {

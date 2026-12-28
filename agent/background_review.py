@@ -1358,6 +1358,12 @@ def _publish_review_summary(agent: Any, actions: list[str]) -> None:
 def _schedule_atlas_librarian_ingest(agent: Any, messages_snapshot: list[dict], *, explicit: bool) -> Optional[dict[str, Any]]:
     """Soft, config-gated Atlas ingest after background review / explicit /refine."""
     try:
+        from atlas.session_flag import is_atlas_enabled
+        if not is_atlas_enabled(
+            str(getattr(agent, "session_id", "") or ""),
+            hermes_home=getattr(agent, "hermes_home", None),
+        ):
+            return None
         from atlas import librarian
 
         return librarian.schedule_after_review(

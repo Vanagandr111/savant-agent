@@ -2792,6 +2792,7 @@ export const ruOverrides = {
     terminal: 'Терминал',
     files: 'Файлы',
     review: 'Проверка',
+    chatSettings: 'Настройки чата',
     logs: 'Журналы',
     cronJobs: 'Cron-задачи',
     groupAriaGrouped: 'Показать сеансы одним списком',
