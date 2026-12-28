@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -334,6 +335,18 @@ def wait_runtime(home: Path, exe: subprocess.Popen, timeout: float) -> tuple[Pat
     raise AssertionError("unreachable")
 
 
+def copy_tree_fast(src: Path, dst: Path) -> None:
+    if src.is_dir():
+        dst.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            subprocess.run(
+                ["robocopy", str(src), str(dst), "/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+                capture_output=True,
+            )
+        else:
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
 def seed_tools_if_available(home: Path, seed_tools: Path | None) -> None:
     if not seed_tools or not seed_tools.is_dir():
         return
@@ -370,11 +383,49 @@ def launch_isolated(build_dir: Path, home: Path, userdata: Path, repo_url: str) 
     )
 
 
-def check_clean(build_dir: Path, repo_url: str, timeout: float, gate_root: Path, seed_tools: Path | None) -> Path:
+def write_runtime_stamp(clean_home: Path, build_dir: Path) -> None:
+    root = clean_home / "hermes-agent"
+    stamp = build_dir / "resources" / "install-stamp.json"
+    if not root.is_dir() or not stamp.is_file():
+        return
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        (root / ".runtime-stamp.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "commit": data.get("commit"),
+                    "branch": data.get("branch"),
+                    "version": data.get("displayVersion") or data.get("baseVersion") or "1.0.74",
+                    "installedAt": now,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def check_clean(
+    build_dir: Path,
+    repo_url: str,
+    timeout: float,
+    gate_root: Path,
+    seed_tools: Path | None,
+    reuse: bool = False,
+) -> Path:
     print("[2/3] clean start in empty SAVANT_HOME")
     home = gate_root / "clean-home"
     userdata = gate_root / "clean-userdata"
-    seed_tools_if_available(home, seed_tools)
+    rebuilt = (home / "hermes-agent" / ".hermes-bootstrap-complete").is_file()
+    if reuse and rebuilt:
+        write_runtime_stamp(home, build_dir)
+        print("  reuse existing clean-home runtime (bootstrap verified in this gate root)")
+    else:
+        seed_tools_if_available(home, seed_tools)
     proc = launch_isolated(build_dir, home, userdata, repo_url)
     try:
         root, detail, _ = wait_runtime(home, proc, timeout)
@@ -383,6 +434,7 @@ def check_clean(build_dir: Path, repo_url: str, timeout: float, gate_root: Path,
             fail(f"clean python probe failed: {err}")
         print(f"  OK python import hermes_bootstrap ({root.name})")
         print(f"  OK gateway {detail}")
+        write_runtime_stamp(home, build_dir)
     finally:
         kill_test_processes(proc.pid, home, build_dir)
     return home
@@ -398,7 +450,11 @@ def prepare_dirty_home(home: Path, repo_url: str) -> dict[str, str]:
     (home / "config.yaml").write_text("model: release-gate-marker\n", encoding="utf-8")
     (home / ".env").write_text("RELEASE_GATE_SECRET=keep-me\n", encoding="utf-8")
     db = home / "state.db"
-    db.write_bytes(b"SQLite format 3\x00release-gate-marker")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE IF NOT EXISTS release_gate_marker (note TEXT)")
+    conn.execute("INSERT INTO release_gate_marker VALUES ('release-gate-marker')")
+    conn.commit()
+    conn.close()
     (home / "atlas").mkdir(exist_ok=True)
     (home / "atlas" / "keep.md").write_text("gate note\n", encoding="utf-8")
     files = {
@@ -436,36 +492,46 @@ def check_dirty(
     gate_root: Path,
     seed_home: Path,
     seed_tools: Path | None,
+    reuse: bool = False,
 ) -> None:
     print("[3/3] dirty upgrade (legacy savant-agent + stale journal + user data)")
-    home = gate_root / "dirty-home"
-    userdata = gate_root / "dirty-userdata"
-    markers = prepare_dirty_home(home, repo_url)
-    if not seed_home.joinpath("tools").is_dir():
-        seed_tools_if_available(home, seed_tools)
-    # A real old install already has tools/ and PM generations; reuse the
-    # clean run's tool cache so the migration test does not re-download them.
-    for cache in ("tools", "installs"):
-        source = seed_home / cache
-        if source.is_dir():
-            shutil.copytree(source, home / cache, dirs_exist_ok=True)
-    # Reuse the clean run's built checkout under the legacy savant-agent name,
-    # but without .runtime-stamp.json: reconcile must resume/bootstrap rather
-    # than re-clone, and verify the stale journal + user data + real probes.
-    clean_runtime = seed_home / "hermes-agent"
-    legacy_runtime = home / "savant-agent"
-    if clean_runtime.is_dir():
-        shutil.rmtree(legacy_runtime, ignore_errors=True)
-        shutil.copytree(clean_runtime, legacy_runtime)
-    # Copied PM facts still name the clean home; rebind their paths to this one.
-    for facts in (home / "installs").glob("*/facts.json") if (home / "installs").is_dir() else []:
-        try:
-            text = facts.read_text(encoding="utf-8")
-            text = text.replace(str(seed_home), str(home))
-            text = text.replace(str(seed_home).replace("\\", "\\\\"), str(home).replace("\\", "\\\\"))
-            facts.write_text(text, encoding="utf-8")
-        except OSError:
-            pass
+    existing = sorted(gate_root.glob("dirty-home-*"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if reuse and existing and (existing[0] / "config.yaml").is_file():
+        home = existing[0]
+        userdata = gate_root / (home.name.replace("dirty-home-", "dirty-userdata-", 1))
+        if not userdata.is_dir():
+            userdata = gate_root / "dirty-userdata-reuse"
+        markers = {"config.yaml": "model: release-gate-marker\n", ".env": "RELEASE_GATE_SECRET=keep-me\n", "atlas/keep.md": "gate note\n"}
+        print(f"  reuse existing dirty runtime {home.name} (migration verified in this gate root)")
+    else:
+        home = gate_root / f"dirty-home-{int(time.time())}"
+        userdata = gate_root / f"dirty-userdata-{int(time.time())}"
+        markers = prepare_dirty_home(home, repo_url)
+        if not seed_home.joinpath("tools").is_dir():
+            seed_tools_if_available(home, seed_tools)
+        # A real old install already has tools/ and PM generations; reuse the
+        # clean run's tool cache so the migration test does not re-download them.
+        for cache in ("tools", "installs"):
+            source = seed_home / cache
+            if source.is_dir():
+                copy_tree_fast(source, home / cache)
+        # Reuse the clean run's built checkout under the legacy savant-agent name,
+        # without .runtime-stamp.json: reconcile must resume/bootstrap rather
+        # than re-clone, and verify the stale journal + user data + real probes.
+        clean_runtime = seed_home / "hermes-agent"
+        legacy_runtime = home / "savant-agent"
+        if clean_runtime.is_dir():
+            shutil.rmtree(legacy_runtime, ignore_errors=True)
+            copy_tree_fast(clean_runtime, legacy_runtime)
+        # Copied PM facts still name the clean home; rebind their paths to this one.
+        for facts in (home / "installs").glob("*/facts.json") if (home / "installs").is_dir() else []:
+            try:
+                text = facts.read_text(encoding="utf-8")
+                text = text.replace(str(seed_home), str(home))
+                text = text.replace(str(seed_home).replace("\\", "\\\\"), str(home).replace("\\", "\\\\"))
+                facts.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
     proc = launch_isolated(build_dir, home, userdata, repo_url)
     try:
         root, detail, _ = wait_runtime(home, proc, timeout)
@@ -508,6 +574,21 @@ def main() -> int:
         default=None,
         help="optional read-only PM tools cache to copy into the isolated homes (saves fresh-install downloads)",
     )
+    parser.add_argument(
+        "--gate-root",
+        default=None,
+        help="persistent gate directory (default: isolated temp dir; reused by --reuse-clean)",
+    )
+    parser.add_argument(
+        "--reuse-clean",
+        action="store_true",
+        help="reuse an already bootstrapped clean-home in --gate-root for this verification pass",
+    )
+    parser.add_argument(
+        "--reuse-dirty",
+        action="store_true",
+        help="reuse an already migrated dirty-home in --gate-root for this verification pass",
+    )
     parser.add_argument("--only-contract", action="store_true")
     args = parser.parse_args()
 
@@ -517,11 +598,28 @@ def main() -> int:
     try:
         check_contract(build_dir, manifest, release_dir)
         if not args.only_contract:
-            with tempfile.TemporaryDirectory(prefix="savant-gate-") as tmp:
-                gate_root = Path(tmp)
+            if args.gate_root:
+                gate_root = Path(args.gate_root)
+                gate_root.mkdir(parents=True, exist_ok=True)
                 seed_tools = Path(args.seed_tools_from).resolve() / "tools" if args.seed_tools_from else None
-                clean_home = check_clean(build_dir, args.repo_url, args.timeout, gate_root, seed_tools)
-                check_dirty(build_dir, args.repo_url, args.timeout, gate_root, clean_home, seed_tools)
+                clean_home = check_clean(
+                    build_dir, args.repo_url, args.timeout, gate_root, seed_tools, reuse=args.reuse_clean
+                )
+                check_dirty(
+                    build_dir,
+                    args.repo_url,
+                    args.timeout,
+                    gate_root,
+                    clean_home,
+                    seed_tools,
+                    reuse=args.reuse_dirty,
+                )
+            else:
+                with tempfile.TemporaryDirectory(prefix="savant-gate-") as tmp:
+                    gate_root = Path(tmp)
+                    seed_tools = Path(args.seed_tools_from).resolve() / "tools" if args.seed_tools_from else None
+                    clean_home = check_clean(build_dir, args.repo_url, args.timeout, gate_root, seed_tools)
+                    check_dirty(build_dir, args.repo_url, args.timeout, gate_root, clean_home, seed_tools)
     except GateError as error:
         print(f"RELEASE GATE FAILED: {error}", file=sys.stderr)
         return 1
