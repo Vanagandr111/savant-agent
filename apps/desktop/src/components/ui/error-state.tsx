@@ -56,7 +56,7 @@ export function ErrorState({ children, className, description, icon, title }: Er
         )}
 
         {typeof description === 'string' ? (
-          <p className="max-w-prose text-center text-sm leading-5 text-muted-foreground">{description}</p>
+          <p className="max-w-prose break-words [overflow-wrap:anywhere] text-center text-sm leading-5 text-muted-foreground">{description}</p>
         ) : (
           description
         )}

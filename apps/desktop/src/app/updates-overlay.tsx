@@ -520,7 +520,7 @@ function ErrorView({
     <ErrorState
       className="px-6 pb-6 pt-7 pr-8"
       description={
-        <DialogDescription className="max-w-prose text-center text-sm leading-5 text-muted-foreground">
+        <DialogDescription className="max-w-prose break-words [overflow-wrap:anywhere] text-center text-sm leading-5 text-muted-foreground">
           {message || u.errorBody}
         </DialogDescription>
       }

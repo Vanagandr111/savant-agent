@@ -375,7 +375,9 @@ def seed_tools_if_available(home: Path, seed_tools: Path | None) -> None:
         shutil.copytree(seed_tools, target, dirs_exist_ok=True)
 
 
-def launch_isolated(build_dir: Path, home: Path, userdata: Path, repo_url: str) -> subprocess.Popen:
+def launch_isolated(
+    build_dir: Path, home: Path, userdata: Path, repo_url: str, extra_env: dict[str, str] | None = None
+) -> subprocess.Popen:
     env = os.environ.copy()
     env.pop("HERMES_DESKTOP_HERMES_ROOT", None)
     env["SAVANT_HOME"] = str(home)
@@ -383,6 +385,8 @@ def launch_isolated(build_dir: Path, home: Path, userdata: Path, repo_url: str) 
     env["HERMES_REPO_URL"] = repo_url
     env["HERMES_INSTALL_VERBOSE"] = "1"
     env["SAVANT_RELEASE_GATE"] = "1"
+    if extra_env:
+        env.update(extra_env)
     # The gateway API binds port 0 by default; no shared port with the live app.
     for key in ("HERMES_GATEWAY_PORT", "HERMES_API_PORT", "HERMES_DASHBOARD_PORT"):
         env.pop(key, None)
@@ -487,13 +491,30 @@ def verify_runtime_swap(
     log = home / "logs" / "desktop.log"
     before = log.stat().st_size if log.is_file() else 0
     userdata = home.parent / (home.name.replace("clean-home", "clean-userdata") + "-swap")
-    proc = launch_isolated(build_dir, home, userdata, str(REPO))
+    proc = launch_isolated(
+        build_dir, home, userdata, str(REPO), extra_env={"SAVANT_UPDATE_SELFTEST": "1"}
+    )
     try:
         root_after, detail, _ = wait_runtime(home, proc, timeout)
+        deadline = time.time() + 90
+        selftest_ok = False
+        while time.time() < deadline:
+            new_log = log.read_text(encoding="utf-8", errors="replace")[before:] if log.is_file() else ""
+            if "[selftest] update-routing ok" in new_log:
+                selftest_ok = True
+                break
+            if "[selftest] update-routing failed" in new_log:
+                break
+            time.sleep(2)
         new_log = log.read_text(encoding="utf-8", errors="replace")[before:] if log.is_file() else ""
         if "[bootstrap] starting at" in new_log or "reconcile reset:" in new_log:
             fail("runtime swap triggered a re-bootstrap/reconcile reset")
+        if "Could not resolve the stable source channel" in new_log or "ls-remote --tags" in new_log:
+            fail("update check after runtime swap reached git ls-remote/source channel")
+        if not selftest_ok:
+            fail("packaged self update routing selftest failed (see desktop.log)")
         print("  OK runtime swap start: no bootstrap / no reconcile reset")
+        print("  OK update routing after swap: stable/dev feeds only, no git ls-remote")
         print(f"  OK gateway after swap {detail}")
     finally:
         kill_test_processes(proc.pid, home, build_dir)

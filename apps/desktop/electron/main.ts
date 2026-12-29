@@ -3717,7 +3717,61 @@ function emitUpdateProgress(payload) {
   }
 }
 
+function isSavantSelfPackaged(): boolean {
+  return IS_PACKAGED && INSTALL_STAMP?.updateMechanism === 'self'
+}
+
+async function savantSelfUpdateStatus(): Promise<UpdaterStatusWire> {
+  const info = await savantCheckUpdate()
+  const channel = readSavedUpdateChannel(path.join(HERMES_HOME, 'config.yaml'), currentUpdateInstallId())
+
+  return {
+    supported: true,
+    mechanism: process.platform === 'win32' ? 'windows-handoff' : 'posix-handoff',
+    ...(info.error ? { error: info.error } : {}),
+    updateAvailable: info.available,
+    currentVersion: info.current,
+    sourceVersion: info.version,
+    behind: info.available ? null : 0,
+    targetSha: null,
+    rollback: info.rollback === true,
+    channel,
+    channelSelectable: true,
+    fetchedAt: Date.now()
+  }
+}
+
+async function runSavantSelfUpdateSelftest(): Promise<void> {
+  try {
+    const configPath = path.join(HERMES_HOME, 'config.yaml')
+    const installId = currentUpdateInstallId()
+    const before = readSavedUpdateChannel(configPath, installId)
+
+    writeSavedUpdateChannel(configPath, installId, 'main', resolveUpdateRoot())
+    const devFeed = savantUpdateFeedUrl()
+    const devStatus = await checkUpdates({ force: true })
+    writeSavedUpdateChannel(configPath, installId, 'stable', resolveUpdateRoot())
+    const stableFeed = savantUpdateFeedUrl()
+    const stableStatus = await checkUpdates({ force: true })
+    writeSavedUpdateChannel(configPath, installId, before, resolveUpdateRoot())
+
+    rememberLog(
+      `[selftest] update-routing ok devFeed=${devFeed} stableFeed=${stableFeed} ` +
+        `devError=${devStatus.error ?? ''} stableError=${stableStatus.error ?? ''}`
+    )
+  } catch (error) {
+    rememberLog(`[selftest] update-routing failed ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 async function checkUpdates(opts: { force?: boolean } = {}): Promise<UpdaterStatusWire> {
+  // Packaged Savant builds are owned by their HTTP feed, never by a git
+  // checkout: runtime.zip has no .git and an ls-remote source-channel probe
+  // must never run there.
+  if (isSavantSelfPackaged()) {
+    return savantSelfUpdateStatus()
+  }
+
   // A packaged install delegates to the update owner named by its stamp.
   let strategy: UpdaterStrategy | null = null
 
@@ -4623,6 +4677,33 @@ async function releaseBackendLock(updateRoot: string, tag: string): Promise<{ un
 //
 // Detection (checkUpdates / commit changelog / "N behind") stays in the UI;
 // only this apply action changed.
+async function applySavantSelfUpdate(): Promise<UpdaterApplyResultWire> {
+  const info = await savantCheckUpdate({ manual: true })
+  if (!info.available || !info.url || !info.version) {
+    return { ok: false, error: 'no-update', message: 'Нет доступного обновления Savant.' }
+  }
+  const cancelled = await cancelBootstrapForUpdate({
+    abort: () => bootstrapAbortController?.abort(),
+    settle: bootstrapSettlePromise,
+    log: rememberLog
+  })
+  if (!cancelled) {
+    return { ok: false, error: 'bootstrap-busy', message: 'Настройка Savant ещё завершается. Повторите после её окончания.' }
+  }
+  try {
+    await installUpdateAndQuit({
+      version: info.version,
+      url: info.url,
+      current: info.current,
+      ...(info.shellSha256 ? { shellSha256: info.shellSha256 } : {}),
+      ...(info.plan ? { plan: info.plan } : {})
+    })
+    return { ok: true, mechanism: process.platform === 'win32' ? 'windows-handoff' : 'posix-handoff', handedOff: false }
+  } catch (error) {
+    return { ok: false, error: 'apply-failed', message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 async function applyUpdates(): Promise<UpdaterApplyResultWire> {
   return updateOperation.apply(async (): Promise<UpdaterApplyResultWire> => {
     updateInFlight = true
@@ -4641,6 +4722,10 @@ async function applyUpdates(): Promise<UpdaterApplyResultWire> {
 
       if (managedBusy) {
         return managedBusy
+      }
+
+      if (isSavantSelfPackaged()) {
+        return await applySavantSelfUpdate()
       }
 
       const packaged: UpdaterStrategy | null = await resolvePackagedUpdateStrategy()
@@ -12035,6 +12120,9 @@ async function startSavant(requestedProfile?: string, inheritsPrimary = false) {
     updatePromptGate.setBackendReady(true)
     updateBootProgress({ phase: 'backend.ready', message: 'Savant gateway is ready', progress: 94, running: true, error: null })
     bootstrapRepairAttempt = 0
+    if (process.env.SAVANT_UPDATE_SELFTEST === '1' && isSavantSelfPackaged()) {
+      setTimeout(() => void runSavantSelfUpdateSelftest(), 1000)
+    }
 
     // The primary descriptor names its own profile: a profile-less descriptor
     // reads as "default" downstream and breaks per-source profile memory when
@@ -17252,6 +17340,9 @@ async function reconcileFeedAvailability(base: UpdaterStatusWire): Promise<Updat
 ipcMain.handle(
   'hermes:updates:check',
   async (_event: Electron.IpcMainInvokeEvent, opts?: { force?: boolean }): Promise<UpdaterStatusWire> => {
+    if (isSavantSelfPackaged()) {
+      return savantSelfUpdateStatus()
+    }
     try {
       return await reconcileFeedAvailability(await checkUpdates({ force: Boolean(opts?.force) }))
     } catch (error) {
@@ -17287,8 +17378,8 @@ ipcMain.handle('hermes:updates:channel:set', async (_event, name: unknown): Prom
       channel,
       resolveUpdateRoot()
     )
-    const status = await checkUpdates({ force: true })
-    return reconcileFeedAvailability(status)
+    // Feed-only: never fall through to the checkout/source-channel probe.
+    return checkUpdates({ force: true })
   }
 
   const status = await resolveCheckoutUpdateStrategy().check({ force: true, setChannel: channel })
