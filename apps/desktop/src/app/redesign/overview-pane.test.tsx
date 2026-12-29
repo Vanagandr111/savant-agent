@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $routineSelection } from '@/app/routines/routines-store'
+import { $chatSettingsOpen, closeChatSettings } from '@/store/chat-settings-pane'
 import type * as SavantApi from '@/hermes'
 import type { CronJob } from '@/hermes'
 import { $artifactRegistry, upsertArtifact } from '@/store/artifacts'
@@ -70,6 +71,7 @@ afterEach(() => {
   $fleetRoster.set(null)
   $gatewayState.set('idle')
   $routineSelection.set(null)
+  closeChatSettings()
   commitCronJobsRequest(beginCronJobsRequest('\u0000all'), [])
   invalidateCronJobsRequests()
   setActiveSessionId(null)
@@ -81,6 +83,19 @@ afterEach(() => {
 })
 
 describe('OverviewPane', () => {
+  it('duplicates the Chat settings entry inside Overview and opens the pane', async () => {
+    const { container } = renderPane()
+
+    const button = container.querySelector<HTMLButtonElement>('[data-slot="overview-chat-settings"]')
+    expect(button).not.toBeNull()
+    expect(button!.textContent!.trim().length).toBeGreaterThan(0)
+    expect($chatSettingsOpen.get()).toBe(false)
+
+    fireEvent.click(button!)
+
+    await waitFor(() => expect($chatSettingsOpen.get()).toBe(true))
+  })
+
   it('renders the empty first view: no Needs you, no routines, no item count or chevron', async () => {
     setSessions([row('quiet', 'Small talk')])
     setSelectedStoredSessionId('quiet')

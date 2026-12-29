@@ -226,6 +226,89 @@
 
 /* ── Sections: labels and links share the row content's x axis ─────────────────────────────── */
 
+.portal-overview-chat-settings {
+  display: flex;
+  width: calc(100% + 2 * var(--overview-inset));
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+  margin-inline: calc(-1 * var(--overview-inset));
+  padding: 0.625rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--portal-surface-brand) 42%, var(--portal-stroke-control));
+  border-radius: var(--portal-radius-settings-card);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--portal-surface-brand) 16%, var(--portal-surface-card)),
+    var(--portal-surface-card)
+  );
+  color: var(--portal-text-primary);
+  cursor: pointer;
+  font-family: var(--portal-font-body);
+  text-align: start;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.portal-overview-chat-settings:hover {
+  border-color: color-mix(in srgb, var(--portal-surface-brand) 70%, var(--portal-stroke-strong));
+  background: color-mix(in srgb, var(--portal-surface-brand) 22%, var(--portal-surface-card));
+}
+
+.portal-overview-chat-settings:active {
+  transform: scale(0.99);
+}
+
+.portal-overview-chat-settings:focus-visible {
+  outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
+  outline-offset: var(--portal-focus-ring-inset);
+}
+
+.portal-overview-chat-settings-icon {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--portal-radius-control);
+  background: var(--portal-surface-brand-card);
+  color: var(--portal-text-brand);
+}
+
+.portal-overview-chat-settings-icon > svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.portal-overview-chat-settings-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.portal-overview-chat-settings-title {
+  font-size: var(--portal-type-body-size);
+  font-weight: var(--portal-weight-medium);
+  line-height: 1.25;
+}
+
+.portal-overview-chat-settings-hint {
+  color: var(--portal-text-tertiary);
+  font-size: var(--portal-type-caption-size);
+  line-height: 1.3;
+}
+
+.portal-overview-chat-settings-chevron {
+  flex: 0 0 auto;
+  color: var(--portal-text-brand);
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
 .portal-overview-section {
   display: flex;
   flex-direction: column;

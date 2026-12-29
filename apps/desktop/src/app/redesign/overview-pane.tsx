@@ -25,6 +25,7 @@ import { localPreviewTarget } from '@/lib/local-preview'
 import type { PixelIconName } from '@/lib/pixel-icon-registry'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { artifactPreviewTarget, type ArtifactRecord } from '@/store/artifacts'
+import { openChatSettings } from '@/store/chat-settings-pane'
 import { $clarifyRequests } from '@/store/clarify'
 import { getCronJobsSnapshotScope } from '@/store/cron'
 import { $fleetRoster } from '@/store/fleet-roster'
@@ -355,6 +356,26 @@ function OverviewPaneContent() {
             </span>
           </p>
         </header>
+
+        <button
+          className="portal-overview-chat-settings"
+          data-slot="overview-chat-settings"
+          onClick={() => openChatSettings()}
+          type="button"
+        >
+          <span aria-hidden className="portal-overview-chat-settings-icon">
+            <PixelIcon name="sliders-horizontal" />
+          </span>
+          <span className="portal-overview-chat-settings-copy">
+            <span className="portal-overview-chat-settings-title">{t.sidebar.chatSettings}</span>
+            <span className="portal-overview-chat-settings-hint">
+              Атлас, локальный промпт и поведение этого чата
+            </span>
+          </span>
+          <span aria-hidden className="portal-overview-chat-settings-chevron">
+            ›
+          </span>
+        </button>
 
         {needs.length > 0 && (
           <section className="portal-overview-section" data-section="needs">
