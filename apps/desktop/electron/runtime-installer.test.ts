@@ -290,6 +290,18 @@ describe('swapRuntime — dirty guard', () => {
       '?? notes.txt'
     ])
   })
+
+  test('runtime metadata files written by bootstrap do not block a payload swap', () => {
+    const checkout = path.join(home, 'checkout')
+    fs.mkdirSync(path.join(checkout, '.git'), { recursive: true })
+    const status = [
+      '?? .runtime-stamp.json',
+      '?? .hermes-bootstrap-complete',
+      '?? install-stamp.json',
+      '?? user-notes.txt'
+    ].join('\n')
+    expect(dirtyCheckoutPaths(checkout, () => status)).toEqual(['?? user-notes.txt'])
+  })
 })
 
 describe('recoverSwap — journal-driven settlement', () => {

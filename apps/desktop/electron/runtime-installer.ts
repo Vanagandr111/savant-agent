@@ -154,6 +154,12 @@ const runGit: GitRunner = (args, cwd) =>
  * checkout whose status cannot be read counts as dirty -- refusing to overwrite
  * it is the safe direction.
  */
+const RUNTIME_METADATA_NAMES = new Set([
+  '.runtime-stamp.json',
+  '.hermes-bootstrap-complete',
+  'install-stamp.json'
+])
+
 export function dirtyCheckoutPaths(dir: string, git: GitRunner = runGit): string[] | null {
   if (!exists(path.join(dir, '.git'))) return null
   try {
@@ -161,6 +167,10 @@ export function dirtyCheckoutPaths(dir: string, git: GitRunner = runGit): string
       .split('\n')
       .map(line => line.trim())
       .filter(line => line.length > 0)
+      .filter(line => {
+        const relative = line.slice(3).trim().replace(/\\/g, '/')
+        return !RUNTIME_METADATA_NAMES.has(relative)
+      })
   } catch {
     return ['<unreadable git status>']
   }

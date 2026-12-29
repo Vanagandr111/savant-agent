@@ -51,6 +51,12 @@ def main() -> int:
     parser.add_argument("--repo", default="Vanagandr111/savant-agent")
     parser.add_argument("--release-dir", default=str(REPO / "apps" / "desktop" / "release"))
     parser.add_argument("--site-base", default="https://savant.subagent.bond/updates")
+    parser.add_argument(
+        "--gate-log",
+        required=False,
+        default=None,
+        help="mandatory full release-gate log (3/3 RELEASE GATE PASSED for this version/commit)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -125,6 +131,26 @@ def main() -> int:
     target_commit = run(["git", "-C", str(REPO), "rev-parse", "dev"], capture_output=True).stdout.strip()
     if len(target_commit) != 40:
         return fail("cannot resolve local dev commit")
+
+    # Hard guard: a stable promotion needs a full 3/3 gate log naming THIS
+    # version and THIS exact dev commit. A contract-only log is rejected.
+    if not args.gate_log:
+        return fail("missing --gate-log: full 3/3 release-gate log is required")
+    gate_path = Path(args.gate_log)
+    if not gate_path.is_file():
+        return fail(f"gate log not found: {gate_path}")
+    gate_text = gate_path.read_text(encoding="utf-8", errors="replace")
+    for marker in ("[1/3] artifact contract", "[2/3] clean start", "[3/3] dirty upgrade"):
+        if marker not in gate_text:
+            return fail(f"gate log missing section: {marker}")
+    passed = re.search(r"^RELEASE GATE PASSED version=(\S+) commit=([0-9a-f]{40})\b", gate_text, re.MULTILINE)
+    if not passed:
+        return fail("gate log has no 'RELEASE GATE PASSED version=<v> commit=<sha>' line")
+    if passed.group(1) != args.version or passed.group(2).lower() != target_commit.lower():
+        return fail(
+            f"gate log is for version {passed.group(1)} / commit {passed.group(2)}, "
+            f"expected {args.version} / {target_commit}"
+        )
 
     if args.dry_run:
         print(f"promote-stable DRY RUN: v{args.version}; stable sha256={stable_sha}; dev={target_commit}")

@@ -24,6 +24,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -91,7 +92,7 @@ def check_contract(build_dir: Path, manifest_path: Path, release_dir: Path | Non
             fail(f"payload.{name} SHA-256 mismatch: manifest {item['sha256']}, file {actual_hash}")
         print(f"  OK payload.{name} {actual_size} bytes sha256={(actual_hash[:12])}…")
         if name == "runtime":
-            with __import__("zipfile").ZipFile(path) as bundle:
+            with zipfile.ZipFile(path) as bundle:
                 names = set(bundle.namelist())
             for required_member in ("apps/desktop/product-identity.cjs", "install-stamp.json", ".runtime-stamp.json"):
                 if required_member not in names:
@@ -418,6 +419,82 @@ def write_runtime_stamp(clean_home: Path, build_dir: Path) -> None:
         pass
 
 
+def seed_broken_facts_fixture(home: Path) -> None:
+    """Put a broken environment first in installs/; the probe must still find a valid later env."""
+    broken_id = "000-broken"
+    env = home / "installs" / broken_id / "environments" / "bad" / "venv"
+    scripts = env / "Scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    where = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "where.exe"
+    if where.is_file():
+        shutil.copy2(where, scripts / "python.exe")
+    facts = home / "installs" / broken_id / "facts.json"
+    facts.write_text(json.dumps({"packages": {"venv": {"environment": str(env)}}}), encoding="utf-8")
+
+
+def verify_runtime_swap(
+    build_dir: Path,
+    home: Path,
+    runtime_zip: Path,
+    timeout: float,
+    gate_root: Path,
+) -> None:
+    """Actually unpack runtime.zip as a payload swap and start the app.
+
+    This reproduces the 1.0.74 failure: a runtime zip without identity/stamps
+    made the next start treat the runtime as missing and re-bootstrap.
+    """
+    root = home / "hermes-agent"
+    identity = root / "apps" / "desktop" / "product-identity.cjs"
+    install_stamp_file = root / "install-stamp.json"
+    runtime_stamp_file = root / ".runtime-stamp.json"
+    already_swapped = identity.is_file() and runtime_stamp_file.is_file() and not (root / ".git").exists()
+    if already_swapped:
+        print("  reuse already swapped runtime tree")
+    else:
+        staging = gate_root / f"runtime-swap-staging-{int(time.time())}"
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        with zipfile.ZipFile(runtime_zip) as bundle:
+            bundle.extractall(staging)
+        for member in ("apps/desktop/product-identity.cjs", "install-stamp.json", ".runtime-stamp.json"):
+            if not (staging / member).is_file():
+                fail(f"runtime.zip swap missing member after unpack: {member}")
+        old = gate_root / f".old-runtime-{int(time.time())}"
+        try:
+            if old.exists():
+                shutil.rmtree(old, ignore_errors=True)
+            shutil.move(str(root), str(old))
+            shutil.move(str(staging), str(root))
+            if (old / ".env").is_file():
+                shutil.copy2(old / ".env", root / ".env")
+        finally:
+            shutil.rmtree(old, ignore_errors=True)
+        print("  OK unpacked runtime.zip over the live runtime tree")
+
+    stamp = json.loads((build_dir / "resources" / "install-stamp.json").read_text(encoding="utf-8"))
+    install_stamp = json.loads(install_stamp_file.read_text(encoding="utf-8"))
+    runtime_stamp = json.loads(runtime_stamp_file.read_text(encoding="utf-8"))
+    if install_stamp.get("commit") != stamp.get("commit") or runtime_stamp.get("commit") != stamp.get("commit"):
+        fail("runtime swap stamps do not match the app install-stamp")
+    print(f"  OK identity + stamps match app stamp {str(stamp.get('commit'))[:12]}")
+
+    log = home / "logs" / "desktop.log"
+    before = log.stat().st_size if log.is_file() else 0
+    userdata = home.parent / (home.name.replace("clean-home", "clean-userdata") + "-swap")
+    proc = launch_isolated(build_dir, home, userdata, str(REPO))
+    try:
+        root_after, detail, _ = wait_runtime(home, proc, timeout)
+        new_log = log.read_text(encoding="utf-8", errors="replace")[before:] if log.is_file() else ""
+        if "[bootstrap] starting at" in new_log or "reconcile reset:" in new_log:
+            fail("runtime swap triggered a re-bootstrap/reconcile reset")
+        print("  OK runtime swap start: no bootstrap / no reconcile reset")
+        print(f"  OK gateway after swap {detail}")
+    finally:
+        kill_test_processes(proc.pid, home, build_dir)
+
+
 def check_clean(
     build_dir: Path,
     repo_url: str,
@@ -425,6 +502,7 @@ def check_clean(
     gate_root: Path,
     seed_tools: Path | None,
     reuse: bool = False,
+    runtime_zip: Path | None = None,
 ) -> Path:
     print("[2/3] clean start in empty SAVANT_HOME")
     home = gate_root / "clean-home"
@@ -435,6 +513,7 @@ def check_clean(
         print("  reuse existing clean-home runtime (bootstrap verified in this gate root)")
     else:
         seed_tools_if_available(home, seed_tools)
+        seed_broken_facts_fixture(home)
     proc = launch_isolated(build_dir, home, userdata, repo_url)
     try:
         root, detail, _ = wait_runtime(home, proc, timeout)
@@ -442,10 +521,14 @@ def check_clean(
         if not ok:
             fail(f"clean python probe failed: {err}")
         print(f"  OK python import hermes_bootstrap ({root.name})")
+        if (home / "installs" / "000-broken" / "facts.json").is_file():
+            print("  OK two-facts probe: broken first environment did not veto the valid one")
         print(f"  OK gateway {detail}")
         write_runtime_stamp(home, build_dir)
     finally:
         kill_test_processes(proc.pid, home, build_dir)
+    if runtime_zip and runtime_zip.is_file():
+        verify_runtime_swap(build_dir, home, runtime_zip, timeout, gate_root)
     return home
 
 
@@ -605,14 +688,21 @@ def main() -> int:
     manifest = Path(args.manifest).resolve()
     release_dir = Path(args.release_dir).resolve() if args.release_dir else None
     try:
-        check_contract(build_dir, manifest, release_dir)
+        manifest_data = check_contract(build_dir, manifest, release_dir)
         if not args.only_contract:
+            runtime_zip = artifact_path(manifest_data["payload"]["runtime"], manifest, release_dir)
             if args.gate_root:
                 gate_root = Path(args.gate_root)
                 gate_root.mkdir(parents=True, exist_ok=True)
                 seed_tools = Path(args.seed_tools_from).resolve() / "tools" if args.seed_tools_from else None
                 clean_home = check_clean(
-                    build_dir, args.repo_url, args.timeout, gate_root, seed_tools, reuse=args.reuse_clean
+                    build_dir,
+                    args.repo_url,
+                    args.timeout,
+                    gate_root,
+                    seed_tools,
+                    reuse=args.reuse_clean,
+                    runtime_zip=runtime_zip,
                 )
                 check_dirty(
                     build_dir,
@@ -627,12 +717,28 @@ def main() -> int:
                 with tempfile.TemporaryDirectory(prefix="savant-gate-") as tmp:
                     gate_root = Path(tmp)
                     seed_tools = Path(args.seed_tools_from).resolve() / "tools" if args.seed_tools_from else None
-                    clean_home = check_clean(build_dir, args.repo_url, args.timeout, gate_root, seed_tools)
+                    clean_home = check_clean(
+                        build_dir,
+                        args.repo_url,
+                        args.timeout,
+                        gate_root,
+                        seed_tools,
+                        runtime_zip=runtime_zip,
+                    )
                     check_dirty(build_dir, args.repo_url, args.timeout, gate_root, clean_home, seed_tools)
     except GateError as error:
         print(f"RELEASE GATE FAILED: {error}", file=sys.stderr)
         return 1
-    print("RELEASE GATE PASSED")
+    stamp_file = build_dir / "resources" / "install-stamp.json"
+    try:
+        stamp_commit = json.loads(stamp_file.read_text(encoding="utf-8")).get("commit", "")
+    except Exception:
+        stamp_commit = ""
+    manifest_sha = sha256(manifest)
+    print(
+        f"RELEASE GATE PASSED version={manifest_data.get('version')} "
+        f"commit={stamp_commit} sha256={manifest_sha}"
+    )
     return 0
 
 
