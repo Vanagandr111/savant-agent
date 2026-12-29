@@ -88,25 +88,34 @@ export function probeRuntimePython(
   const exists = opts.exists ?? fs.existsSync
   const spawn = opts.spawn ?? (spawnSync as unknown as SpawnLike)
   const candidates = runtimePythonCandidates(root, platform, exists)
-  const python = candidates[0] ?? runtimePythonPath(root, platform)
+  const preferred = candidates[0] ?? runtimePythonPath(root, platform)
 
   if (!candidates.length) {
-    return { ok: false, python, code: null, stderr: '', reason: 'missing-python' }
+    return { ok: false, python: preferred, code: null, stderr: '', reason: 'missing-python' }
   }
 
-  const result = spawn(python, ['-c', 'import hermes_bootstrap'], {
-    cwd: root,
-    timeout: opts.timeoutMs ?? 20_000,
-    encoding: 'utf8',
-    windowsHide: true
-  })
+  // A machine can carry several PM generations: a stale (older) environment
+  // must not veto a healthy current one. Try every candidate; the bootstrap or
+  // startup fails only when none imports hermes_bootstrap.
+  let last: PythonProbeResult = { ok: false, python: preferred, code: null, stderr: '', reason: 'missing-python' }
+  for (const python of candidates) {
+    const result = spawn(python, ['-c', 'import hermes_bootstrap'], {
+      cwd: root,
+      timeout: opts.timeoutMs ?? 20_000,
+      encoding: 'utf8',
+      windowsHide: true
+    })
 
-  const stderr = String(result.stderr ?? result.error?.message ?? '').trim()
-  if (result.error && (result.error as { code?: string }).code === 'ETIMEDOUT') {
-    return { ok: false, python, code: null, stderr, reason: 'timeout' }
+    const stderr = String(result.stderr ?? result.error?.message ?? '').trim()
+    if (result.error && (result.error as { code?: string }).code === 'ETIMEDOUT') {
+      last = { ok: false, python, code: null, stderr, reason: 'timeout' }
+      continue
+    }
+    if (result.status !== 0) {
+      last = { ok: false, python, code: result.status, stderr, reason: 'import-failed' }
+      continue
+    }
+    return { ok: true, python, code: 0, stderr, reason: 'ok' }
   }
-  if (result.status !== 0) {
-    return { ok: false, python, code: result.status, stderr, reason: 'import-failed' }
-  }
-  return { ok: true, python, code: 0, stderr, reason: 'ok' }
+  return last
 }

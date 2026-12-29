@@ -90,6 +90,13 @@ def check_contract(build_dir: Path, manifest_path: Path, release_dir: Path | Non
         if actual_hash != item["sha256"]:
             fail(f"payload.{name} SHA-256 mismatch: manifest {item['sha256']}, file {actual_hash}")
         print(f"  OK payload.{name} {actual_size} bytes sha256={(actual_hash[:12])}…")
+        if name == "runtime":
+            with __import__("zipfile").ZipFile(path) as bundle:
+                names = set(bundle.namelist())
+            for required_member in ("apps/desktop/product-identity.cjs", "install-stamp.json", ".runtime-stamp.json"):
+                if required_member not in names:
+                    fail(f"runtime.zip missing required member: {required_member}")
+                print(f"  OK runtime.zip member {required_member}")
 
     shell_path = artifact_path(shell, manifest_path, release_dir)
     if shell_path.stat().st_size != shell["size"] or sha256(shell_path) != shell["sha256"]:
@@ -138,19 +145,21 @@ def probe_python(root: Path) -> tuple[bool, str]:
     candidates = python_candidates(root)
     if not candidates:
         return False, f"missing python under {root}"
-    python = candidates[0]
-    result = subprocess.run(
-        [str(python), "-c", "import hermes_bootstrap"],
-        cwd=str(root),
-        capture_output=True,
-        text=True,
-        timeout=30,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if result.returncode == 0:
-        return True, str(python)
-    return False, (result.stderr or result.stdout or "").strip()
+    last = ""
+    for python in candidates:
+        result = subprocess.run(
+            [str(python), "-c", "import hermes_bootstrap"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if result.returncode == 0:
+            return True, str(python)
+        last = (result.stderr or result.stdout or "").strip()
+    return False, last
 
 
 def gateway_ports(home: Path) -> list[int]:

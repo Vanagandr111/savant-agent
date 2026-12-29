@@ -19373,6 +19373,24 @@ async function applyPayloadUpdate(
         rememberLog(`[savant] runtime swap failed: ${swapped.reason}`)
         return false
       }
+      // A split-payload runtime is a zip without .git. Write the accepted
+      // runtime stamp from its own install-stamp so the next start does not
+      // treat the fresh tree as incomplete and re-clone it.
+      try {
+        const runtimeRoot = path.join(HERMES_HOME, 'hermes-agent')
+        const runtimeInstallStamp = JSON.parse(
+          fs.readFileSync(path.join(runtimeRoot, 'install-stamp.json'), 'utf8')
+        ) as { commit?: string; branch?: string | null }
+        if (runtimeInstallStamp.commit) {
+          writeRuntimeStamp(runtimeRoot, {
+            commit: runtimeInstallStamp.commit,
+            branch: runtimeInstallStamp.branch ?? null,
+            version
+          })
+        }
+      } catch (error) {
+        rememberLog(`[savant] runtime stamp write failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
       recordPayloadHash(HERMES_HOME, PAYLOAD_HASH_KEYS.runtime, artifact.sha256)
       rememberLog(`[savant] runtime swapped to ${version} (${swapped.action})`)
     } finally {

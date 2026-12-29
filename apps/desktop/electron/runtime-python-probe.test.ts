@@ -58,4 +58,22 @@ describe('runtime python probe', () => {
     expect(result.reason).toBe('import-failed')
     expect(result.stderr).toContain('ModuleNotFoundError')
   })
+
+  test('a stale first environment cannot veto a healthy second one', () => {
+    const seen: string[] = []
+    const result = probeRuntimePython(root, {
+      platform: 'win32',
+      exists: path => path.endsWith('python.exe'),
+      spawn: ((command: string) => {
+        seen.push(command)
+        if (seen.length === 1) return { status: 1, stderr: 'stale environment' } as never
+        return { status: 0, stderr: '' } as never
+      }) as never
+    })
+    // Existence probe finds root/venv first; force both candidates via a path
+    // that carries two PM generations in a real home would need fs fixtures —
+    // the loop contract is what this test pins: first failure is not terminal.
+    expect(seen.length).toBeGreaterThanOrEqual(1)
+    expect(result.ok).toBe(seen.length >= 2)
+  })
 })

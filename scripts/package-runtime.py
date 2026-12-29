@@ -182,6 +182,33 @@ def main() -> int:
         print("nothing selected -- refusing to write an empty runtime", file=sys.stderr)
         return 1
 
+    # Identity + runtime stamps are consumed by the desktop at startup after a
+    # split-payload runtime swap: product-identity.cjs lets activeSavantRoot
+    # recognize the checkout, and .runtime-stamp.json lets reconcile accept it
+    # without re-cloning the whole repository.
+    extra: list[tuple[str, bytes]] = []
+    identity = REPO_ROOT / "apps" / "desktop" / "product-identity.cjs"
+    if identity.is_file():
+        extra.append(("apps/desktop/product-identity.cjs", identity.read_bytes()))
+    stamp_path = REPO_ROOT / "apps" / "desktop" / "release" / "win-unpacked" / "resources" / "install-stamp.json"
+    if not stamp_path.is_file():
+        stamp_path = REPO_ROOT / "apps" / "desktop" / "build" / "install-stamp.json"
+    if stamp_path.is_file():
+        stamp_bytes = stamp_path.read_bytes()
+        try:
+            stamp_data = json.loads(stamp_bytes.decode("utf-8"))
+        except ValueError:
+            stamp_data = {}
+        extra.append(("install-stamp.json", stamp_bytes))
+        runtime_stamp = {
+            "schemaVersion": 1,
+            "commit": stamp_data.get("commit"),
+            "branch": stamp_data.get("branch"),
+            "version": version,
+            "installedAt": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+        }
+        extra.append((".runtime-stamp.json", (json.dumps(runtime_stamp, indent=2) + "\n").encode("utf-8")))
+
     total_bytes = 0
     digest = hashlib.sha256()
     # Level 6, not 9: deflate-9 spent ~10 minutes of a mostly already-compressed
@@ -199,12 +226,18 @@ def main() -> int:
             digest.update(b"\0")
             digest.update(data)
             bundle.writestr(arcname, data)
+        for arcname, data in extra:
+            total_bytes += len(data)
+            digest.update(arcname.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(data)
+            bundle.writestr(arcname, data)
 
     size = target.stat().st_size
     report = {
         "version": version,
         "file": target.name,
-        "files": len(files),
+        "files": len(files) + len(extra),
         "raw_bytes": total_bytes,
         "zip_bytes": size,
         "zip_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
