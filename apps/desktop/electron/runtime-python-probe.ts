@@ -71,7 +71,7 @@ export function runtimePythonCandidates(
 type SpawnLike = (
   command: string,
   args: string[],
-  options: { cwd: string; timeout: number; encoding: 'utf8'; windowsHide: boolean }
+  options: { cwd: string; timeout: number; encoding: 'utf8'; windowsHide: boolean; env: NodeJS.ProcessEnv }
 ) => {
   status: number | null
   signal?: NodeJS.Signals | null
@@ -103,7 +103,10 @@ export function probeRuntimePython(
       cwd: root,
       timeout: opts.timeoutMs ?? 20_000,
       encoding: 'utf8',
-      windowsHide: true
+      windowsHide: true,
+      // The probe must run against this runtime's own home, not whatever home
+      // the environment inherited from the launching shell.
+      env: { ...process.env, HERMES_HOME: path.dirname(path.resolve(root)) }
     })
 
     const stderr = String(result.stderr ?? result.error?.message ?? '').trim()

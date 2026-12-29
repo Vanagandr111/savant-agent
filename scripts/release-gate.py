@@ -147,10 +147,14 @@ def probe_python(root: Path) -> tuple[bool, str]:
     if not candidates:
         return False, f"missing python under {root}"
     last = ""
+    env = os.environ.copy()
+    env["HERMES_HOME"] = str(root.parent)
+    env["SAVANT_HOME"] = str(root.parent)
     for python in candidates:
         result = subprocess.run(
             [str(python), "-c", "import hermes_bootstrap"],
             cwd=str(root),
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
