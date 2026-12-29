@@ -49,6 +49,7 @@ import {
   cleanupStaleRuntimeDirs,
   clearRuntimeResetMarker,
   neutralizeStaleProviderOverride,
+  readRuntimeStamp,
   reconcileRuntimeWithInstallStamp,
   writeRuntimeStamp
 } from './runtime-sync'
@@ -3741,6 +3742,54 @@ async function savantSelfUpdateStatus(): Promise<UpdaterStatusWire> {
   }
 }
 
+async function adaptRuntimeFromFeedIfNeeded(): Promise<boolean> {
+  if (!isSavantSelfPackaged() || !INSTALL_STAMP?.commit) return false
+  const canonical = path.join(HERMES_HOME, 'hermes-agent')
+  if (path.resolve(ACTIVE_HERMES_ROOT) !== path.resolve(canonical)) return false
+  if (!fs.existsSync(path.join(canonical, 'hermes_cli', 'main.py'))) return false
+  const current = readRuntimeStamp(canonical)
+  if (current?.commit?.toLowerCase() === INSTALL_STAMP.commit.toLowerCase()) return false
+
+  const fetched = await fetchSavantUpdateFeed()
+  if (!fetched.ok) return false
+  const feed = fetched.feed
+  if (feed.version !== app.getVersion()) return false
+  const runtimePart = feed.payload?.runtime
+  if (!runtimePart?.url || !runtimePart.sha256) return false
+
+  const downloads = path.join(app.getPath('userData'), 'cache', 'downloads')
+  fs.mkdirSync(downloads, { recursive: true })
+  const downloaded = await downloadResumable({
+    urls: [runtimePart.url],
+    destDir: downloads,
+    sha256: runtimePart.sha256,
+    stallMs: 60_000
+  })
+  if (!downloaded.ok) return false
+  const staging = stagingDir(HERMES_HOME, app.getVersion())
+  await extractArchiveTo(downloaded.path, staging)
+  if (!isRuntimeUsable(staging)) return false
+  const lock = acquireInstallLock(HERMES_HOME, { phase: 'legacy-runtime-adapter' })
+  if (!lock.ok) return false
+  try {
+    const swapped = swapRuntime({ home: HERMES_HOME, staging }, { held: true })
+    if (!swapped.ok) {
+      rememberLog(`[runtime-adapter] swap failed: ${swapped.reason}`)
+      return false
+    }
+    writeRuntimeStamp(canonical, {
+      commit: INSTALL_STAMP.commit,
+      branch: INSTALL_STAMP.branch ?? null,
+      version: app.getVersion()
+    })
+    clearRuntimeResetMarker(HERMES_HOME)
+    rememberLog(`[runtime-adapter] runtime replaced from feed ${runtimePart.url}`)
+    return true
+  } finally {
+    releaseInstallLock(HERMES_HOME)
+  }
+}
+
 async function runSavantSelfUpdateSelftest(): Promise<void> {
   try {
     const configPath = path.join(HERMES_HOME, 'config.yaml')
@@ -5269,10 +5318,24 @@ async function resolveSavantBackend(backendArgs: string[], progress?: typeof adv
   // 2.5 Packaged-release runtime reconciliation. The installer and the packaged
   //     frontend can move ahead of the source checkout in home/hermes-agent
   //     (an old runtime answers 404 to new APIs and serves old model plugins).
-  //     Compare the packaged stamp with the runtime stamp AND its real HEAD;
-  //     on any disagreement kill the old backend, wipe the runtime code tree
-  //     (user data lives beside it and is preserved), and force a fresh pinned
-  //     bootstrap of exactly the packaged commit/branch.
+  //     Legacy 1.0.62-1.0.69 resources-swap leaves the old runtime tree behind;
+  //     try the feed's runtime-<ver>.zip adapter first so the first 1.0.77 start
+  //     does not need a full git re-clone / products rebuild.
+  if (IS_PACKAGED && installShape() !== 'bundled' && INSTALL_STAMP && !runtimeReconcilePending) {
+    try {
+      if (await adaptRuntimeFromFeedIfNeeded()) {
+        updateBootProgress({
+          error: null,
+          message: 'Обновление среды выполнения Savant…',
+          phase: `${BOOTSTRAP_BOOT_PHASE_PREFIX}runtime-adapter`,
+          progress: 10,
+          running: true
+        })
+      }
+    } catch (error) {
+      rememberLog(`[runtime-adapter] skipped: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   if (IS_PACKAGED && installShape() !== 'bundled' && INSTALL_STAMP && !runtimeReconcilePending) {
     const target = {
       commit: INSTALL_STAMP.commit,

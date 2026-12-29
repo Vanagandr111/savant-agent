@@ -80,6 +80,29 @@ def pack_tree(source: Path, target: Path, url_base: str) -> dict:
     return entry(target, url_base)
 
 
+def pack_legacy_resources(resources: Path, target: Path, url_base: str) -> dict:
+    """Pack the 1.0.62-1.0.69 silent-swap zip: app.asar + app.asar.unpacked + stamp + apply script at zip root."""
+    asar = resources / "app.asar"
+    stamp = resources / "install-stamp.json"
+    unpacked = resources / "app.asar.unpacked"
+    apply_script = resources / "apply-payload.ps1"
+    for needed in (asar, stamp, apply_script):
+        if not needed.is_file():
+            raise SystemExit(f"missing legacy resources input: {needed}")
+    if not unpacked.is_dir():
+        raise SystemExit(f"missing legacy resources tree: {unpacked}")
+    if target.exists():
+        target.unlink()
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+        bundle.write(asar, "app.asar")
+        bundle.write(stamp, "install-stamp.json")
+        bundle.write(apply_script, "apply-payload.ps1")
+        for path in sorted(unpacked.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                bundle.write(path, "app.asar.unpacked/" + path.relative_to(unpacked).as_posix())
+    return entry(target, url_base)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="release version, e.g. 1.0.67")
@@ -116,6 +139,9 @@ def main() -> int:
         asar = target_asar
     unpacked_zip = release / f"app-asar-unpacked-{args.version}.zip"
     unpacked = pack_tree(resources / "app.asar.unpacked", unpacked_zip, args.url_base)
+    resources_zip = release / f"Savant-{args.version}-resources.zip"
+    legacy_resources = pack_legacy_resources(resources, resources_zip, args.url_base)
+    shell_entry = entry(installer, args.url_base)
 
     payload = {
         "appAsar": entry(asar, args.url_base),
@@ -132,14 +158,18 @@ def main() -> int:
     shell_version = f"electron-{electron_version}"
 
     manifest = {
-        # --- read by 1.0.64-1.0.66 clients; do not rename or drop ---
+        # --- read by 1.0.62-1.0.69 legacy clients; do not rename or drop ---
         "version": args.version,
         "url": f"{args.url_base.rstrip('/')}/{installer.name}",
+        "sha256": shell_entry["sha256"],
         "notes": f"Savant {args.version}",
+        "resourcesUrl": legacy_resources["url"],
+        "resourcesSha256": legacy_resources["sha256"],
+        "resourcesSize": legacy_resources["size"],
         # --- read by the split-aware updater ---
         "shellVersion": shell_version,
         "payloadVersion": args.version,
-        "shell": entry(installer, args.url_base),
+        "shell": shell_entry,
         "payload": payload,
     }
 
@@ -150,7 +180,8 @@ def main() -> int:
     print(f"  shell   {shell_version}: {manifest['shell']['size'] / 1048576:.1f} MB")
     for name, item in payload.items():
         print(f"  payload {name}: {item['size'] / 1048576:.1f} MB  sha256={item['sha256'][:12]}…")
-    print("  legacy fields version/url/notes present")
+    print(f"  resources {legacy_resources['size'] / 1048576:.1f} MB  sha256={legacy_resources['sha256'][:12]}…")
+    print("  legacy fields version/url/sha256/notes/resourcesUrl/resourcesSha256 present")
     return 0
 
 

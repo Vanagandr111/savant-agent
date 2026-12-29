@@ -71,9 +71,9 @@ def check_contract(build_dir: Path, manifest_path: Path, release_dir: Path | Non
         print(f"  OK {rel} ({target.stat().st_size} bytes)")
 
     manifest: dict = json.loads(manifest_path.read_text(encoding="utf-8"))
-    for key in ("version", "url", "shellVersion", "payloadVersion"):
+    for key in ("version", "url", "shellVersion", "payloadVersion", "sha256", "resourcesUrl", "resourcesSha256"):
         if not str(manifest.get(key, "")).strip():
-            fail(f"latest.json missing {key}")
+            fail(f"latest.json missing legacy field {key}")
     shell: dict = manifest.get("shell") or {}
     if not shell.get("url") or not shell.get("sha256") or not shell.get("size"):
         fail("latest.json shell entry incomplete")
@@ -98,6 +98,29 @@ def check_contract(build_dir: Path, manifest_path: Path, release_dir: Path | Non
                 if required_member not in names:
                     fail(f"runtime.zip missing required member: {required_member}")
                 print(f"  OK runtime.zip member {required_member}")
+
+    if str(manifest["resourcesUrl"]).split("?")[0].rsplit("/", 1)[-1] != f"Savant-{manifest['version']}-resources.zip":
+        fail("resourcesUrl does not point at Savant-<version>-resources.zip")
+    legacy = {
+        "url": manifest["resourcesUrl"],
+        "sha256": manifest["resourcesSha256"],
+        "size": manifest.get("resourcesSize"),
+    }
+    legacy_path = artifact_path(legacy, manifest_path, release_dir)
+    if str(manifest["sha256"]).lower() != str(shell.get("sha256", "")).lower():
+        fail("top-level legacy sha256 does not equal shell.sha256 (installer)")
+    if legacy.get("size") is not None and legacy_path.stat().st_size != int(legacy["size"]):
+        fail("legacy resources zip size mismatch")
+    if sha256(legacy_path) != str(manifest["resourcesSha256"]).lower():
+        fail("legacy resources zip SHA-256 mismatch")
+    with zipfile.ZipFile(legacy_path) as bundle:
+        names = set(bundle.namelist())
+    for required in ("app.asar", "install-stamp.json", "apply-payload.ps1"):
+        if required not in names:
+            fail(f"legacy resources zip missing {required}")
+    if not any(name.startswith("app.asar.unpacked/") for name in names):
+        fail("legacy resources zip missing app.asar.unpacked/ tree")
+    print(f"  OK legacy resources zip {legacy_path.name} {legacy_path.stat().st_size} bytes")
 
     shell_path = artifact_path(shell, manifest_path, release_dir)
     if shell_path.stat().st_size != shell["size"] or sha256(shell_path) != shell["sha256"]:

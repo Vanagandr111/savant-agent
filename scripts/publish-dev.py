@@ -87,15 +87,24 @@ def main() -> int:
     add(manifest["shell"])
     for key in ("appAsar", "appAsarUnpacked", "runtime"):
         add(manifest["payload"][key])
+    if manifest.get("resourcesUrl"):
+        resources_name = Path(str(manifest["resourcesUrl"]).split("?")[0]).name
+        artifacts.append((resources_name, {}))
 
     remote_base = f"https://savant.subagent.bond/updates/dev"
     dev_manifest = json.loads(json.dumps(manifest))
-    dev_manifest["url"] = f"{remote_base}/" + Path(manifest["url"].split("?")[0]).name
-    dev_manifest["shell"]["url"] = f"{remote_base}/" + Path(manifest["shell"]["url"].split("?")[0]).name
-    for key in ("appAsar", "appAsarUnpacked", "runtime"):
-        dev_manifest["payload"][key]["url"] = (
-            f"{remote_base}/" + Path(dev_manifest["payload"][key]["url"].split("?")[0]).name
-        )
+
+    def to_dev(value):
+        if isinstance(value, dict):
+            return {k: to_dev(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [to_dev(v) for v in value]
+        if isinstance(value, str) and "/updates/" in value and not value.endswith("/updates/dev/latest.json"):
+            name = Path(value.split("?")[0]).name
+            return f"{remote_base}/{name}"
+        return value
+
+    dev_manifest = to_dev(dev_manifest)
 
     candidates: dict[str, Path] = {}
     for name, _ in artifacts:

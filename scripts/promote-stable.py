@@ -94,26 +94,47 @@ def main() -> int:
     if "/updates/dev/" not in str(dev.get("url", "")):
         return fail("dev manifest url does not target /updates/dev/")
 
-    stable = json.loads(json.dumps(dev))
-    stable["url"] = str(dev["url"]).replace("/updates/dev/", "/updates/")
-    stable["shell"]["url"] = str(shell["url"]).replace("/updates/dev/", "/updates/")
-    for key in ("appAsar", "appAsarUnpacked", "runtime"):
-        stable["payload"][key]["url"] = str(payload[key]["url"]).replace("/updates/dev/", "/updates/")
-    stable_text = json.dumps(stable, ensure_ascii=False, indent=2) + "\n"
-    if "/dev/" in stable_text:
-        return fail("stable manifest still contains /dev/ URL")
-    stable_sha = sha256_bytes(stable_text.encode("utf-8"))
-
     artifacts: list[tuple[str, str, int]] = []
     for part in (shell, payload["appAsar"], payload["appAsarUnpacked"], payload["runtime"]):
         name = Path(str(part["url"]).split("?")[0]).name
         artifacts.append((name, str(part["sha256"]), int(part["size"])))
+
+    # Legacy 1.0.62-1.0.69 silent-swap zip (Savant-<ver>-resources.zip).
+    legacy_resources = None
+    if dev.get("resourcesUrl") and dev.get("resourcesSha256"):
+        legacy_resources = {
+            "url": str(dev["resourcesUrl"]).replace("/updates/dev/", "/updates/"),
+            "sha256": str(dev["resourcesSha256"]),
+            "size": int(dev.get("resourcesSize") or 0),
+        }
+        if legacy_resources["size"]:
+            artifacts.append(
+                (Path(legacy_resources["url"]).name, legacy_resources["sha256"], legacy_resources["size"])
+            )
+
+    stable = json.loads(json.dumps(dev))
+
+    def rewrite_stable(value):
+        if isinstance(value, dict):
+            return {k: rewrite_stable(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [rewrite_stable(v) for v in value]
+        if isinstance(value, str):
+            return value.replace("/updates/dev/", "/updates/")
+        return value
+
+    stable = rewrite_stable(stable)
+    stable_text = json.dumps(stable, ensure_ascii=False, indent=2) + "\n"
+    if "/dev/" in stable_text:
+        return fail("stable manifest still contains /dev/ URL")
+    stable_sha = sha256_bytes(stable_text.encode("utf-8"))
 
     release_dir = Path(args.release_dir)
     exe_path = release_dir / artifacts[0][0]
     unpacked_zip = release_dir / artifacts[2][0]
     runtime_zip = release_dir / artifacts[3][0]
     app_asar = release_dir / artifacts[1][0]
+    legacy_zip = release_dir / Path(legacy_resources["url"]).name if legacy_resources else None
     latest_yml = release_dir / "latest.yml"
     blockmap = release_dir / f"{artifacts[0][0]}.blockmap"
     required_local = {
@@ -124,6 +145,8 @@ def main() -> int:
         "latest.yml": latest_yml,
         "blockmap": blockmap,
     }
+    if legacy_zip:
+        required_local["legacyResources"] = legacy_zip
     missing = [name for name, path in required_local.items() if not path.is_file()]
     if missing:
         return fail("missing local release assets for GitHub: " + ", ".join(missing))
@@ -162,6 +185,7 @@ def main() -> int:
         print(f"  git: origin dev, main, savant-release, tag v{args.version} = {target_commit}")
         print("  GitHub Release (Latest) assets: " + ", ".join(
             [exe_path.name, "latest.json", latest_yml.name, blockmap.name, app_asar.name, unpacked_zip.name, runtime_zip.name]
+            + ([legacy_zip.name] if legacy_zip else [])
         ))
         return 0
 
@@ -248,6 +272,8 @@ def main() -> int:
     release_files = [
         exe_path, release_manifest, latest_yml, blockmap, app_asar, unpacked_zip, runtime_zip,
     ]
+    if legacy_zip:
+        release_files.append(legacy_zip)
     view = run(["gh", "release", "view", f"v{args.version}", "-R", args.repo], capture_output=True)
     if view.returncode != 0:
         created = run(
