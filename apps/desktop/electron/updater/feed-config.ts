@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { rmSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { dump, load } from 'js-yaml'
@@ -107,6 +107,52 @@ export function updateFeedForChannel(
   return channel === 'main' ? devUrl : stableUrl
 }
 
+/**
+ * Write a config file atomically when Windows allows it, with an in-place
+ * fallback for the common case where config.yaml is held open for reading by
+ * the running gateway/AV without delete sharing (rename then fails EPERM).
+ */
+export function writeConfigFileWithFallback(
+  configPath: string,
+  text: string,
+  ops: {
+    renameSync?: typeof renameSync
+    writeFileSync?: typeof writeFileSync
+    rmSync?: typeof rmSync
+  } = {}
+): void {
+  const doRename = ops.renameSync ?? renameSync
+  const doWrite = ops.writeFileSync ?? writeFileSync
+  const doRm = ops.rmSync ?? rmSync
+  mkdirSync(path.dirname(configPath), { recursive: true })
+  const temp = `${configPath}.tmp-${process.pid}-${Date.now()}`
+  doWrite(temp, text, 'utf8')
+  try {
+    doRename(temp, configPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code
+    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') {
+      try {
+        doRm(temp, { force: true })
+      } catch {
+        void 0
+      }
+      throw error
+    }
+    // The target can be read by another process without delete sharing; the
+    // file itself is still writable. Overwrite in place and clean the temp.
+    try {
+      doWrite(configPath, text, 'utf8')
+    } finally {
+      try {
+        doRm(temp, { force: true })
+      } catch {
+        void 0
+      }
+    }
+  }
+}
+
 /** Persist one install's channel in config.yaml (the About selector's save path). */
 export function writeSavedUpdateChannel(
   configPath: string,
@@ -144,7 +190,5 @@ export function writeSavedUpdateChannel(
   config.update = update
 
   mkdirSync(path.dirname(configPath), { recursive: true })
-  const temp = `${configPath}.tmp-${process.pid}`
-  writeFileSync(temp, dump(config, { lineWidth: -1 }), 'utf8')
-  renameSync(temp, configPath)
+  writeConfigFileWithFallback(configPath, dump(config, { lineWidth: -1 }))
 }

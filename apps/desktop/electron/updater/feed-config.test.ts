@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,6 +9,7 @@ import {
   readUpdatesFeedBaseFromConfig,
   resolveFeedBaseUrl,
   updateFeedForChannel,
+  writeConfigFileWithFallback,
   writeSavedUpdateChannel
 } from './feed-config'
 
@@ -113,6 +114,40 @@ it('reads the About selector channel from update.installs, not from the sibling 
     // An absent config file is the fresh-install case: stable, never dev.
     rmSync(config, { force: true })
     expect(readSavedUpdateChannel(config)).toBe('stable')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('falls back to in-place write when Windows keeps config.yaml open and rename fails EPERM', (): void => {
+  const home: string = mkdtempSync(join(tmpdir(), 'hermes-feed-eperm-'))
+  const config: string = join(home, 'config.yaml')
+  const temp = `${config}.tmp`
+  try {
+    writeConfigFileWithFallback(config, 'first\n', {
+      writeFileSync: ((p: string, data: string) => writeFileSync(p, data)) as typeof writeFileSync,
+      renameSync: ((_from: string, to: string) => {
+        writeFileSync(to, 'first\n')
+      }) as typeof renameSync
+    })
+    expect(readFileSync(config, 'utf8')).toBe('first\n')
+
+    let directWritten = false
+    writeConfigFileWithFallback(config, 'fallback-content\n', {
+      writeFileSync: ((p: string, data: string) => {
+        if (p === config) directWritten = true
+        writeFileSync(p, data)
+      }) as typeof writeFileSync,
+      rmSync: rmSync,
+      renameSync: (() => {
+        const err = new Error('EPERM: operation not permitted, rename') as NodeJS.ErrnoException
+        err.code = 'EPERM'
+        throw err
+      }) as typeof renameSync
+    })
+    expect(directWritten).toBe(true)
+    expect(readFileSync(config, 'utf8')).toBe('fallback-content\n')
+    expect(temp).not.toBe('')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
