@@ -59,6 +59,13 @@ describe('packaged Savant self updates use the HTTP feed, never source_channel/g
     expect(body.slice(selfGate, packaged)).toContain('applySavantSelfUpdate()')
   })
 
+  test('applySavantSelfUpdate bypasses its own updateInFlight latch when fetching the feed', () => {
+    const body = functionBody('applySavantSelfUpdate')
+    expect(body).toContain('savantCheckUpdate({ manual: true, fromApply: true })')
+    const check = functionBody('savantCheckUpdate')
+    expect(check).toContain('isUpdateUiBlocked(opts.fromApply === true)')
+  })
+
   test('stable/dev feed URLs switch by persisted channel in a runtime without .git', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'packaged-self-feed-'))
     const config = path.join(home, 'config.yaml')

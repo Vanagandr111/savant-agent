@@ -2181,10 +2181,10 @@ function abortInFlightUpdateChecks(): void {
     }
   }
 }
-function isUpdateUiBlocked(): boolean {
+function isUpdateUiBlocked(ignoreApply = false): boolean {
   return (
     updatePromptGate.isUpdateUiBlocked() ||
-    updateInFlight ||
+    (!ignoreApply && updateInFlight) ||
     isQuittingForHandoff ||
     isInstallInProgress(HERMES_HOME)
   )
@@ -4727,7 +4727,7 @@ async function releaseBackendLock(updateRoot: string, tag: string): Promise<{ un
 // Detection (checkUpdates / commit changelog / "N behind") stays in the UI;
 // only this apply action changed.
 async function applySavantSelfUpdate(): Promise<UpdaterApplyResultWire> {
-  const info = await savantCheckUpdate({ manual: true })
+  const info = await savantCheckUpdate({ manual: true, fromApply: true })
   if (!info.available || !info.url || !info.version) {
     return { ok: false, error: 'no-update', message: 'Нет доступного обновления Savant.' }
   }
@@ -18937,11 +18937,13 @@ function isDevBuild(): boolean {
   return INSTALL_STAMP?.branch === 'dev' || packagedReleaseChannel(INSTALL_STAMP) === 'dev'
 }
 
-async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<SavantUpdateInfo> {
+async function savantCheckUpdate(opts: { manual?: boolean; fromApply?: boolean } = {}): Promise<SavantUpdateInfo> {
   const current = app.getVersion()
   // Zero-self-update: while an install/setup/reconcile/boot owns the screen,
   // no path may even ask the feed. A manual check after backend.ready is fine.
-  if (isInstallInProgress(HERMES_HOME) || !mayCheckForUpdate(updatePromptGate) || isUpdateUiBlocked()) {
+  // fromApply: applyUpdates holds updateInFlight while it asks for the payload;
+  // that latch must not veto its own pre-install check.
+  if (isInstallInProgress(HERMES_HOME) || !mayCheckForUpdate(updatePromptGate) || isUpdateUiBlocked(opts.fromApply === true)) {
     rememberLog('[savant] update check suppressed: setup/update gate is closed')
     return { available: false, current, error: 'install-in-progress' }
   }
@@ -18949,7 +18951,7 @@ async function savantCheckUpdate(opts: { manual?: boolean } = {}): Promise<Savan
   updateCheckAbortControllers.add(controller)
   try {
     const fetched = await fetchSavantUpdateFeed(controller.signal)
-    if (controller.signal.aborted || isUpdateUiBlocked()) {
+    if (controller.signal.aborted || isUpdateUiBlocked(opts.fromApply === true)) {
       rememberLog('[savant] update check result dropped: gate closed during fetch')
       return { available: false, current, error: 'install-in-progress' }
     }
