@@ -41,7 +41,7 @@ _HERMES_CORE_TOOLS = [
     "browser_vault",  # rides with the browser; deferred by default (tools.tool_search.defer)
     "text_to_speech",
     "todo_list", "memory",
-    "atlas_map", "atlas_search", "atlas_read", "atlas_links", "atlas_core_digest",
+    "atlas_map", "atlas_search", "atlas_librarian", "atlas_read", "atlas_links", "atlas_core_digest",
     "atlas_upsert_note", "atlas_delete_note", "atlas_file_back", "atlas_generate_architecture",
     "session_search",
     "clarify",
@@ -151,6 +151,7 @@ TOOLSETS = {
         [
             "atlas_map",
             "atlas_search",
+            "atlas_librarian",
             "atlas_read",
             "atlas_links",
             "atlas_core_digest",

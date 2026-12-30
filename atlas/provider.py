@@ -136,6 +136,32 @@ def build_prefetch_text(
     return build_prefetch_context(query, session_id, hermes_home=hermes_home, vault=vault)["text"]
 
 
+def shortlist_for_librarian(
+    query: str,
+    session_context: Any = None,
+    limit: int = 15,
+    *,
+    session_id: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+    core: Optional[str] = None,
+    active_core: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Public provider-level alias for the compact FTS Librarian shortlist."""
+    from atlas import librarian
+
+    return librarian.shortlist_for_librarian(
+        query,
+        session_context,
+        limit,
+        session_id=session_id,
+        hermes_home=hermes_home,
+        vault=vault,
+        core=core,
+        active_core=active_core,
+    )
+
+
 def _serialize_checkpoint(messages: list[dict[str, Any]]) -> bytes:
     lines: list[str] = []
     used = 0
@@ -172,6 +198,8 @@ class AtlasMemoryProvider(MemoryProvider):
         self._last_recall_count = 0
         self._last_core_found = False
         self._last_prefetch_meta: dict[str, Any] = {}
+        self._last_prefetch_job: Any = None
+        self._previous_message = ""
         self._initialized = False
 
     @property
@@ -207,27 +235,70 @@ class AtlasMemoryProvider(MemoryProvider):
     def system_prompt_block(self) -> str:
         return ""
 
+    def on_turn_start(self, turn_number: int, message: str, **kwargs: Any) -> None:
+        self._previous_message = str(kwargs.get("previous_message") or "")
+
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        """Start the Librarian in the background and return immediately.
+
+        The first model step must not wait for the aux selection call. A valid warm result
+        from the previous turn may be returned synchronously; otherwise the ``done()`` job is
+        polled by the agent loop after tool results and injects ``<atlas_librarian>`` once.
+        """
+        self._last_recall_count = 0
+        self._last_core_found = False
+        self._last_prefetch_meta = {}
+        sid = session_id or self._session_id
+        if not is_atlas_enabled(sid, hermes_home=self._hermes_home):
+            return ""
         try:
-            data = build_prefetch_context(
+            from atlas import librarian
+
+            context = {
+                "current_message": str(query or ""),
+                "previous_message": self._previous_message,
+            }
+            warm = librarian.warm_prefetch_block(
                 query or "",
-                session_id or self._session_id,
+                context,
+                session_id=sid,
                 hermes_home=self._hermes_home,
                 vault=self._vault_instance(),
             )
+            if warm:
+                notes = list(warm.get("notes") or [])
+                self._last_recall_count = len(notes)
+                self._last_core_found = bool(warm.get("core"))
+                self._last_prefetch_meta = {
+                    "core": warm.get("core"),
+                    "core_name": warm.get("core_name"),
+                    "notes": notes,
+                }
+                return str(warm.get("text") or "")
+            try:
+                active = resolve_active_core(
+                    session_id=sid,
+                    hermes_home=self._hermes_home,
+                    vault=self._vault_instance(),
+                )
+            except Exception:
+                active = None
+            if active and not active.get("core_exists") and active.get("hint"):
+                return str(active["hint"])
+            if not str(query or "").strip():
+                return ""
+            self._last_prefetch_job = librarian.start_prefetch_job(
+                query or "",
+                context,
+                session_id=sid,
+                hermes_home=self._hermes_home,
+                vault=self._vault_instance(),
+                previous_message=self._previous_message,
+            )
+            return ""
         except Exception as exc:
             logger.debug("atlas prefetch failed: %s", exc)
-            self._last_recall_count = 0
-            self._last_core_found = False
             return ""
-        self._last_recall_count = int(data.get("count") or 0)
-        self._last_core_found = bool(data.get("core") and not data.get("hint"))
-        self._last_prefetch_meta = {
-            "core": data.get("core"),
-            "core_name": data.get("core_name"),
-            "notes": list(data.get("notes") or []),
-        }
-        return str(data.get("text") or "")
 
     def prefetch_metadata(self) -> Optional[dict[str, Any]]:
         return dict(self._last_prefetch_meta) if self._last_prefetch_meta else None

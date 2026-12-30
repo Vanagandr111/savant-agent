@@ -29,6 +29,7 @@ from atlas import service, session_overlay
 from atlas import resolve as atlas_resolve
 from atlas import secrets as secret_guard
 from atlas.resolve import architecture_status, resolve_active_core, resolve_location
+from atlas.session_flag import is_atlas_enabled
 from atlas import translator
 from atlas.vault import (
     AtlasVault,
@@ -53,6 +54,10 @@ DEFAULT_LIBRARIAN_CONFIG: dict[str, Any] = {
     "max_retries": 2,
     "retry_delay_seconds": 0.25,
     "aux_timeout_seconds": 120,
+    "prefetch_timeout_seconds": 4.5,
+    "prefetch_max_candidates": 15,
+    "prefetch_max_notes": 3,
+    "prefetch_warm_ttl_seconds": 300,
     "lint_after_idle_minutes": 60,
     "lint_min_interval_hours": 24,
     "oversized_notes": 60,
@@ -533,6 +538,722 @@ def _parse_aux_json(response: Any) -> Any:
     if isinstance(response, (dict, list)):
         return response
     return _extract_json(str(response or ""))
+
+
+# ---------------------------------------------------------------------------
+# Turn-time FTS shortlist + background Librarian (prefetch)
+# ---------------------------------------------------------------------------
+
+PREFETCH_TIMEOUT_SECONDS = 4.5
+PREFETCH_MAX_CANDIDATES = 15
+PREFETCH_MAX_NOTES = 3
+PREFETCH_WARM_TTL_SECONDS = 300
+_INDEX_FALLBACK_CHAR_BUDGET = 1200
+ATLAS_LIBRARIAN_HINTS = (
+    "Commands: atlas_librarian(query=\"...\") — ask the Librarian for a topic/fact; "
+    "atlas_read(path=\"...\") — open the full note; "
+    "atlas_search(query=\"...\") — literal search by code/path/filename."
+)
+_LIBRARIAN_SYSTEM_PROMPT = (
+    "You are the Atlas Librarian for Savant. Select ONLY notes from the supplied shortlist "
+    "that directly help with the current message or clearly concern the named project, file "
+    "or entity. Never stretch unrelated topics. Return strict JSON {\"paths\":[\"...\"]} with "
+    "exact paths from the shortlist (0 to %(max_notes)d items). Return {\"paths\": []} when "
+    "nothing directly matches."
+)
+_PREFETCH_JOBS: dict[tuple[str, str], "PrefetchJob"] = {}
+_WARM_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_PREFETCH_STATE_LOCK = threading.RLock()
+
+
+def _home_key(hermes_home: Optional[str | Path] = None) -> str:
+    try:
+        return str(_home_path(hermes_home).resolve())
+    except Exception:
+        return str(_home_path(hermes_home))
+
+
+def _session_cache_key(session_id: str = "", hermes_home: Optional[str | Path] = None) -> tuple[str, str]:
+    return (_home_key(hermes_home), str(session_id or ""))
+
+
+def _prefetch_config(hermes_home: Optional[str | Path] = None) -> dict[str, Any]:
+    cfg = get_librarian_config(hermes_home)
+    return {
+        "timeout": _prefetch_timeout_value(cfg),
+        "max_candidates": max(1, min(int(cfg.get("prefetch_max_candidates") or PREFETCH_MAX_CANDIDATES), 30)),
+        "max_notes": max(1, min(int(cfg.get("prefetch_max_notes") or PREFETCH_MAX_NOTES), 3)),
+        "warm_ttl": max(1.0, float(cfg.get("prefetch_warm_ttl_seconds") or PREFETCH_WARM_TTL_SECONDS)),
+    }
+
+
+def _prefetch_timeout_value(cfg: Optional[dict[str, Any]] = None) -> float:
+    raw = (cfg or {}).get("prefetch_timeout_seconds", PREFETCH_TIMEOUT_SECONDS)
+    try:
+        numeric = float(raw or 0)
+    except (TypeError, ValueError):
+        numeric = 0.0
+    if numeric == 4.5 and float(PREFETCH_TIMEOUT_SECONDS) != 4.5:
+        raw = PREFETCH_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = PREFETCH_TIMEOUT_SECONDS
+    return max(0.05, min(5.0, value))
+
+
+def _state_db_session_title(session_id: str, hermes_home: Optional[str | Path] = None) -> str:
+    sid = str(session_id or "").strip()
+    if not sid:
+        return ""
+    path = _home_path(hermes_home) / "state.db"
+    if not path.is_file():
+        return ""
+    conn = None
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if "title" not in cols or not cols:
+            return ""
+        key = "id" if "id" in cols else ("session_id" if "session_id" in cols else "")
+        if not key:
+            return ""
+        row = conn.execute(f"SELECT title FROM sessions WHERE {key} = ?", (sid,)).fetchone()
+        return str(row[0] or "").strip() if row else ""
+    except Exception:
+        return ""
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def normalize_session_context(
+    query: str,
+    session_context: Any = None,
+    *,
+    session_id: str = "",
+    previous_message: str = "",
+    hermes_home: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Normalise explicit context (dict/string) and fill title/previous from the session."""
+    if isinstance(session_context, dict):
+        context = dict(session_context)
+    elif session_context:
+        context = {"previous_message": str(session_context)}
+    else:
+        context = {}
+    if query and not context.get("current_message"):
+        context["current_message"] = str(query)
+    if previous_message and not context.get("previous_message"):
+        context["previous_message"] = str(previous_message)
+    title = (
+        context.get("title")
+        or context.get("session_title")
+        or context.get("chat_title")
+        or _state_db_session_title(session_id, hermes_home)
+    )
+    if title:
+        context["title"] = str(title)
+        context.setdefault("session_title", str(title))
+    if session_id:
+        context["session_id"] = str(session_id)
+    return context
+
+
+def _context_blob(context: Any) -> str:
+    from atlas.index import _context_strings
+
+    return "\n".join(_context_strings(context))
+
+
+def is_trivial_librarian_query(
+    query: str, session_context: Any = None, *, explicit: bool = False
+) -> bool:
+    """Cheap triage: short acknowledgements and few meaningful words without a tech anchor."""
+    from atlas.index import filter_query_tokens, has_technical_token, session_context_anchors
+
+    clean = " ".join(str(query or "").split()).strip(" .,!?:;—-\"'").casefold()
+    if not clean:
+        return True
+    tiny_social = {"ок", "окей", "ok", "okay", "спасибо", "thanks", "thank you", "понял", "понятно",
+                   "да", "нет", "yes", "no", "привет", "hello", "hi", "ага", "угу"}
+    if clean in tiny_social:
+        return True
+    tokens = filter_query_tokens(query)
+    if not tokens:
+        return True
+    anchors = session_context_anchors(session_context)
+    technical = has_technical_token(query)
+    if explicit:
+        return False
+    if technical or anchors:
+        return False
+    return len(tokens) < 3
+
+
+def shortlist_for_librarian(
+    query: str,
+    session_context: Any = None,
+    limit: int = 15,
+    *,
+    session_id: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+    core: Optional[str] = None,
+    active_core: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Compact FTS shortlist from the active core (plus bounded INDEX title fallback)."""
+    instance = _vault(hermes_home, vault)
+    context = normalize_session_context(
+        query, session_context, session_id=session_id, hermes_home=hermes_home
+    )
+    if not active_core and not core:
+        if session_id:
+            try:
+                active = resolve_active_core(
+                    session_id=session_id, hermes_home=hermes_home, vault=instance
+                )
+                if active and active.get("slug"):
+                    active_core = str(active["slug"])
+            except Exception:
+                active_core = None
+        if not active_core and isinstance(context, dict):
+            raw_core = context.get("active_core") or context.get("core")
+            if raw_core:
+                active_core = str(raw_core)
+    try:
+        instance.index.ensure_current()
+    except Exception:
+        pass
+    cfg_candidates = _prefetch_config(hermes_home)["max_candidates"]
+    limit = max(1, min(int(limit or cfg_candidates), 30))
+    return instance.index.shortlist_for_librarian(
+        query,
+        context,
+        limit,
+        core=core,
+        active_core=active_core,
+    )
+
+
+def _clipped(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
+
+
+def _call_with_hard_timeout(fn: Callable[..., Any], deadline_s: float, *args: Any, **kwargs: Any) -> Any:
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["value"] = fn(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 - forwarded to the caller below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=run, name="atlas-librarian-aux", daemon=True)
+    thread.start()
+    if not done.wait(deadline_s):
+        raise TimeoutError(f"librarian model call exceeded {deadline_s:.2f}s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def _parse_selected_paths(response_text: str, candidates: list[dict[str, Any]], max_notes: int) -> list[dict[str, Any]]:
+    payload = _parse_aux_json(response_text)
+    raw_paths: Any
+    if isinstance(payload, dict):
+        raw_paths = payload.get("paths")
+        if raw_paths is None:
+            raw_paths = payload.get("notes")
+    elif isinstance(payload, list):
+        raw_paths = payload
+    else:
+        raw_paths = []
+    by_path = {str(item.get("path") or ""): item for item in candidates if item.get("path")}
+    normalized = {path.replace("\\", "/").lstrip("/"): item for path, item in by_path.items()}
+    chosen: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in raw_paths if isinstance(raw_paths, list) else []:
+        if isinstance(raw, dict):
+            raw = raw.get("path") or raw.get("file") or ""
+        key = str(raw or "").strip().replace("\\", "/").lstrip("/")
+        item = by_path.get(str(raw or "").strip()) or normalized.get(key)
+        if item is None:
+            continue
+        path = str(item.get("path") or "")
+        if path in seen:
+            continue
+        seen.add(path)
+        chosen.append(
+            {
+                "path": path,
+                "title": str(item.get("title") or ""),
+                "snippet": str(item.get("snippet") or "")[:240],
+                "score": float(item.get("score") or 0.0),
+            }
+        )
+        if len(chosen) >= max_notes:
+            break
+    return chosen
+
+
+def _rank_librarian_candidates(
+    query: str,
+    session_context: Any,
+    candidates: list[dict[str, Any]],
+    *,
+    max_notes: int = PREFETCH_MAX_NOTES,
+    timeout: Optional[float] = None,
+    aux_call: Optional[Callable[..., str]] = None,
+) -> tuple[list[dict[str, Any]], Optional[str]]:
+    if not candidates:
+        return [], None
+    timeout = float(timeout or _prefetch_timeout_value())
+    context = session_context if isinstance(session_context, dict) else {"context": session_context}
+    title = _clipped(context.get("title") or context.get("session_title") or "", 160)
+    previous = _clipped(context.get("previous_message") or context.get("previous") or "", 420)
+    current = _clipped(context.get("current_message") or query, 600)
+    listing = "\n".join(
+        f"- {item['path']} | {_clipped(item.get('title'), 120)} | "
+        f"{_clipped(item.get('snippet'), 180)} | score={float(item.get('score') or 0):.4f}"
+        for item in candidates
+    )
+    system_prompt = _LIBRARIAN_SYSTEM_PROMPT % {"max_notes": max_notes}
+    user_prompt = (
+        f"Chat title: {title or '(none)'}\n"
+        f"Previous user turn: {previous or '(none)'}\n"
+        f"Current message: {current or query}\n\n"
+        f"FTS shortlist (path | title | snippet | BM25):\n{listing}"
+    )
+    caller = aux_call or _call_aux_model
+    try:
+        response = _call_with_hard_timeout(
+            caller,
+            timeout,
+            system_prompt,
+            user_prompt,
+            max_tokens=320,
+            timeout=timeout,
+        )
+        return _parse_selected_paths(str(response or ""), candidates, max_notes), None
+    except TimeoutError as exc:
+        logger.debug("atlas librarian timeout: %s", exc)
+        return [], "timeout"
+    except Exception as exc:
+        logger.debug("atlas librarian selection failed: %s", exc)
+        return [], "model_error"
+
+
+def select_librarian_notes(
+    query: str,
+    session_context: Any = None,
+    *,
+    core: Optional[str] = None,
+    limit: int = 3,
+    session_id: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+    aux_call: Optional[Callable[..., str]] = None,
+    timeout: Optional[float] = None,
+    explicit: bool = False,
+) -> dict[str, Any]:
+    """FTS shortlist -> one short aux JSON call -> 0..limit exact notes (safe degrade)."""
+    instance = _vault(hermes_home, vault)
+    context = normalize_session_context(query, session_context, session_id=session_id, hermes_home=hermes_home)
+    cfg = _prefetch_config(hermes_home)
+    max_notes = max(1, min(int(limit or cfg["max_notes"]), 3))
+    if is_trivial_librarian_query(query, context, explicit=explicit):
+        return {
+            "ok": True, "query": str(query or ""), "notes": [], "count": 0,
+            "trivial": True, "degraded": False, "core": None, "core_name": None,
+        }
+    active = None
+    if session_id:
+        try:
+            active = resolve_active_core(session_id=session_id, hermes_home=hermes_home, vault=instance)
+        except Exception:
+            active = None
+    core_slug = str((active or {}).get("slug") or core or (context.get("active_core") if isinstance(context, dict) else "") or "") or None
+    core_name = str((active or {}).get("name") or core_slug or "")
+    candidates = shortlist_for_librarian(
+        query, context, cfg["max_candidates"],
+        session_id=session_id, hermes_home=hermes_home, vault=instance,
+        core=core or None, active_core=core_slug,
+    )
+    if not candidates:
+        return {
+            "ok": True, "query": str(query or ""), "notes": [], "count": 0,
+            "trivial": False, "degraded": False, "core": core_slug, "core_name": core_name or None,
+        }
+    notes, error = _rank_librarian_candidates(
+        query, context, candidates, max_notes=max_notes,
+        timeout=timeout if timeout is not None else cfg["timeout"], aux_call=aux_call,
+    )
+    return {
+        "ok": True,
+        "query": str(query or ""),
+        "notes": notes,
+        "count": len(notes),
+        "trivial": False,
+        "degraded": error is not None,
+        "error": error,
+        "core": core_slug,
+        "core_name": core_name or None,
+    }
+
+
+def format_librarian_block(
+    notes: list[dict[str, Any]],
+    *,
+    core: Optional[str] = None,
+    core_name: Optional[str] = None,
+    query: str = "",
+    max_chars: int = 1200,
+) -> str:
+    """Compact between-step context block with real note links and command hints."""
+    if not notes:
+        return ""
+    header = "Atlas Librarian"
+    if core_name or core:
+        header += f" · {core_name or core}" + (f" ({core})" if core_name and core and core_name != core else "")
+    lines = ["<atlas_librarian>", header]
+    if query:
+        lines.append(f"Query: {_clipped(query, 160)}")
+    lines.append("Relevant notes:")
+    for item in notes[:PREFETCH_MAX_NOTES]:
+        path = str(item.get("path") or "").strip()
+        if not path:
+            continue
+        title = _clipped(item.get("title") or path, 140)
+        lines.append(f"- [[{path}]] — {title}")
+    lines.append(ATLAS_LIBRARIAN_HINTS)
+    lines.append("</atlas_librarian>")
+    text = "\n".join(lines)
+    if len(text) > max_chars:
+        text = text[: max_chars - 16].rstrip() + "\n</atlas_librarian>"
+    return text
+
+
+class PrefetchJob:
+    """One turn's background Librarian job; never blocks the first model step."""
+
+    def __init__(
+        self,
+        query: str,
+        session_context: dict[str, Any],
+        *,
+        session_id: str = "",
+        hermes_home: Optional[str | Path] = None,
+        vault: Optional[AtlasVault] = None,
+        timeout: Optional[float] = None,
+        aux_call: Optional[Callable[..., str]] = None,
+    ) -> None:
+        self.query = str(query or "")
+        self.session_context = dict(session_context or {})
+        self.session_id = str(session_id or "")
+        self.hermes_home = hermes_home
+        self.vault = vault
+        self.timeout = float(timeout if timeout is not None else _prefetch_timeout_value())
+        self.aux_call = aux_call
+        self.started_at = time.monotonic()
+        self.core: Optional[str] = None
+        self.core_name: Optional[str] = None
+        self.notes: list[dict[str, Any]] = []
+        self.error: Optional[str] = None
+        self.trivial = False
+        self.injected = False
+        self.turn_ended = False
+        self._done = False
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.RLock()
+        self._event = threading.Event()
+
+    def start(self) -> "PrefetchJob":
+        if is_trivial_librarian_query(self.query, self.session_context):
+            self.trivial = True
+            self._finish([], None, None, None)
+            return self
+        self._thread = threading.Thread(target=self._run, name="atlas-librarian-prefetch", daemon=True)
+        self._thread.start()
+        return self
+
+    def _run(self) -> None:
+        try:
+            result = select_librarian_notes(
+                self.query,
+                self.session_context,
+                session_id=self.session_id,
+                hermes_home=self.hermes_home,
+                vault=self.vault,
+                aux_call=self.aux_call,
+                timeout=self.timeout,
+                explicit=False,
+            )
+            self._finish(
+                list(result.get("notes") or []),
+                result.get("core"),
+                result.get("core_name"),
+                result.get("error"),
+            )
+        except Exception as exc:
+            logger.debug("atlas prefetch job failed: %s", exc)
+            self._finish([], None, None, "model_error")
+
+    def _finish(
+        self,
+        notes: list[dict[str, Any]],
+        core: Optional[str],
+        core_name: Optional[str],
+        error: Optional[str],
+    ) -> None:
+        should_store = False
+        with self._lock:
+            if self._done:
+                return
+            self.notes = list(notes or [])[:PREFETCH_MAX_NOTES]
+            self.core = core
+            self.core_name = core_name
+            self.error = error
+            self._done = True
+            self._event.set()
+            should_store = bool(self.turn_ended and not self.injected and self.notes)
+        if should_store:
+            _store_warm_cache(self)
+
+    def done(self) -> bool:
+        with self._lock:
+            if not self._done and (time.monotonic() - self.started_at) >= self.timeout:
+                self.notes = []
+                self.error = "timeout"
+                self._done = True
+                self._event.set()
+            return self._done
+
+    def result(self) -> list[dict[str, Any]]:
+        if not self.done():
+            return []
+        with self._lock:
+            return list(self.notes)
+
+    def wait(self, timeout: Optional[float] = None) -> list[dict[str, Any]]:
+        deadline = self.started_at + (self.timeout if timeout is None else max(0.0, float(timeout)))
+        self._event.wait(max(0.0, deadline - time.monotonic()))
+        return self.result()
+
+    def mark_turn_ended(self) -> None:
+        store = False
+        with self._lock:
+            self.turn_ended = True
+            store = bool(self._done and not self.injected and self.notes)
+        if store:
+            _store_warm_cache(self)
+
+
+def _store_warm_cache(job: PrefetchJob) -> None:
+    from atlas.index import filter_query_tokens
+
+    notes = [dict(item) for item in job.notes[:PREFETCH_MAX_NOTES] if item.get("path")]
+    if not notes:
+        return
+    key = _session_cache_key(job.session_id, job.hermes_home)
+    entry = {
+        "notes": notes,
+        "query": job.query,
+        "query_tokens": filter_query_tokens(job.query),
+        "core": job.core,
+        "core_name": job.core_name,
+        "created_at": time.time(),
+    }
+    with _PREFETCH_STATE_LOCK:
+        current = _WARM_CACHE.get(key)
+        if current is None or float(current.get("created_at") or 0) <= entry["created_at"]:
+            _WARM_CACHE[key] = entry
+
+
+def _warm_cache_valid(entry: Optional[dict[str, Any]], query: str, session_context: Any, hermes_home: Optional[str | Path], vault: Optional[AtlasVault]) -> bool:
+    if not entry:
+        return False
+    from atlas.index import filter_query_tokens, session_context_anchors
+
+    ttl = _prefetch_config(hermes_home)["warm_ttl"]
+    created = float(entry.get("created_at") or 0)
+    if not created or (time.time() - created) > ttl:
+        return False
+    notes = entry.get("notes") or []
+    if not notes:
+        return False
+    try:
+        instance = _vault(hermes_home, vault)
+        for item in notes:
+            path = resolve_inside(instance.root, str(item.get("path") or ""))
+            if not path.is_file():
+                return False
+            if path.stat().st_mtime > created + 1.0:
+                return False
+    except Exception:
+        return False
+    cached_tokens = {str(t).casefold() for t in (entry.get("query_tokens") or []) if str(t)}
+    current_tokens = set(filter_query_tokens(query))
+    anchors = set(session_context_anchors(session_context))
+    if current_tokens and cached_tokens and not (current_tokens & cached_tokens) and not (anchors & cached_tokens):
+        return False
+    return True
+
+
+def warm_prefetch_block(
+    query: str,
+    session_context: Any = None,
+    *,
+    session_id: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+) -> Optional[dict[str, Any]]:
+    if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+        return None
+    key = _session_cache_key(session_id, hermes_home)
+    with _PREFETCH_STATE_LOCK:
+        entry = _WARM_CACHE.get(key)
+    if not _warm_cache_valid(entry, query, session_context, hermes_home, vault):
+        return None
+    assert entry is not None
+    context = normalize_session_context(query, session_context, session_id=session_id, hermes_home=hermes_home)
+    text = format_librarian_block(
+        list(entry.get("notes") or []),
+        core=entry.get("core"),
+        core_name=entry.get("core_name"),
+        query=query,
+    )
+    return {
+        "text": text,
+        "notes": [{"path": n.get("path"), "title": n.get("title")} for n in entry.get("notes") or []],
+        "core": entry.get("core"),
+        "core_name": entry.get("core_name"),
+        "context": context,
+    }
+
+
+def start_prefetch_job(
+    query: str,
+    session_context: Any = None,
+    *,
+    session_id: str = "",
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+    previous_message: str = "",
+    timeout: Optional[float] = None,
+    aux_call: Optional[Callable[..., str]] = None,
+) -> Optional[PrefetchJob]:
+    """Start one turn's background Librarian; None when the Atlas switch is off."""
+    if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+        return None
+    context = normalize_session_context(
+        query,
+        session_context,
+        session_id=session_id,
+        previous_message=previous_message,
+        hermes_home=hermes_home,
+    )
+    job = PrefetchJob(
+        query,
+        context,
+        session_id=session_id,
+        hermes_home=hermes_home,
+        vault=vault,
+        timeout=timeout,
+        aux_call=aux_call,
+    )
+    key = _session_cache_key(session_id, hermes_home)
+    with _PREFETCH_STATE_LOCK:
+        _PREFETCH_JOBS[key] = job
+    job.start()
+    return job
+
+
+def get_prefetch_job(session_id: str = "", hermes_home: Optional[str | Path] = None) -> Optional[PrefetchJob]:
+    with _PREFETCH_STATE_LOCK:
+        return _PREFETCH_JOBS.get(_session_cache_key(session_id, hermes_home))
+
+
+def inject_ready_librarian(
+    agent: Any,
+    messages: list[Any],
+    current_turn_user_idx: Optional[int] = None,
+) -> bool:
+    """Append the one-per-turn <atlas_librarian> block after tool results once the job is ready."""
+    session_id = str(getattr(agent, "session_id", "") or "")
+    hermes_home = getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None)
+    if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+        return False
+    job = get_prefetch_job(session_id, hermes_home)
+    if job is None:
+        return False
+    already_injected = getattr(agent, "_atlas_librarian_injected", False)
+    injected_job = getattr(agent, "_atlas_librarian_job", None)
+    if already_injected and (injected_job is None or injected_job is job):
+        return False
+    if current_turn_user_idx is not None:
+        try:
+            start = int(current_turn_user_idx) + 1
+        except (TypeError, ValueError):
+            start = 0
+        if not any(isinstance(msg, dict) and msg.get("role") == "tool" for msg in messages[start:]):
+            return False
+    if job.injected or not job.done():
+        return False
+    job.injected = True
+    try:
+        agent._atlas_librarian_injected = True
+        agent._atlas_librarian_job = job
+    except Exception:
+        pass
+    notes = job.result()
+    if not notes:
+        return False
+    block = format_librarian_block(notes, core=job.core, core_name=job.core_name, query=job.query)
+    messages.append(
+        {
+            "role": "user",
+            "content": block,
+            "_atlas_librarian_context": True,
+        }
+    )
+    meta = {
+        "core": job.core,
+        "core_name": job.core_name,
+        "notes": [{"path": item.get("path"), "title": item.get("title")} for item in notes],
+        "source": "librarian",
+    }
+    for attr in ("atlas_prefetch_callback", "atlas_librarian_callback"):
+        callback = getattr(agent, attr, None)
+        if callable(callback):
+            try:
+                callback(meta)
+                break
+            except Exception:
+                logger.debug("atlas %s callback failed", attr, exc_info=True)
+    return True
+
+
+def finish_librarian_turn(agent: Any) -> None:
+    """Mark the turn ended so an un-injected result can become next turn's warm cache."""
+    session_id = str(getattr(agent, "session_id", "") or "")
+    hermes_home = getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None)
+    job = get_prefetch_job(session_id, hermes_home)
+    if job is not None:
+        job.mark_turn_ended()
+
+
+def clear_prefetch_state() -> None:
+    """Test helper: drop in-memory jobs and warm cache."""
+    with _PREFETCH_STATE_LOCK:
+        _PREFETCH_JOBS.clear()
+        _WARM_CACHE.clear()
 
 
 _INGEST_SYSTEM_PROMPT = """You are the Atlas Librarian for Savant.

@@ -15,6 +15,7 @@ graph expansion).
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -130,6 +131,165 @@ def _escape_fts_query(query: str) -> str:
 
 def _query_tokens(query: str) -> list[str]:
     return [tok.casefold() for tok in FTS_TOKEN_RE.findall(query or "")]
+
+
+# Query words that carry no retrieval signal on their own. Technical tokens (file extensions,
+# abbreviations, identifiers with digits/dots) stay eligible through the whitelist below.
+_STOPWORDS = frozenset("""
+а без более больше будем будет будете будешь были было была были быть в вам вами вас ваш ваша
+ваше ваши ведь весь во вот все всего всей всем всеми всех вся всякий вы где да даже для до
+его ее её если есть ещё еще же за здесь и из или им ими их к как какая какие каким каких
+какой которые который которая которое которые кроме кто куда ли либо мне меня мной мой моя
+моё мои мы на над надо нам нами нас наш наша наше наши не него нее неё ней нем нём нет ни
+них но ну о об один она они оно от очень по под пока после потом потому почти при просто
+против раз раза с сам сама само сами свою своя своё свои себе себя сейчас со совсем так
+такая такие таким таких такой такая такое такие там тебе тебя тем теми тех то тогда того
+тоже той только том тому ты у уже хорошо хоть чего чем через что чтобы чуть эта эти этим
+этих это этой этом этого эту я
+первый первая первое первые раз снова опять перезапустил перезапустила перезапустили
+перезапустить запустил запустила запустили запустить работает работают работать сделал
+сделала сделали сделать надо нужно нужно просто меню приложение приложения приложению
+приложением приложении приложений приолжение компьютер компа комп пк программа программу
+программы программой программе программ привет здравствуйте спасибо пожалуйста ок окей
+понял понятно да нет верно ладно хорошо такой такая такие вот тут там оно они он она
+the a an and or but if then else of to in on at for with from by as is are was were be
+been being have has had do does did will would can could should may might must i you he
+she it we they me my your his her its our their this that these those not no yes ok okay
+thanks thank please just now again still already really very so too also there here what
+when where why how which who whom about into over under after before up down out off all
+any some more most few many much one two first once restarted relaunched launched started
+works working worked made make need needs needed simply application app menu computer pc
+program issue problem broken fails failing happened happens fix fixed fixing please
+""".split())
+
+_TECH_SHORT_TOKENS = frozenset(
+    "ai api app asar bat c cjs cli cpu css csv db dll dns exe fs fts gif go gpu gui h hpp html "
+    "http https id ini io ip jpeg jpg js json jsx jwt kt log md mjs mp3 mp4 png ps1 py pyw ram "
+    "rb rs sdk sh sql svg tar tcp tls toml ts tsx ttl txt udp ui uri url ux vpn vue wav webm "
+    "webp xml yaml yml zip".split()
+)
+
+_TECHNICAL_EXTENSIONS = (
+    "exe", "py", "pyw", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonc", "md",
+    "toml", "yaml", "yml", "ps1", "bat", "cmd", "sh", "dll", "zip", "asar", "db",
+    "sqlite", "sql", "txt", "log", "ini", "cfg", "conf", "xml", "html", "css", "scss",
+    "vue", "rs", "go", "cpp", "c", "h", "hpp", "java", "kt", "rb", "php", "png", "jpg",
+    "jpeg", "svg", "gif", "webp", "mp3", "wav", "mp4", "webm", "pdf", "csv",
+)
+_FILE_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9_\-./\\]+\.(?:" + "|".join(sorted(_TECHNICAL_EXTENSIONS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+_PATH_TOKEN_RE = re.compile(r"(?:[A-Za-z]:[\\/]|/)[^\s\"'<>|]+")
+_PROPER_TOKEN_RE = re.compile(r"(?:[A-Z][A-Za-z0-9_-]{2,}|[A-Za-z]+(?:[A-Z][A-Za-z0-9_-]*)+|[A-Za-z]*\d[A-Za-z0-9]*)")
+_CONTEXT_LABELS = frozenset(
+    {
+        "title", "session_title", "chat_title", "name", "project", "project_name", "core_name",
+        "previous_message", "previous", "previous_turn", "last_message", "current_message",
+        "message", "query", "cwd", "path", "paths", "files", "file", "root", "active_core",
+    }
+)
+
+
+def _is_technical_token(token: str) -> bool:
+    raw = str(token or "").strip()
+    if not raw:
+        return False
+    low = raw.casefold()
+    return (
+        low in _TECH_SHORT_TOKENS
+        or bool(re.search(r"\d", raw))
+        or (raw.isupper() and 2 <= len(raw) <= 8)
+        or bool(re.search(r"[._/\\:-]", raw))
+    )
+
+
+def filter_query_tokens(query: str) -> list[str]:
+    """Drop RU/EN filler words and short garbage while keeping file/CLI identifiers."""
+    kept: list[str] = []
+    for raw in FTS_TOKEN_RE.findall(str(query or "")):
+        low = raw.casefold()
+        if low in _STOPWORDS:
+            continue
+        if len(raw) < 2 and low not in _TECH_SHORT_TOKENS:
+            continue
+        if len(raw) <= 2 and not _is_technical_token(raw):
+            continue
+        if low not in kept:
+            kept.append(low)
+    return kept
+
+
+def has_technical_token(text: str) -> bool:
+    raw = str(text or "")
+    if _FILE_TOKEN_RE.search(raw) or _PATH_TOKEN_RE.search(raw):
+        return True
+    for match in _PROPER_TOKEN_RE.finditer(raw):
+        if match.group(0).casefold() not in _STOPWORDS:
+            return True
+    return any(_is_technical_token(tok) and tok.casefold() not in _STOPWORDS for tok in FTS_TOKEN_RE.findall(raw))
+
+
+def extract_technical_anchors(text: str) -> list[str]:
+    """Technical tokens (file names, paths, extensions, project/model names) from context."""
+    raw = str(text or "")
+    anchors: list[str] = []
+
+    def add(value: str) -> None:
+        for tok in FTS_TOKEN_RE.findall(str(value or "")):
+            low = tok.casefold()
+            if low in _STOPWORDS or len(low) < 2 or low in anchors:
+                continue
+            if len(low) <= 2 and not _is_technical_token(tok):
+                continue
+            anchors.append(low)
+
+    for match in _FILE_TOKEN_RE.finditer(raw):
+        add(match.group(0))
+    for match in _PATH_TOKEN_RE.finditer(raw):
+        add(match.group(0))
+    for match in _PROPER_TOKEN_RE.finditer(raw):
+        add(match.group(0))
+    return anchors
+
+
+def _context_strings(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        parts: list[str] = []
+        for item in value.values():
+            parts.extend(_context_strings(item))
+        return parts
+    if isinstance(value, (list, tuple, set)):
+        parts = []
+        for item in value:
+            parts.extend(_context_strings(item))
+        return parts
+    return [str(value)]
+
+
+def session_context_anchors(session_context: Any) -> list[str]:
+    anchors: list[str] = []
+    for text in _context_strings(session_context):
+        for token in extract_technical_anchors(text):
+            if token not in anchors:
+                anchors.append(token)
+    return anchors[:16]
+
+
+def build_contextual_query(query: str, session_context: Any = None) -> str:
+    """Filter the ask and, when it is specific-term poor, anchor it with session tech tokens."""
+    tokens = filter_query_tokens(query)
+    anchors = session_context_anchors(session_context)
+    specific = [tok for tok in tokens if len(tok) >= 3 and not _is_technical_token(tok)]
+    if anchors and (len(tokens) < 3 or (len(specific) < 2 and not has_technical_token(query))):
+        for token in anchors:
+            if token not in tokens:
+                tokens.append(token)
+    return " ".join(tokens)
 
 
 class AtlasIndex:
@@ -696,10 +856,11 @@ class AtlasIndex:
         include_system: bool = False,
     ) -> list[dict[str, Any]]:
         expanded = expand_search_query(query)
-        match = _escape_fts_query(expanded)
+        filtered = " ".join(filter_query_tokens(expanded))
+        match = _escape_fts_query(filtered)
         if not match:
             return []
-        query_tokens = set(_query_tokens(expanded))
+        query_tokens = set(_query_tokens(filtered))
         limit = max(1, min(int(limit or 8), 50))
         params: list[Any] = [match]
         core_clause = ""
@@ -772,6 +933,132 @@ class AtlasIndex:
             )
         results.sort(key=lambda item: (-float(item["score"]), item["path"]))
         return results[:limit]
+
+    def _index_title_candidates(
+        self, core: str, terms: list[str], *, limit: int, max_chars: int = 1200
+    ) -> list[dict[str, Any]]:
+        """Fuzzy title fallback from the active core's INDEX.md, hard-bounded by chars."""
+        if not terms or limit <= 0:
+            return []
+        prefer = f"{CORES_DIR}/{core}/INDEX.md" if core and core != CORE_DIR else f"{CORE_DIR}/INDEX.md"
+        fallback_files = [prefer]
+        if core and core != CORE_DIR:
+            fallback_files.append(f"{CORE_DIR}/INDEX.md")
+        normalized_terms = [t.casefold() for t in terms if len(t) >= 2]
+        if not normalized_terms:
+            return []
+        for rel in fallback_files:
+            try:
+                text = self.vault.read_note(rel)
+            except (OSError, ValueError):
+                continue
+            found: list[dict[str, Any]] = []
+            used_chars = 0
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line.startswith("|") or line.startswith(("|---", "| path", "|------")):
+                    continue
+                cells = [cell.strip().replace("\\|", "|") for cell in line.strip("|").split("|")]
+                if len(cells) < 2:
+                    continue
+                rel_note, title = cells[0].strip(), cells[1].strip()
+                if not rel_note.endswith(".md") or not title:
+                    continue
+                if rel_note in {"INDEX.md", "LOG.md", "SCHEMA.md"} or title.casefold() in {"title"}:
+                    continue
+                full_path = (
+                    f"{CORES_DIR}/{core}/{rel_note}"
+                    if core and core != CORE_DIR
+                    else f"{CORE_DIR}/{rel_note}"
+                )
+                haystack = f"{title} {rel_note}".casefold()
+                title_tokens = FTS_TOKEN_RE.findall(haystack)
+                matched = False
+                for term in normalized_terms:
+                    if term in haystack:
+                        matched = True
+                        break
+                    if any(
+                        len(candidate) >= 3
+                        and difflib.SequenceMatcher(None, term, candidate).ratio() >= 0.72
+                        for candidate in title_tokens
+                    ):
+                        matched = True
+                        break
+                if not matched:
+                    continue
+                entry_line = f"[[{full_path}]] — {title}"
+                if used_chars + len(entry_line) > max_chars:
+                    break
+                used_chars += len(entry_line) + 1
+                found.append(
+                    {
+                        "path": full_path,
+                        "title": title[:200],
+                        "snippet": title[:160],
+                        "score": 0.0,
+                    }
+                )
+                if len(found) >= limit:
+                    break
+            if found:
+                return found
+        return []
+
+    def shortlist_for_librarian(
+        self,
+        query: str,
+        session_context: Any = None,
+        limit: int = 15,
+        *,
+        core: Optional[str] = None,
+        active_core: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """Compact FTS shortlist (path, title, snippet, BM25 score) for the Librarian."""
+        contextual = build_contextual_query(query, session_context)
+        if not contextual:
+            return []
+        limit = max(1, min(int(limit or 15), 30))
+        found = self.search_fts(
+            contextual, core=core, active_core=active_core, limit=limit
+        )
+        candidates: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in found:
+            path = str(item.get("path") or "")
+            if not path or path in seen or PurePosixPath(path).name in _SYSTEM_SEARCH_NAMES or PurePosixPath(path).name == "INDEX.md":
+                continue
+            seen.add(path)
+            candidates.append(
+                {
+                    "path": path,
+                    "title": str(item.get("title") or ""),
+                    "snippet": str(item.get("snippet") or "")[:200],
+                    "score": round(float(item.get("score") or 0.0), 6),
+                }
+            )
+        if len(candidates) < 3:
+            fallback_core = active_core or core
+            if not fallback_core:
+                cores_dir = self.root / CORES_DIR
+                if cores_dir.is_dir():
+                    known = sorted(
+                        path.name
+                        for path in cores_dir.iterdir()
+                        if path.is_dir() and (path / "INDEX.md").is_file()
+                    )
+                    if len(known) == 1:
+                        fallback_core = known[0]
+            if fallback_core:
+                terms = filter_query_tokens(contextual)
+                for item in self._index_title_candidates(
+                    str(fallback_core), terms, limit=limit - len(candidates), max_chars=1200
+                ):
+                    if item["path"] in seen or PurePosixPath(item["path"]).name == "INDEX.md":
+                        continue
+                    seen.add(item["path"])
+                    candidates.append(item)
+        return candidates[:limit]
 
     def _neighbor_snippet(self, rel: str) -> str:
         try:

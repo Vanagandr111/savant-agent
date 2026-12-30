@@ -733,6 +733,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "max_retries": 2,
             "retry_delay_seconds": 0.25,
             "aux_timeout_seconds": 120,
+            # Between-step background Librarian: short aux call over the FTS shortlist.
+            "prefetch_timeout_seconds": 4.5,
+            "prefetch_max_candidates": 15,
+            "prefetch_max_notes": 3,
+            "prefetch_warm_ttl_seconds": 300,
             "lint_after_idle_minutes": 60,
             "lint_min_interval_hours": 24,
             "oversized_notes": 60,

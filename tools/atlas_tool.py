@@ -35,6 +35,16 @@ def _handle_search(args: dict[str, Any], **kw: Any) -> str:
     return _json(result)
 
 
+def _handle_librarian(args: dict[str, Any], **kw: Any) -> str:
+    result = service.atlas_librarian(
+        query=str(args.get("query") or ""),
+        core=args.get("core") or None,
+        limit=args.get("limit", 3),
+        session_id=kw.get("session_id"),
+    )
+    return _json(result)
+
+
 def _handle_read(args: dict[str, Any], **kw: Any) -> str:
     result = service.atlas_read(
         path=str(args.get("path") or ""),
@@ -160,6 +170,39 @@ registry.register(
         },
     },
     handler=_handle_search,
+    requires_env=[],
+)
+
+registry.register(
+    name="atlas_librarian",
+    toolset="atlas",
+    schema={
+        "name": "atlas_librarian",
+        "description": (
+            "Ask the Atlas Librarian to find a topic or fact: runs a filtered FTS5 shortlist "
+            "and one short aux-model rerank, returning 0-3 exact notes with paths, titles and "
+            "snippets (empty when nothing directly matches). Commands: "
+            "atlas_librarian(query=\"...\") — find a topic/fact; "
+            "atlas_read(path=\"...\") — open the full note; "
+            "atlas_search(query=\"...\") — literal search by code/path/filename."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Topic, fact or question to look up."},
+                "core": {"type": "string", "description": "Optional sub-core slug filter."},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3,
+                    "description": "Maximum notes to return (default 3).",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    handler=_handle_librarian,
     requires_env=[],
 )
 

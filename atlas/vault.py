@@ -395,7 +395,17 @@ def _parse_scalar(value: str) -> Any:
     value = value.strip()
     if value == "":
         return ""
-    if (value[0:1] == value[-1:] and value[0:1] in {"'", '"'}) and len(value) >= 2:
+    if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+        # ``_fm_value`` encodes strings with json.dumps; decode escapes so a Windows
+        # path (D:\\projects\\...) reads back as one backslash, not doubled every write.
+        try:
+            decoded = json.loads(value)
+            if isinstance(decoded, str):
+                return decoded
+        except ValueError:
+            pass
+        return value[1:-1]
+    if value.startswith("'") and value.endswith("'") and len(value) >= 2:
         return value[1:-1]
     low = value.lower()
     if low in {"true", "yes"}:

@@ -180,8 +180,17 @@ def prepare_iteration(
     if _pre_api_steer:
         _inject_steer_after_newest_tool_result(agent, messages, _pre_api_steer)
 
-    # One-shot run-budget wrap-up notice at 80% of agent.run_budget_seconds, appended to the
-    # newest tool result; off with no budget.
+    # Atlas Librarian: append the background result once, after a real tool round and
+    # before the next model call. The earlier prefix stays byte-identical for KV cache.
+    try:
+        from atlas.librarian import inject_ready_librarian
+
+        inject_ready_librarian(agent, messages, current_turn_user_idx=current_turn_user_idx)
+    except Exception as _atlas_err:
+        logger.debug("Atlas librarian between-step injection failed: %s", _atlas_err)
+
+    # One-shot run-budget wrap-up notice at 80% of agent.run_budget_seconds, appended to
+    # the newest tool result; off with no budget.
     if getattr(agent, "run_budget_seconds", None):
         _maybe_inject_run_budget_wrapup(agent, messages)
 

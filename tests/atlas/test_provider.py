@@ -16,6 +16,7 @@ from atlas.provider import (
     PREFETCH_MAX_NOTES,
     PREFETCH_MAX_TOKENS,
     AtlasMemoryProvider,
+    build_prefetch_context,
     estimate_prefetch_tokens,
 )
 from atlas.resolve import is_real_project, load_projects, resolve_active_core, resolve_location
@@ -163,7 +164,9 @@ def test_prefetch_block_is_bounded_and_tracks_architecture_status(tmp_path):
     provider = AtlasMemoryProvider()
     provider.initialize("sess-1", hermes_home=str(info["home"]), platform="cli")
     assert provider.system_prompt_block() == ""
-    text = provider.prefetch("parser configuration tokenization", session_id="sess-1")
+    text = build_prefetch_context(
+        "parser configuration tokenization", "sess-1", hermes_home=str(info["home"])
+    )["text"]
     assert "Atlas memory" in text
     assert "Demo App (demo-app)" in text
     assert "cores/demo-app/INDEX.md" in text.replace("\\", "/")
@@ -171,18 +174,22 @@ def test_prefetch_block_is_bounded_and_tracks_architecture_status(tmp_path):
     assert 3 <= text.count("\n- [[") <= PREFETCH_MAX_NOTES
     assert len(text) <= PREFETCH_CHAR_BUDGET
     assert estimate_prefetch_tokens(text) <= PREFETCH_MAX_TOKENS
-    status = provider.recall_status()
-    assert status is not None and status.provider_label == "atlas" and status.count >= 3
 
     arch = info["project"] / "ARCHITECTURE.md"
     arch.write_text(arch.read_text(encoding="utf-8") + "\nstale edit\n", encoding="utf-8")
-    stale = provider.prefetch("parser configuration tokenization", session_id="sess-1")
+    stale = build_prefetch_context(
+        "parser configuration tokenization", "sess-1", hermes_home=str(info["home"])
+    )["text"]
     assert "[stale]" in stale and "[up to date]" not in stale
 
     # Deterministic output for identical state.
-    provider2 = AtlasMemoryProvider()
-    provider2.initialize("sess-1", hermes_home=str(info["home"]), platform="cli")
-    assert provider2.prefetch("parser configuration tokenization", session_id="sess-1") == stale
+    provider2 = build_prefetch_context(
+        "parser configuration tokenization", "sess-1", hermes_home=str(info["home"])
+    )["text"]
+    provider3 = build_prefetch_context(
+        "parser configuration tokenization", "sess-1", hermes_home=str(info["home"])
+    )["text"]
+    assert provider2 == provider3 == stale
 
 
 def test_prefetch_hint_only_for_real_unindexed_project(tmp_path):
@@ -244,10 +251,11 @@ def test_host_prefetch_gate_trivial_prompts_and_system_prompt_unchanged(tmp_path
     system_before = agent.system_prompt
     block = _memory_turn_start_and_prefetch(agent, "parser configuration tokenization", None, "")
     assert manager.prefetch_queries == ["parser configuration tokenization"]
-    assert "Atlas memory" in block
+    # The first model step is never blocked by the background Librarian.
+    assert block == ""
     assert agent.system_prompt == system_before  # byte-for-byte unchanged
     assert provider.system_prompt_block() == ""
-    composed = compose_user_api_content("user ask", block, "")
+    composed = compose_user_api_content("user ask", "<memory-context>test</memory-context>", "")
     assert composed is not None
     assert composed.startswith("user ask\n\n<memory-context>")
     assert "SYSTEM-PROMPT-BYTES" not in composed

@@ -11,6 +11,7 @@ from tools.toolsets import TOOLSETS, _HERMES_CORE_TOOLS
 ATLAS_TOOLS = (
     "atlas_map",
     "atlas_search",
+    "atlas_librarian",
     "atlas_read",
     "atlas_links",
     "atlas_core_digest",

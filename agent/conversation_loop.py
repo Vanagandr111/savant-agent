@@ -1890,6 +1890,12 @@ def run_conversation(
             )
         finally:
             end_voice_turn_route(agent)
+            try:
+                from atlas.librarian import finish_librarian_turn
+
+                finish_librarian_turn(agent)
+            except Exception:
+                pass
             # Every turn exit (early returns included): a machine session stops warming; a chat a
             # person types into keeps its budget of keep-alives while idle (prompt_cache_lifecycle).
             end_turn_prompt_cache_warming(agent)

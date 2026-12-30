@@ -144,6 +144,45 @@ def atlas_search(
     }
 
 
+def atlas_librarian(
+    query: str,
+    core: Optional[str] = None,
+    limit: int = 3,
+    session_context: Any = None,
+    session_id: Optional[str] = None,
+    *,
+    hermes_home: Optional[str | Path] = None,
+    vault: Optional[AtlasVault] = None,
+    aux_call: Any = None,
+    timeout: Optional[float] = None,
+) -> dict[str, Any]:
+    """Explicit Librarian call: FTS shortlist -> one short model rerank -> 0..3 notes."""
+    query_text = str(query or "").strip()
+    if not query_text:
+        return {"ok": False, "error": "query must not be empty"}
+    try:
+        core_filter = validate_slug(core) if core else None
+        limit_value = max(1, min(int(limit or 3), 3))
+    except (TypeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+    from atlas import librarian as atlas_librarian_module
+
+    result = atlas_librarian_module.select_librarian_notes(
+        query_text,
+        session_context,
+        core=core_filter,
+        limit=limit_value,
+        session_id=str(session_id or ""),
+        hermes_home=hermes_home,
+        vault=vault,
+        aux_call=aux_call,
+        timeout=timeout,
+        explicit=True,
+    )
+    result.setdefault("mode", "librarian")
+    return result
+
+
 def _clean_note_path(path: str) -> str:
     raw = str(path or "").strip()
     if raw.startswith("[[") and raw.endswith("]]"):
