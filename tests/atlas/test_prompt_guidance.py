@@ -36,3 +36,17 @@ def test_guidance_teaches_autonomous_delete():
 def test_guidance_protects_reviewed_notes_and_secrets():
     low = ATLAS_GUIDANCE.lower()
     assert "reviewed" in low
+
+
+def test_guidance_separates_personal_memory_from_shared_atlas():
+    from agent.prompt_builder import build_memory_guidance
+
+    memory = build_memory_guidance(True, True)
+    assert "MEMORY.md" in memory and "USER.md" in memory
+    assert "preferences" in memory.lower() and "without being asked" in memory.lower()
+    assert "narrow exception" not in memory.lower()
+    atlas = ATLAS_GUIDANCE
+    assert "shared" in atlas.lower() and "project" in atlas.lower()
+    assert "MEMORY.md" in atlas and "personal memory" in atlas.lower()
+    assert "personal preferences" in atlas.lower()
+    assert "atlas_upsert_note" in atlas and "memory tool" in atlas.lower()

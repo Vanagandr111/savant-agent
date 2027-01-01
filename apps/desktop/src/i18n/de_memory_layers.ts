@@ -27,5 +27,13 @@ export const deMemoryLayers: MemoryLayersTranslations = {
   off: 'Aus',
   onlyFile: file => `nur ${file}`,
   builtinDesc:
-    'MEMORY.md und USER.md sind Savant’ eigener Speicher, unabhängig von externen Anbietern. Beide werden standardmäßig in Sitzungen geladen; die Schalter für Speicher und Benutzerprofil unter Einstellungen › Speicher & Kontext schalten sie einzeln ab. Ein Anbieter ergänzt diese Ebene, er ersetzt sie nie.'
+    'MEMORY.md und USER.md sind Savant’ eigener Speicher, unabhängig von externen Anbietern. Beide werden standardmäßig in Sitzungen geladen; die Schalter für Speicher und Benutzerprofil unter Einstellungen › Speicher & Kontext schalten sie einzeln ab. Ein Anbieter ergänzt diese Ebene, er ersetzt sie nie.',
+  usage: (used, limit) => `${used} / ${limit} Zeichen`,
+  showEntries: 'Einträge anzeigen',
+  hideEntries: 'Einträge ausblenden',
+  noEntries: 'Noch keine Einträge.',
+  clearFile: file => `${file} leeren`,
+  clearConfirm: file => `${file} leeren? Alle Einträge werden gelöscht.`,
+  clearDone: file => `${file} geleert.`,
+  clearFailed: 'Die Speicherdatei konnte nicht geleert werden.'
 }

@@ -491,6 +491,7 @@ def call_aux_model(
         temperature=0,
         max_tokens=max_tokens,
         timeout=timeout,
+        reasoning_config={"enabled": False},
         **call_kwargs,
     )
     if hasattr(response, "choices"):
@@ -1101,7 +1102,9 @@ def _warm_cache_valid(entry: Optional[dict[str, Any]], query: str, session_conte
     cached_tokens = {str(t).casefold() for t in (entry.get("query_tokens") or []) if str(t)}
     current_tokens = set(filter_query_tokens(query))
     anchors = set(session_context_anchors(session_context))
-    if current_tokens and cached_tokens and not (current_tokens & cached_tokens) and not (anchors & cached_tokens):
+    if not current_tokens or not cached_tokens:
+        return False
+    if not (current_tokens & cached_tokens) and not (anchors & cached_tokens):
         return False
     return True
 

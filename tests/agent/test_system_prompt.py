@@ -120,7 +120,7 @@ def test_memory_guidance_respects_available_writes(stores, names, monkeypatch, t
                         _memory_enabled=stores[0], _user_profile_enabled=stores[1])
     prompt = build_system_prompt(agent)
     enabled = "memory" in names and any(stores)
-    assert ("Memory is the narrow exception" in prompt) == enabled
+    assert ("Personal memory is the place" in prompt) == enabled
     assert ("(skill_manage)" in prompt) == (enabled and "skill_manage" in names)
     if enabled and not stores[0]:
         assert "never target='memory'" in prompt

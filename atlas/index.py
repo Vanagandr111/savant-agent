@@ -952,8 +952,7 @@ class AtlasIndex:
                 text = self.vault.read_note(rel)
             except (OSError, ValueError):
                 continue
-            found: list[dict[str, Any]] = []
-            used_chars = 0
+            found: list[tuple[float, float, str, str, int]] = []
             for raw_line in text.splitlines():
                 line = raw_line.strip()
                 if not line.startswith("|") or line.startswith(("|---", "| path", "|------")):
@@ -973,25 +972,32 @@ class AtlasIndex:
                 )
                 haystack = f"{title} {rel_note}".casefold()
                 title_tokens = FTS_TOKEN_RE.findall(haystack)
-                matched = False
+                quality = 0.0
                 for term in normalized_terms:
                     if term in haystack:
-                        matched = True
-                        break
-                    if any(
-                        len(candidate) >= 3
-                        and difflib.SequenceMatcher(None, term, candidate).ratio() >= 0.72
-                        for candidate in title_tokens
-                    ):
-                        matched = True
-                        break
-                if not matched:
+                        quality = max(quality, 2.0 + (0.5 if term in title.casefold() else 0.0))
+                        continue
+                    for candidate in title_tokens:
+                        if len(candidate) >= 3:
+                            ratio = difflib.SequenceMatcher(None, term, candidate).ratio()
+                            if ratio >= 0.72:
+                                quality = max(quality, ratio)
+                if quality <= 0:
                     continue
+                try:
+                    mtime = (self.root / full_path).stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                found.append((quality, mtime, full_path, title, len(found)))
+            found.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            matched: list[dict[str, Any]] = []
+            used_chars = 0
+            for _quality, _mtime, full_path, title, _order in found:
                 entry_line = f"[[{full_path}]] — {title}"
                 if used_chars + len(entry_line) > max_chars:
                     break
                 used_chars += len(entry_line) + 1
-                found.append(
+                matched.append(
                     {
                         "path": full_path,
                         "title": title[:200],
@@ -999,10 +1005,10 @@ class AtlasIndex:
                         "score": 0.0,
                     }
                 )
-                if len(found) >= limit:
+                if len(matched) >= limit:
                     break
-            if found:
-                return found
+            if matched:
+                return matched
         return []
 
     def shortlist_for_librarian(

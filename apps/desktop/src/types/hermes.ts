@@ -1927,6 +1927,15 @@ export interface MemoryStatusResponse {
     status: MemoryProviderStatus
   }[]
   builtin_files: { memory: number; user: number }
+  /** Built-in personal memory files, entries and limits for the Settings viewer. */
+  builtin?: {
+    memory_enabled: boolean
+    user_profile_enabled: boolean
+    memory_char_limit: number
+    user_char_limit: number
+    entries: { memory: string[]; user: string[] }
+    used: { memory: number; user: number }
+  }
 }
 
 /** `GET /api/curator` — background skill-curator status. */

@@ -28,5 +28,13 @@ export const esMemoryLayers: MemoryLayersTranslations = {
   off: 'Desactivada',
   onlyFile: file => `solo ${file}`,
   builtinDesc:
-    'MEMORY.md y USER.md son la memoria propia de Savant, independiente de cualquier proveedor externo. Ambos se cargan en las sesiones por defecto; los interruptores de memoria y perfil de usuario en Ajustes › Memoria y contexto desactivan cada uno. Un proveedor se suma a esta capa; nunca la reemplaza.'
+    'MEMORY.md y USER.md son la memoria propia de Savant, independiente de cualquier proveedor externo. Ambos se cargan en las sesiones por defecto; los interruptores de memoria y perfil de usuario en Ajustes › Memoria y contexto desactivan cada uno. Un proveedor se suma a esta capa; nunca la reemplaza.',
+  usage: (used, limit) => `${used} / ${limit} caracteres`,
+  showEntries: 'Mostrar entradas',
+  hideEntries: 'Ocultar entradas',
+  noEntries: 'Aún no hay entradas.',
+  clearFile: file => `Vaciar ${file}`,
+  clearConfirm: file => `¿Vaciar ${file}? Se eliminarán todas sus entradas.`,
+  clearDone: file => `${file} vaciado.`,
+  clearFailed: 'No se pudo vaciar el archivo de memoria.'
 }

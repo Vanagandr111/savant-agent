@@ -244,41 +244,41 @@ HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS = (
 def build_memory_guidance(
     memory_enabled: bool = True, profile_enabled: bool = True, *, skill_manage_available: bool = True,
 ) -> str:
-    """Adapt store and skill-write guidance without widening what belongs in memory."""
+    """Personal fast memory (MEMORY.md/USER.md) and task-skills guidance, disjoint from Atlas."""
     if not memory_enabled and not profile_enabled:
         return ""
     if memory_enabled:
         frame = (
-            "You have persistent memory, carried across sessions and loaded "
-            "into each new session's context; the memory tool's schema defines what belongs there. "
+            "You have fast personal memory in MEMORY.md (your notes) and USER.md (who the user is), "
+            "stored as compact entries and loaded into every new session's prompt immediately; "
+            "the memory tool's schema defines what belongs there. "
         )
     else:
         frame = (
-            "You have a persistent user profile, carried across sessions and "
-            "loaded into each new session's context; save durable facts about the user with the "
-            "memory tool (target='user') — the built-in notes store is disabled, so never target='memory'. "
+            "You have fast personal memory in USER.md (who the user is), loaded into every new "
+            "session's prompt; save durable facts about the user with the memory tool "
+            "(target='user') — the built-in notes store is disabled, so never target='memory'. "
         )
     skill_routing = (
-        "Skills come first: when you learn something while doing a task — a "
-        "procedure, a pitfall, and the user's preferences and corrections "
-        "for that kind of work — record it in the skill you used or built "
-        "for the task (skill_manage), where it loads only when relevant. "
+        "Reusable task procedures, workflows and pitfalls belong in skills: when you work out "
+        "a non-trivial workflow or fix a pitfall, record it in a skill (skill_manage) "
+        "so it loads only for relevant tasks. "
         if skill_manage_available else
-        "Task-specific knowledge — procedures, pitfalls, and the user's preferences "
-        "and corrections for that kind of work — belongs in skills, not in memory, "
-        "even when skill writing is unavailable. "
+        "Reusable task procedures, workflows and pitfalls belong in skills, not in personal "
+        "memory, even when skill writing is unavailable. "
     )
     return frame + skill_routing + (
-        "Memory is the narrow exception for facts that apply to EVERY "
-        "session regardless of task (who the user is, environment facts, "
-        "standing conventions with no task home); it has a hard character "
-        "budget, so when it fills, replace or consolidate stale entries "
-        "rather than skipping the save. Write entries as declarative facts, "
-        "not instructions to yourself: 'User prefers concise responses' ✓ — "
-        "'Always respond concisely' ✗ (imperative phrasing gets re-read as "
-        "a directive in later sessions and can override the user's current "
-        "request). A fact stale within a week belongs in session history; "
-        "procedures and workflows belong in skills."
+        "Personal memory is the place for stable facts that should follow you into every "
+        "conversation: the user's preferences, communication style, habits, standing working "
+        "rules, personal facts, and your own compact notes. Save new compact entries regularly "
+        "whenever you learn such durable preferences or rules, including without being asked; "
+        "it has a hard character budget, so when it fills, replace or consolidate stale entries "
+        "rather than skipping the save. Write entries as declarative facts, not instructions to "
+        "yourself: 'User prefers concise responses' ✓ — 'Always respond concisely' ✗ (imperative "
+        "phrasing gets re-read as a directive in later sessions and can override the user's "
+        "current request). A fact stale within a week belongs in session history; reusable "
+        "procedures and workflows belong in skills. Project and technical knowledge shared "
+        "across chats belongs in Atlas (atlas_upsert_note), not in personal memory."
     )
 
 
@@ -292,18 +292,22 @@ SESSION_SEARCH_GUIDANCE = (
 )
 
 ATLAS_GUIDANCE = (
-    "## Atlas knowledge base\n"
-    "The local Atlas vault is your working memory: knowledge about Savant Agent itself, its "
-    "commands, configuration, architecture, bundled docs, projects and decisions (cores: _core, "
-    "user-guide, developer-guide, skills, reference, getting-started).\n"
+    "## Atlas shared knowledge base\n"
+    "The local Atlas vault is the shared, cross-session knowledge base for projects and technical "
+    "work: architecture, project decisions, bug root causes, configs, working commands, "
+    "interfaces, gotchas, documentation and notes any agent or chat can reuse (cores: _core, "
+    "user-guide, developer-guide, skills, reference, getting-started). Personal preferences, "
+    "communication style, habits and the user's personal facts belong in personal memory "
+    "(MEMORY.md / USER.md via the memory tool), not in Atlas.\n"
     "Read before you answer: call atlas_search (hybrid) or atlas_map before grepping the repo or "
     "answering from memory, then atlas_read on the returned paths; use atlas_core_digest for a "
     "compact audit of a whole core. Commands: atlas_librarian(query=\"...\") — ask the Librarian "
     "for a topic/fact; atlas_read(path=\"...\") — open the full note; "
     "atlas_search(query=\"...\") — literal search by code/path/filename.\n"
-    "Write on your own initiative: when you learn a durable fact — a project decision, a bug root "
-    "cause, a gotcha, a working command, a naming or interface contract — record it with "
-    "atlas_upsert_note (or atlas_file_back for a file) so later sessions inherit it. Prefer one "
+    "Write on your own initiative: when you learn durable project/technical knowledge — a "
+    "project decision, a bug root cause, an architecture fact, a config, a gotcha, a working "
+    "command, a naming or interface contract — record it with atlas_upsert_note (or "
+    "atlas_file_back for a file) so later sessions and other agents inherit it. Prefer one "
     "precise note over a diary; add tags and links; search before you write so you extend an "
     "existing note instead of adding a twin. A note marked reviewed: true is protected — never "
     "overwrite it.\n"

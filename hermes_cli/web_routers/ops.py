@@ -522,11 +522,35 @@ async def get_memory_status(profile: Optional[str] = None):
         mem = cfg.get("memory")
         active = _normalize_memory_provider_name(mem.get("provider")) if isinstance(mem, dict) else ""
         mem_dir = get_hermes_home() / "memories"
+        from tools.memory_tool import get_builtin_memory_store_flags
+        from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
+
+        memory_enabled, user_profile_enabled = get_builtin_memory_store_flags(cfg)
+        memory_section = mem if isinstance(mem, dict) else {}
+        memory_limit = int(memory_section.get("memory_char_limit") or 2200)
+        user_limit = int(memory_section.get("user_char_limit") or 1375)
         files = {}  # sizes so the UI can show what a reset would erase
+        entries: Dict[str, List[str]] = {"memory": [], "user": []}
+        used: Dict[str, int] = {"memory": 0, "user": 0}
         for fname, key in _MEMORY_FILES:
             path = mem_dir / fname
             files[key] = path.stat().st_size if path.exists() else 0
-        return {"active": active, "providers": _discover_memory_provider_statuses(), "builtin_files": files}
+            entries[key] = MemoryStore._read_file(path)
+            used[key] = len(ENTRY_DELIMITER.join(entries[key]))
+        builtin = {
+            "memory_enabled": bool(memory_enabled),
+            "user_profile_enabled": bool(user_profile_enabled),
+            "memory_char_limit": memory_limit,
+            "user_char_limit": user_limit,
+            "entries": entries,
+            "used": used,
+        }
+        return {
+            "active": active,
+            "providers": _discover_memory_provider_statuses(),
+            "builtin_files": files,
+            "builtin": builtin,
+        }
 
     return await config_scoped_to_thread(profile, _run)
 

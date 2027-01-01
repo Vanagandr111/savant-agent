@@ -27,4 +27,12 @@ export interface MemoryLayersTranslations {
   off: string
   onlyFile: (file: string) => string
   builtinDesc: string
+  usage: (used: number, limit: number) => string
+  showEntries: string
+  hideEntries: string
+  noEntries: string
+  clearFile: (file: string) => string
+  clearConfirm: (file: string) => string
+  clearDone: (file: string) => string
+  clearFailed: string
 }

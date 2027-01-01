@@ -1,16 +1,18 @@
 import { useStore } from '@nanostores/react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { getMemoryStatus } from '@/hermes'
+import { getMemoryStatus, resetMemory } from '@/hermes'
 import { useI18n } from '@/i18n'
 import type { MemoryLayersTranslations } from '@/i18n/types_memory_layers'
+import { confirm } from '@/store/confirm'
 import { $memoryStatusRevision } from '@/store/memory-status'
+import { notify, notifyError } from '@/store/notifications'
 import type { MemoryProviderStatus, MemoryStatusResponse } from '@/types/hermes'
 
 import { isExternalMemoryProvider } from '../helpers'
 import { ListRow, Pill } from '../primitives'
-import { useSettingsRequestScope } from '../profile-scope'
+import { type SettingsOwner, useSettingsRequestScope } from '../profile-scope'
 import { SettingsCard } from '../settings-card'
 
 const STATUS_TONE: Record<MemoryProviderStatus, 'destructive' | 'success' | 'warn'> = {
@@ -157,6 +159,123 @@ export function MemoryLayersSummary({ builtin, onRetry, provider, status, status
   )
 }
 
+interface BuiltinMemoryDetailsProps {
+  onRefresh: () => Promise<void> | void
+  profile?: SettingsOwner | string | null
+  status: MemoryStatusResponse | null
+}
+
+function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetailsProps) {
+  const { t } = useI18n()
+  const m = t.settings.memoryLayers
+  const info = status?.builtin
+  const [open, setOpen] = useState<{ memory: boolean; user: boolean }>({ memory: false, user: false })
+  const [busy, setBusy] = useState<'memory' | 'user' | null>(null)
+
+  if (!info) {
+    return null
+  }
+
+  const files = [
+    {
+      key: 'memory' as const,
+      file: 'MEMORY.md',
+      entries: info.entries.memory,
+      used: info.used.memory,
+      limit: info.memory_char_limit,
+      enabled: info.memory_enabled
+    },
+    {
+      key: 'user' as const,
+      file: 'USER.md',
+      entries: info.entries.user,
+      used: info.used.user,
+      limit: info.user_char_limit,
+      enabled: info.user_profile_enabled
+    }
+  ]
+
+  const clear = async (key: 'memory' | 'user', file: string) => {
+    if (!(await confirm({ destructive: true, title: m.clearConfirm(file) }))) {
+      return
+    }
+    setBusy(key)
+    try {
+      await resetMemory(key, profile ?? undefined)
+      notify({ kind: 'success', title: m.clearDone(file), message: '' })
+      await onRefresh()
+    } catch (err) {
+      notifyError(err, m.clearFailed)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <SettingsCard classicClassName="grid gap-1" data-testid="builtin-memory-files">
+      {files.map(item => (
+        <div data-testid={`builtin-memory-row-${item.key}`} key={item.key}>
+          <ListRow
+            action={
+              <span className="flex items-center gap-2">
+                {!item.enabled ? <Pill>{m.off}</Pill> : null}
+                <Button
+                  data-testid={`builtin-memory-clear-${item.key}`}
+                  disabled={busy === item.key || item.used === 0}
+                  onClick={() => void clear(item.key, item.file)}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {m.clearFile(item.file)}
+                </Button>
+              </span>
+            }
+            below={
+              <>
+                <Button
+                  aria-expanded={open[item.key]}
+                  className="mt-1"
+                  data-testid={`builtin-memory-toggle-${item.key}`}
+                  onClick={() => setOpen(current => ({ ...current, [item.key]: !current[item.key] }))}
+                  size="xs"
+                  type="button"
+                  variant="textStrong"
+                >
+                  {open[item.key] ? m.hideEntries : m.showEntries}
+                </Button>
+                {open[item.key] ? (
+                  <div
+                    className="mt-1 flex flex-col gap-1 rounded-md border border-(--ui-stroke-tertiary) p-2"
+                    data-testid={`builtin-memory-entries-${item.key}`}
+                  >
+                    {item.entries.length ? (
+                      item.entries.map((entry, index) => (
+                        <p className="whitespace-pre-wrap break-words text-[length:var(--conversation-caption-font-size)] text-(--ui-text-secondary)" key={`${item.key}-${index}`}>
+                          {entry}
+                        </p>
+                      ))
+                    ) : (
+                      <span className="text-[length:var(--conversation-caption-font-size)] text-(--ui-text-tertiary)">
+                        {m.noEntries}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </>
+            }
+            description={
+              <span data-testid={`builtin-memory-usage-${item.key}`}>{m.usage(item.used, item.limit)}</span>
+            }
+            title={item.file}
+            wide
+          />
+        </div>
+      ))}
+    </SettingsCard>
+  )
+}
+
 interface MemoryLayersPanelProps {
   builtin?: BuiltinToggles
   profile?: string
@@ -186,6 +305,16 @@ export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider
   const [status, setStatus] = useState<MemoryStatusResponse | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const refreshStatus = useCallback(async () => {
+    try {
+      const next = await getMemoryStatus(profile)
+      setStatus(next)
+      setFailed(false)
+    } catch {
+      setStatus(null)
+      setFailed(true)
+    }
+  }, [profile])
 
   useEffect(() => {
     let cancelled = false
@@ -210,12 +339,15 @@ export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider
   }, [attempt, profile, revision])
 
   return (
-    <MemoryLayersSummary
-      builtin={builtin}
-      onRetry={() => setAttempt(n => n + 1)}
-      provider={provider}
-      status={status}
-      statusFailed={failed}
-    />
+    <>
+      <MemoryLayersSummary
+        builtin={builtin}
+        onRetry={() => setAttempt(n => n + 1)}
+        provider={provider}
+        status={status}
+        statusFailed={failed}
+      />
+      <BuiltinMemoryDetails onRefresh={refreshStatus} profile={profile} status={status} />
+    </>
   )
 }

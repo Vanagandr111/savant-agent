@@ -228,6 +228,81 @@ def test_warm_cache_serves_the_next_turn_without_waiting_for_another_model_call(
     assert calls["prompt"] != ""  # the cache came from the first aux result
 
 
+def test_warm_cache_refuses_empty_or_unrelated_current_tokens(tmp_path):
+    home, vault = _make_vault(tmp_path)
+    entry = {
+        "notes": [{"path": OPENSKYDIVE_PATH, "title": "OpenSkyDive", "snippet": "", "score": 1.0}],
+        "query": "OpenSkyDive openskydive.exe",
+        "query_tokens": ["openskydive", "exe"],
+        "created_at": time.time(),
+        "core": "demo",
+        "core_name": "Demo",
+    }
+    assert librarian._warm_cache_valid(entry, "ок", {}, home, vault) is False
+    assert librarian._warm_cache_valid(entry, "совсем другая тема", {}, home, vault) is False
+    assert librarian._warm_cache_valid(entry, "openskydive", {}, home, vault) is True
+
+
+def test_index_fallback_prefers_quality_and_fresh_mtime_over_file_order(tmp_path):
+    home, vault = _make_vault(tmp_path)
+    files = {
+        "old": "cores/demo/wiki/entities/oldmatch.md",
+        "new": "cores/demo/wiki/entities/newmatch.md",
+        "fuzzy": "cores/demo/wiki/entities/fuzzymatch.md",
+    }
+    for rel in files.values():
+        vault.write_note(rel, dump_frontmatter({"title": rel, "type": "entity", "core": "demo"}) + "\n# note\n")
+    (vault.root / "cores/demo/INDEX.md").write_text(
+        "\n".join(
+            [
+                "# Core: Demo Project (demo)",
+                "",
+                "| path | title | type | tags | reviewed |",
+                "|------|-------|------|------|----------|",
+                f"| wiki/entities/fuzzymatch.md | UrbanSkyDive notes | entity | [] | false |",
+                f"| wiki/entities/oldmatch.md | OpenSkyDive legacy | entity | [] | false |",
+                f"| wiki/entities/newmatch.md | OpenSkyDive | entity | [] | false |",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    old_path = vault.root / files["old"]
+    new_path = vault.root / files["new"]
+    old_path.touch()
+    new_path.touch()
+    import os
+
+    os.utime(old_path, (1000, 1000))
+    os.utime(new_path, (2000, 2000))
+    os.utime(vault.root / files["fuzzy"], (3000, 3000))
+
+    candidates = vault.index._index_title_candidates("demo", ["openskydive"], limit=15, max_chars=1200)
+    assert [item["path"] for item in candidates[:2]] == [files["new"], files["old"]]
+
+
+def test_call_aux_model_passes_reasoning_disabled_temperature_and_compact_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    import agent.auxiliary_client as aux_client
+
+    captured = {}
+
+    def fake_call_llm(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"paths": []}'))]
+        )
+
+    monkeypatch.setattr(aux_client, "call_llm", fake_call_llm)
+    result = librarian.call_aux_model("system", "user", max_tokens=320, timeout=1.5)
+    assert result == '{"paths": []}'
+    assert captured["temperature"] == 0
+    assert captured["max_tokens"] == 320
+    assert captured["timeout"] == 1.5
+    assert captured["reasoning_config"] == {"enabled": False}
+
+
 def test_upsert_windows_title_backslash_is_idempotent(tmp_path):
     home, vault = _make_vault(tmp_path)
     title = r"D:\projects\test"

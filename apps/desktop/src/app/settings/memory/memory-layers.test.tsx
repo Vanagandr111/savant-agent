@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as SavantApi from '@/hermes'
-import { getMemoryProviderConfig, getMemoryStatus, saveMemoryProviderConfig } from '@/hermes'
+import { getMemoryProviderConfig, getMemoryStatus, resetMemory, saveMemoryProviderConfig } from '@/hermes'
 import type { MemoryProviderConfig, MemoryProviderStatus, MemoryStatusResponse } from '@/types/hermes'
 
 vi.mock('@/hermes', async importOriginal => ({
@@ -10,8 +10,16 @@ vi.mock('@/hermes', async importOriginal => ({
   getCuratorStatus: vi.fn(() => new Promise(() => {})),
   getMemoryProviderConfig: vi.fn(),
   getMemoryStatus: vi.fn(),
+  resetMemory: vi.fn(async () => ({ ok: true, deleted: ['MEMORY.md'] })),
   saveMemoryProviderConfig: vi.fn()
 }))
+vi.mock('@/store/confirm', () => ({ confirm: vi.fn(async () => true) }))
+vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
+vi.mock('@/i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/i18n')>()
+
+  return { ...actual, useI18n: () => ({ locale: 'en', t: actual.TRANSLATIONS.en }) }
+})
 
 // MaintenancePanel gates Backup on the backend's capabilities; that status query is not under test.
 vi.mock('../../hooks/use-host-support', () => ({
@@ -35,7 +43,15 @@ function status(active: string, readiness: Partial<Record<string, MemoryProvider
         status: readiness.retaindb ?? 'needs_config'
       }
     ],
-    builtin_files: { memory: 67, user: 17 }
+    builtin_files: { memory: 67, user: 17 },
+    builtin: {
+      memory_enabled: true,
+      user_profile_enabled: true,
+      memory_char_limit: 2200,
+      user_char_limit: 1375,
+      entries: { memory: ['memory entry one', 'memory entry two'], user: ['user entry one'] },
+      used: { memory: 67, user: 17 }
+    }
   }
 }
 
@@ -169,5 +185,22 @@ describe('memory layers', () => {
     expect(screen.getByText('None — built-in memory only')).toBeTruthy()
     expect(screen.queryByText('Default')).toBeNull()
     expect(screen.queryByText('Selected memory provider')).toBeNull()
+  })
+
+  it('shows built-in usage, expands entries, and clears MEMORY.md via the reset API', async () => {
+    vi.mocked(getMemoryStatus).mockResolvedValue(status('byterover'))
+    render(<MemoryLayersPanel provider="byterover" />)
+
+    await screen.findByTestId('builtin-memory-files')
+    expect(screen.getByTestId('builtin-memory-usage-memory').textContent).toMatch(/67 \/ 2200/)
+    expect(screen.getByTestId('builtin-memory-usage-user').textContent).toMatch(/17 \/ 1375/)
+    expect(screen.queryByTestId('builtin-memory-entries-memory')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('builtin-memory-toggle-memory'))
+    expect(screen.getByTestId('builtin-memory-entries-memory').textContent).toContain('memory entry one')
+    expect(screen.getByTestId('builtin-memory-entries-memory').textContent).toContain('memory entry two')
+
+    fireEvent.click(screen.getByTestId('builtin-memory-clear-memory'))
+    await waitFor(() => expect(resetMemory).toHaveBeenCalledWith('memory', undefined))
   })
 })

@@ -28,5 +28,13 @@ export const jaMemoryLayers: MemoryLayersTranslations = {
   off: 'オフ',
   onlyFile: file => `${file} のみ`,
   builtinDesc:
-    'MEMORY.md と USER.md は外部プロバイダーとは別の Savant 自身のメモリです。どちらも既定でセッションに読み込まれ、設定 › メモリとコンテキストのメモリとユーザープロファイルの切り替えでそれぞれオフにできます。プロバイダーはこのレイヤーに追加されるもので、置き換えることはありません。'
+    'MEMORY.md と USER.md は外部プロバイダーとは別の Savant 自身のメモリです。どちらも既定でセッションに読み込まれ、設定 › メモリとコンテキストのメモリとユーザープロファイルの切り替えでそれぞれオフにできます。プロバイダーはこのレイヤーに追加されるもので、置き換えることはありません。',
+  usage: (used, limit) => `${used} / ${limit} 文字`,
+  showEntries: 'エントリを表示',
+  hideEntries: 'エントリを隠す',
+  noEntries: 'エントリはまだありません。',
+  clearFile: file => `${file} をクリア`,
+  clearConfirm: file => `${file} をクリアしますか？すべてのエントリが削除されます。`,
+  clearDone: file => `${file} をクリアしました。`,
+  clearFailed: 'メモリファイルをクリアできませんでした。'
 }

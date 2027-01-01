@@ -25,5 +25,13 @@ export const zhMemoryLayers: MemoryLayersTranslations = {
   off: '关闭',
   onlyFile: file => `仅 ${file}`,
   builtinDesc:
-    'MEMORY.md 和 USER.md 是 Savant 自己的记忆，独立于任何外部提供方。两者默认都会载入会话；可在 设置 › 记忆与上下文 中用记忆和用户档案开关分别关闭。提供方是对这一层的补充，绝不会取代它。'
+    'MEMORY.md 和 USER.md 是 Savant 自己的记忆，独立于任何外部提供方。两者默认都会载入会话；可在 设置 › 记忆与上下文 中用记忆和用户档案开关分别关闭。提供方是对这一层的补充，绝不会取代它。',
+  usage: (used, limit) => `${used} / ${limit} 字符`,
+  showEntries: '显示条目',
+  hideEntries: '隐藏条目',
+  noEntries: '还没有条目。',
+  clearFile: file => `清空 ${file}`,
+  clearConfirm: file => `清空 ${file}？其中的所有条目都会被删除。`,
+  clearDone: file => `${file} 已清空。`,
+  clearFailed: '无法清空记忆文件。'
 }

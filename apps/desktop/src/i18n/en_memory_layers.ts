@@ -28,5 +28,13 @@ export const enMemoryLayers: MemoryLayersTranslations = {
   off: 'Off',
   onlyFile: file => `${file} only`,
   builtinDesc:
-    'MEMORY.md and USER.md are Savant’s own memory, separate from any external provider. Both load into sessions by default; the memory and user profile toggles in Settings › Memory & Context turn each off. A provider adds to this layer; it never replaces it.'
+    'MEMORY.md and USER.md are Savant’s own memory, separate from any external provider. Both load into sessions by default; the memory and user profile toggles in Settings › Memory & Context turn each off. A provider adds to this layer; it never replaces it.',
+  usage: (used, limit) => `${used} / ${limit} chars`,
+  showEntries: 'Show entries',
+  hideEntries: 'Hide entries',
+  noEntries: 'No entries yet.',
+  clearFile: file => `Clear ${file}`,
+  clearConfirm: file => `Clear ${file}? This deletes every entry in it.`,
+  clearDone: file => `${file} cleared.`,
+  clearFailed: "Couldn't clear memory file."
 }
