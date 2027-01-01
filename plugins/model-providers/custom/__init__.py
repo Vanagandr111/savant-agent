@@ -32,6 +32,17 @@ def _always_thinks(model: str | None) -> bool:
     return str(model or "").strip().lower().rsplit("/", 1)[-1] in {"minimax-m4", "minimax-m3.1-flash"}
 
 
+def _flat_model_name(model: str | None) -> str:
+    """Bare model id, tolerating aggregator/vendor prefixes."""
+    return (model or "").strip().rsplit("/", 1)[-1].lower()
+
+
+def _is_deepseek_thinking_model(model: str | None) -> bool:
+    """DeepSeek V4+ ids use the native ``thinking`` toggle on every request."""
+    m = _flat_model_name(model)
+    return (m.startswith("deepseek-v") and not m.startswith("deepseek-v3")) or m == "deepseek-flash"
+
+
 class CustomProfile(ProviderProfile):
     """Custom/Ollama local provider — think=false and num_ctx support."""
 
@@ -65,6 +76,20 @@ class CustomProfile(ProviderProfile):
         top_level: dict[str, Any] = {}
         if ollama_num_ctx:
             extra_body["options"] = {"num_ctx": ollama_num_ctx}
+        if _is_deepseek_thinking_model(ctx.get("model")):
+            # DeepSeek V4+ requires the native toggle on every request; top-level
+            # reasoning_effort="none" is ignored and thinking stays enabled.
+            from providers import get_provider_profile
+
+            native = get_provider_profile("deepseek")
+            if native is not None:
+                native_body, native_top = native.build_api_kwargs_extras(
+                    reasoning_config=reasoning_config,
+                    model=_flat_model_name(ctx.get("model")),
+                )
+                extra_body.update(native_body)
+                top_level.update(native_top)
+                return extra_body, top_level
         # disabled -> top-level reasoning_effort="none" (Ollama's /v1 ignores
         # extra_body.think) plus think=False only on Ollama URLs; enabled+effort ->
         # top-level reasoning_effort clamped to the OpenAI-compat wire (GLM/ARK,

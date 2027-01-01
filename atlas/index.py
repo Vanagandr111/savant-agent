@@ -948,6 +948,7 @@ class AtlasIndex:
         if not normalized_terms:
             return []
         for rel in fallback_files:
+            base_dir = rel.rpartition("/")[0] or CORE_DIR
             try:
                 text = self.vault.read_note(rel)
             except (OSError, ValueError):
@@ -965,11 +966,7 @@ class AtlasIndex:
                     continue
                 if rel_note in {"INDEX.md", "LOG.md", "SCHEMA.md"} or title.casefold() in {"title"}:
                     continue
-                full_path = (
-                    f"{CORES_DIR}/{core}/{rel_note}"
-                    if core and core != CORE_DIR
-                    else f"{CORE_DIR}/{rel_note}"
-                )
+                full_path = f"{base_dir}/{rel_note}"
                 haystack = f"{title} {rel_note}".casefold()
                 title_tokens = FTS_TOKEN_RE.findall(haystack)
                 quality = 0.0

@@ -281,6 +281,55 @@ def test_index_fallback_prefers_quality_and_fresh_mtime_over_file_order(tmp_path
     assert [item["path"] for item in candidates[:2]] == [files["new"], files["old"]]
 
 
+def test_index_fallback_uses_matching_core_dir_when_active_core_has_no_hits(tmp_path):
+    import os
+
+    home, vault = _make_vault(tmp_path)
+    vault.ensure_core("aden", name="Aden Project", root=str(tmp_path / "aden"))
+    (vault.root / "cores/aden/INDEX.md").write_text(
+        "\n".join(
+            [
+                "# Core: Aden Project (aden)",
+                "",
+                "| path | title | type | tags | reviewed |",
+                "|------|-------|------|------|----------|",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    core_entities = vault.root / "_core/wiki/entities"
+    core_entities.mkdir(parents=True, exist_ok=True)
+    old_note = core_entities / "old-aden.md"
+    new_note = core_entities / "new-aden.md"
+    old_note.write_text("# old\n", encoding="utf-8")
+    new_note.write_text("# new\n", encoding="utf-8")
+    os.utime(old_note, (1_700_000_000, 1_700_000_000))
+    os.utime(new_note, (1_700_000_100, 1_700_000_100))
+    (vault.root / "_core/INDEX.md").write_text(
+        "\n".join(
+            [
+                "# Core: _core",
+                "",
+                "| path | title | type | tags | reviewed |",
+                "|------|-------|------|------|----------|",
+                "| wiki/entities/old-aden.md | Aden old | entity | [] | false |",
+                "| wiki/entities/new-aden.md | Aden new | entity | [] | false |",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidates = vault.index._index_title_candidates("aden", ["aden"], limit=15, max_chars=1200)
+    assert [item["path"] for item in candidates[:2]] == [
+        "_core/wiki/entities/new-aden.md",
+        "_core/wiki/entities/old-aden.md",
+    ]
+    assert candidates[0]["title"] == "Aden new"
+    assert (vault.root / candidates[0]["path"]).is_file()
+
+
 def test_call_aux_model_passes_reasoning_disabled_temperature_and_compact_limit(monkeypatch):
     from types import SimpleNamespace
 
@@ -301,6 +350,29 @@ def test_call_aux_model_passes_reasoning_disabled_temperature_and_compact_limit(
     assert captured["max_tokens"] == 320
     assert captured["timeout"] == 1.5
     assert captured["reasoning_config"] == {"enabled": False}
+
+
+def test_build_call_kwargs_disables_reasoning_on_custom_opencode_go_and_deepseek():
+    from agent.auxiliary_client import _build_call_kwargs
+
+    for provider, base_url in (
+        ("custom", "https://client.subagent.bond/v1"),
+        ("opencode-go", None),
+        ("deepseek", None),
+    ):
+        kwargs = _build_call_kwargs(
+            provider,
+            "deepseek-v4.1-flash",
+            [{"role": "user", "content": "hi"}],
+            temperature=0,
+            max_tokens=320,
+            base_url=base_url,
+            task="atlas_librarian",
+            reasoning_config={"enabled": False},
+        )
+        assert kwargs["temperature"] == 0
+        assert "reasoning_effort" not in kwargs
+        assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
 
 
 def test_upsert_windows_title_backslash_is_idempotent(tmp_path):
