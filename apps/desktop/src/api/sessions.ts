@@ -1117,12 +1117,33 @@ export function deleteSession(id: string, profile?: ProfileScope): Promise<{ ok:
   return mutateSessionHttp(id, 'DELETE', {}, profile)
 }
 
+/** Chat-scoped flags are row-independent: PATCH them without the mutation-snapshot
+ * fence, which only exists for revisioned title/archive edits and rejects new or
+ * compressed/aliased session ids before the PATCH is sent. */
+function patchSessionChatFlag<T>(
+  id: string,
+  payload: Record<string, unknown>,
+  profile?: ProfileScope
+): Promise<T> {
+  const scope = {
+    connectionId: getApiRequestConnection(),
+    ...sessionScoped(profile),
+    ...sessionMutationOwnerPin(id, profile)
+  }
+  return hermesApi<T>({
+    ...scope,
+    path: `/api/sessions/${encodeURIComponent(id)}`,
+    method: 'PATCH',
+    body: { ...payload, ...(scope.profile ? { profile: scope.profile } : {}) }
+  })
+}
+
 export function setSessionAtlasEnabled(
   id: string,
   enabled: boolean,
   profile?: ProfileScope
 ): Promise<{ ok: boolean; atlas_enabled: boolean }> {
-  return mutateSessionHttp(id, 'PATCH', { atlas_enabled: enabled },
+  return patchSessionChatFlag(id, { atlas_enabled: enabled },
     profile && typeof profile === 'object' ? profile : sessionWriteProfile(profile))
 }
 

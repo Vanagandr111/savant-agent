@@ -7,6 +7,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/i18n'
 import { $activeGatewayProfile } from '@/store/profile'
+import { notifyError } from '@/store/notifications'
 import { openChatSettings } from '@/store/chat-settings-pane'
 
 const MAX_PROMPT = 16000
@@ -62,8 +63,9 @@ export function ChatSettingsPane() {
     try {
       const res = await setSessionAtlasEnabled(sessionId, next, profile)
       if (typeof res?.atlas_enabled === 'boolean') setAtlas(res.atlas_enabled)
-    } catch {
+    } catch (error) {
       setAtlas(!next)
+      notifyError(error, 'Не удалось переключить «Атлас знаний»')
     } finally {
       setBusy(false)
     }

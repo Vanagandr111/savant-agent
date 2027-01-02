@@ -13,11 +13,27 @@ import {
   getSessionMutationSnapshot,
   renameSession,
   setSessionArchived,
+  setSessionAtlasEnabled,
   setSessionPinnedRemote,
   setSessionUnreadRemote
 } from './sessions'
 
 beforeEach(() => { vi.mocked(hermesApi).mockReset(); setApiRequestConnection('owner'); setApiRequestProfile('work') })
+
+it('chat atlas flag PATCHes directly without the mutation-snapshot fence', async () => {
+  vi.mocked(hermesApi).mockResolvedValue({ ok: true, atlas_enabled: false } as never)
+
+  await setSessionAtlasEnabled('draft-runtime-id', false, 'work')
+
+  const calls = vi.mocked(hermesApi).mock.calls.map(([request]) => request)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({
+    method: 'PATCH',
+    path: '/api/sessions/draft-runtime-id',
+    body: { atlas_enabled: false, profile: 'work' }
+  })
+  expect(calls.some(request => String(request.path).includes('mutation-snapshot'))).toBe(false)
+})
 
 it('concurrent equal sidebar edits share the missing-snapshot verdict on older standalone servers', async () => {
   vi.mocked(hermesApi).mockImplementation(async request => {
