@@ -112,8 +112,14 @@ def run_tool_round(
 
     # Mixed batch: the assistant message keeps EVERY emitted call (each tool_call needs a
     # matching result) while only valid ones dispatch.
+    from atlas.session_flag import filter_atlas_tool_names
+
+    valid_turn_names = filter_atlas_tool_names(
+        agent.valid_tool_names, getattr(agent, "session_id", None),
+        hermes_home=getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None),
+    )
     _invalid_batch_calls = [
-        tc for tc in assistant_message.tool_calls if tc.function.name not in agent.valid_tool_names
+        tc for tc in assistant_message.tool_calls if tc.function.name not in valid_turn_names
     ] if _tvv.mixed_invalid_batch else []
 
     assistant_msg, duplicate_previous_interim = stage_tool_call_message(
@@ -129,11 +135,11 @@ def run_tool_round(
                 "name": tc.function.name,
                 "tool_call_id": coalesce_tool_call_id(tc),
                 "content": _invalid_tool_name_error_content(
-                    tc.function.name, agent.valid_tool_names
+                    tc.function.name, valid_turn_names
                 ),
             })
         assistant_message.tool_calls = [
-            tc for tc in assistant_message.tool_calls if tc.function.name in agent.valid_tool_names
+            tc for tc in assistant_message.tool_calls if tc.function.name in valid_turn_names
         ]
 
     # Persist the tool-call turn before any tool side effects so resume sees the executed

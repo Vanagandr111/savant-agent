@@ -864,6 +864,15 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
             and agent._chat_settings_prompt_fingerprint != _chat_fp:
         stored_prompt = None
         agent._cached_system_prompt = None
+    if stored_prompt:
+        try:
+            from atlas.session_flag import atlas_guidance_matches
+
+            if not atlas_guidance_matches(agent, stored_prompt):
+                stored_prompt = None
+                agent._cached_system_prompt = None
+        except Exception:
+            pass
 
     if stored_prompt and _stored_prompt_matches_runtime(agent, stored_prompt):
         # NULL/empty rows never reach this probe: they already rebuild below.

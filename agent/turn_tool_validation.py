@@ -106,7 +106,12 @@ def validate_tool_calls(
     from agent.conversation_loop import _invalid_tool_name_error_content
 
     tool_calls = assistant_message.tool_calls
-    valid_names = agent.valid_tool_names
+    from atlas.session_flag import filter_atlas_tool_names
+
+    valid_names = filter_atlas_tool_names(
+        agent.valid_tool_names, getattr(agent, "session_id", None),
+        hermes_home=getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None),
+    )
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ToolValidationVerdict:
         return ToolValidationVerdict(action=action, result=result, mixed_invalid_batch=_mixed_invalid_batch)

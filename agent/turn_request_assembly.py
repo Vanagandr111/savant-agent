@@ -234,6 +234,15 @@ def assemble_api_request(
     # the canonical tool registry stays undecorated. Marked ``content`` becomes text
     # blocks the whitespace pass skips, so the same row's bytes vary across turns.
     tools_for_api = agent.tools
+    try:
+        from atlas.session_flag import filter_atlas_tools
+
+        tools_for_api = filter_atlas_tools(
+            tools_for_api, getattr(agent, "session_id", None),
+            hermes_home=getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None),
+        )
+    except Exception:
+        pass
     if agent._use_prompt_caching and agent.provider != "moa":
         _initial_cache_plan = plan_request_cache(agent, api_messages, tools_for_api)
         api_messages = _initial_cache_plan.messages

@@ -1358,6 +1358,16 @@ def build_turn_context(
     # System prompt is cached per session for prefix caching. A warm agent (kept across turns)
     # first adopts any `hermes sessions refresh-prompts` request recorded since it set its prompt.
     refresh_warm_prompt(agent, system_message, conversation_history)
+    if agent._cached_system_prompt is not None:
+        try:
+            from atlas.session_flag import atlas_guidance_matches
+
+            if not atlas_guidance_matches(agent, agent._cached_system_prompt):
+                with suppress(Exception):
+                    agent._invalidate_system_prompt()
+                agent._cached_system_prompt = None
+        except Exception:
+            pass
     if agent._cached_system_prompt is None:
         restore_or_build_system_prompt(agent, system_message, conversation_history)
     active_system_prompt = agent._cached_system_prompt

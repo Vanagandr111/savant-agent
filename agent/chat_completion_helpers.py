@@ -1506,6 +1506,15 @@ def _build_api_kwargs_for_mode(agent, api_messages: list, tools_for_api: list | 
     reasoning_config = _reasoning_config_for_wire(agent)
     if tools_for_api is None:
         tools_for_api = agent.tools
+        try:
+            from atlas.session_flag import filter_atlas_tools
+
+            tools_for_api = filter_atlas_tools(
+                tools_for_api, getattr(agent, "session_id", None),
+                hermes_home=getattr(agent, "hermes_home", None) or getattr(agent, "_hermes_home", None),
+            )
+        except Exception:
+            pass
     # The one place request_overrides are consumed: static /fast values are already pinned
     # in agent.request_overrides; auto/cold windows layer the fast override per request.
     request_overrides = effective_request_overrides(agent)

@@ -970,6 +970,7 @@ class PrefetchJob:
         self.trivial = False
         self.injected = False
         self.turn_ended = False
+        self.cancelled = False
         self._done = False
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.RLock()
@@ -1015,7 +1016,7 @@ class PrefetchJob:
     ) -> None:
         should_store = False
         with self._lock:
-            if self._done:
+            if self._done or self.cancelled:
                 return
             self.notes = list(notes or [])[:PREFETCH_MAX_NOTES]
             self.core = core
@@ -1047,9 +1048,20 @@ class PrefetchJob:
         self._event.wait(max(0.0, deadline - time.monotonic()))
         return self.result()
 
+    def cancel(self) -> None:
+        """Drop the job's notes and prevent an in-flight selection from becoming warm cache."""
+        with self._lock:
+            self.cancelled = True
+            self.injected = True
+            self.notes = []
+            self._done = True
+            self._event.set()
+
     def mark_turn_ended(self) -> None:
         store = False
         with self._lock:
+            if self.cancelled:
+                return
             self.turn_ended = True
             store = bool(self._done and not self.injected and self.notes)
         if store:
@@ -1252,6 +1264,19 @@ def finish_librarian_turn(agent: Any) -> None:
         job.mark_turn_ended()
 
 
+def clear_session_prefetch(session_id: str = "", hermes_home: Optional[str | Path] = None) -> None:
+    """Invalidate one chat's warm block and in-flight prefetch after a live switch change."""
+    key = _session_cache_key(session_id, hermes_home)
+    with _PREFETCH_STATE_LOCK:
+        job = _PREFETCH_JOBS.pop(key, None)
+        _WARM_CACHE.pop(key, None)
+    if job is not None:
+        try:
+            job.cancel()
+        except Exception:
+            pass
+
+
 def clear_prefetch_state() -> None:
     """Test helper: drop in-memory jobs and warm cache."""
     with _PREFETCH_STATE_LOCK:
@@ -1395,6 +1420,11 @@ def run_ingest(
     aux_call: Optional[Callable[..., str]] = None,
 ) -> dict[str, Any]:
     """Compile knowledge from a session and/or changed raw files into Atlas cards."""
+    if session_id:
+        from atlas.session_flag import is_atlas_enabled
+
+        if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+            return {"ok": True, "status": "skipped", "skipped": "atlas-disabled", "cards": []}
     instance = _vault(hermes_home, vault)
     config = get_librarian_config(hermes_home)
     target = _resolve_ingest_core(
@@ -2397,6 +2427,10 @@ def post_llm_call_hook(
 ) -> None:
     """Zero-token turn counter; every N turns schedules background ingest."""
     try:
+        from atlas.session_flag import is_atlas_enabled
+
+        if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+            return
         config = get_librarian_config(hermes_home)
         if not config.get("enabled", True):
             return
@@ -2435,6 +2469,10 @@ def on_session_end_hook(
 ) -> Optional[dict[str, Any]]:
     """Cheap session-end gate: schedule background ingest for contentful sessions."""
     try:
+        from atlas.session_flag import is_atlas_enabled
+
+        if not is_atlas_enabled(session_id, hermes_home=hermes_home):
+            return None
         config = get_librarian_config(hermes_home)
         if not config.get("enabled", True):
             return None
