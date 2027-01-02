@@ -14,6 +14,7 @@ import {
   renameSession,
   setSessionArchived,
   setSessionAtlasEnabled,
+  setSessionCustomPrompt,
   setSessionPinnedRemote,
   setSessionUnreadRemote
 } from './sessions'
@@ -31,6 +32,21 @@ it('chat atlas flag PATCHes directly without the mutation-snapshot fence', async
     method: 'PATCH',
     path: '/api/sessions/draft-runtime-id',
     body: { atlas_enabled: false, profile: 'work' }
+  })
+  expect(calls.some(request => String(request.path).includes('mutation-snapshot'))).toBe(false)
+})
+
+it('chat custom prompt PATCHes directly without the mutation-snapshot fence', async () => {
+  vi.mocked(hermesApi).mockResolvedValue({ ok: true, custom_system_prompt: 'rule' } as never)
+
+  await setSessionCustomPrompt('draft-runtime-id', 'rule', 'work')
+
+  const calls = vi.mocked(hermesApi).mock.calls.map(([request]) => request)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({
+    method: 'PATCH',
+    path: '/api/sessions/draft-runtime-id',
+    body: { custom_system_prompt: 'rule', profile: 'work' }
   })
   expect(calls.some(request => String(request.path).includes('mutation-snapshot'))).toBe(false)
 })

@@ -1152,7 +1152,7 @@ export function setSessionCustomPrompt(
   prompt: string,
   profile?: ProfileScope
 ): Promise<{ ok: boolean; custom_system_prompt: string }> {
-  return mutateSessionHttp(id, 'PATCH', { custom_system_prompt: prompt },
+  return patchSessionChatFlag(id, { custom_system_prompt: prompt },
     profile && typeof profile === 'object' ? profile : sessionWriteProfile(profile))
 }
 

@@ -96,13 +96,13 @@ export function ChatSettingsPane() {
       className="flex h-full min-h-0 w-full flex-col overflow-auto bg-(--ui-sidebar-surface-background) p-3 text-(--ui-text-primary)"
       data-slot="chat-settings-pane"
     >
-      <div className="mb-3 flex items-center gap-2 text-(--portal-text-brand)">
+      <div className="mb-3 flex items-center gap-2 text-[var(--portal-text-brand,var(--ui-accent))]">
         <Codicon name="settings-gear" size="0.875rem" />
-        <h2 className="text-[13px] font-medium text-(--portal-text-primary)">Настройки чата</h2>
+        <h2 className="text-[13px] font-medium text-[var(--portal-text-primary,var(--ui-text-primary))]">Настройки чата</h2>
       </div>
 
       <section
-        className="mb-3 rounded-[var(--portal-radius-settings-card)] border border-(--portal-stroke-control) bg-(--portal-surface-card) p-3"
+        className="mb-3 rounded-[var(--portal-radius-settings-card,0.625rem)] border border-[color:var(--portal-stroke-control,var(--ui-stroke-secondary))] bg-[var(--portal-surface-card,var(--ui-bg-card))] p-3"
         data-slot="chat-settings-atlas"
       >
         <div className="flex items-start justify-between gap-3">
@@ -123,7 +123,7 @@ export function ChatSettingsPane() {
       </section>
 
       <section
-        className="rounded-[var(--portal-radius-settings-card)] border border-(--portal-stroke-control) bg-(--portal-surface-card) p-3"
+        className="rounded-[var(--portal-radius-settings-card,0.625rem)] border border-[color:var(--portal-stroke-control,var(--ui-stroke-secondary))] bg-[var(--portal-surface-card,var(--ui-bg-card))] p-3"
         data-slot="chat-settings-prompt"
       >
         <div className="flex items-center justify-between gap-2">
@@ -138,7 +138,7 @@ export function ChatSettingsPane() {
         </p>
         <textarea
           aria-label="Локальный системный промпт чата"
-          className="mt-2 min-h-40 w-full resize-y rounded-[var(--portal-radius-control)] border border-(--portal-stroke-field) bg-(--portal-surface-control) p-2 text-[12px] leading-relaxed text-(--portal-text-primary) outline-none focus:border-(--portal-surface-brand)"
+          className="mt-2 min-h-40 w-full resize-y rounded-[var(--portal-radius-control,0.25rem)] border border-[color:var(--portal-stroke-field,var(--ui-stroke-secondary))] bg-[var(--portal-surface-control,var(--ui-bg-tertiary))] p-2 text-[12px] leading-relaxed text-[var(--portal-text-primary,var(--ui-text-primary))] outline-none focus:border-[color:var(--portal-surface-brand,var(--ui-accent))]"
           maxLength={MAX_PROMPT}
           onChange={e => {
             setPrompt(e.target.value)
@@ -149,7 +149,7 @@ export function ChatSettingsPane() {
         />
         <div className="mt-2 flex items-center gap-2">
           <button
-            className="rounded-[var(--portal-radius-control)] bg-(--portal-surface-brand) px-2.5 py-1 text-[11.5px] font-medium text-(--portal-text-on-brand) transition-colors hover:bg-(--portal-surface-brand-hover) disabled:opacity-50"
+            className="rounded-[var(--portal-radius-control,0.25rem)] bg-[var(--portal-surface-brand,var(--ui-accent-secondary))] px-2.5 py-1 text-[11.5px] font-medium text-[var(--portal-text-on-brand,var(--dt-primary-foreground,#fff))] transition-colors hover:bg-[var(--portal-surface-brand-hover,var(--ui-accent-secondary))] disabled:opacity-50"
             data-slot="chat-settings-save"
             disabled={busy || !dirty}
             onClick={() => void savePrompt()}
@@ -158,7 +158,7 @@ export function ChatSettingsPane() {
             Сохранить
           </button>
           <button
-            className="rounded-[var(--portal-radius-control)] border border-(--portal-stroke-control) px-2.5 py-1 text-[11.5px] text-(--portal-text-secondary) transition-colors hover:bg-(--portal-surface-control-hover) disabled:opacity-50"
+            className="rounded-[var(--portal-radius-control,0.25rem)] border border-[color:var(--portal-stroke-control,var(--ui-stroke-secondary))] px-2.5 py-1 text-[11.5px] text-[var(--portal-text-secondary,var(--ui-text-secondary))] transition-colors hover:bg-[var(--portal-surface-control-hover,var(--ui-control-hover-background))] disabled:opacity-50"
             data-slot="chat-settings-clear"
             disabled={busy || (!prompt && !savedPrompt)}
             onClick={() => void savePrompt('')}

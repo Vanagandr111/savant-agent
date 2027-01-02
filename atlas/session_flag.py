@@ -265,6 +265,29 @@ def filter_atlas_tools(tool_defs, session_id, *, hermes_home=None):
     return kept
 
 
+def _read_custom_prompt(conn: sqlite3.Connection, root: str, chain_ids: list[str]) -> str:
+    try:
+        row = conn.execute(
+            f"SELECT custom_system_prompt FROM {_TABLE} WHERE session_id = ?", (root,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return ""
+    if row is not None:
+        return str(row[0] or "") if row[0] else ""
+    for sid in chain_ids:
+        if sid == root:
+            continue
+        try:
+            legacy = conn.execute(
+                f"SELECT custom_system_prompt FROM {_TABLE} WHERE session_id = ?", (sid,)
+            ).fetchone()
+        except sqlite3.OperationalError:
+            break
+        if legacy is not None and legacy[0]:
+            return str(legacy[0])
+    return ""
+
+
 def get_custom_system_prompt(
     session_id: Optional[str],
     *,
@@ -280,13 +303,8 @@ def get_custom_system_prompt(
         conn = _connect(path, create=False)
         if conn is None:
             return ""
-        try:
-            row = conn.execute(
-                f"SELECT custom_system_prompt FROM {_TABLE} WHERE session_id = ?", (sid,)
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return ""
-        return str(row[0] or "") if row else ""
+        root, chain_ids = _session_chain(conn, sid)
+        return _read_custom_prompt(conn, root, chain_ids)
     except Exception:
         return ""
     finally:
@@ -311,10 +329,13 @@ def set_custom_system_prompt(
     conn = _connect(path, create=True)
     assert conn is not None
     try:
+        root, chain_ids = _session_chain(conn, sid)
+        target = root or sid
+        enabled = _read_flag(conn, root, chain_ids)
         conn.execute(
             f"INSERT INTO {_TABLE} (session_id, atlas_enabled, custom_system_prompt) "
-            "VALUES (?, 1, ?) ON CONFLICT(session_id) DO UPDATE SET custom_system_prompt = excluded.custom_system_prompt",
-            (sid, value),
+            "VALUES (?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET custom_system_prompt = excluded.custom_system_prompt",
+            (target, 1 if enabled else 0, value),
         )
         conn.commit()
         return value

@@ -102,6 +102,38 @@ def _toggle_via_settings_endpoint(monkeypatch, home: Path, session_id: str, enab
     assert res["ok"] is True and res["atlas_enabled"] is enabled
 
 
+def test_patch_extra_fields_save_without_revision_on_new_and_compressed_aliases(
+    tmp_path: Path, monkeypatch
+):
+    from atlas.session_flag import get_custom_system_prompt
+    from hermes_cli.web_models import SessionRename
+    from hermes_cli.web_routers import sessions as sessions_router
+
+    home, vault, root, tip = _seed_chat(tmp_path)
+    monkeypatch.setattr(
+        sessions_router, "_session_db_path_for_profile", lambda profile: home / "state.db"
+    )
+    librarian.clear_prefetch_state()
+    asyncio.run(sessions_router.rename_session_endpoint(
+        tip,
+        SessionRename(atlas_enabled=False, custom_system_prompt="  отвечай кратко  "),
+        None,
+    ))
+    assert get_custom_system_prompt(root, hermes_home=home) == "отвечай кратко"
+    assert get_custom_system_prompt(tip, hermes_home=home) == "отвечай кратко"
+    assert is_atlas_enabled(root, hermes_home=home) is False
+    assert is_atlas_enabled(tip, hermes_home=home) is False
+
+    # A runtime id with no sessions row must still accept both extra fields.
+    asyncio.run(sessions_router.rename_session_endpoint(
+        "draft-runtime-only",
+        SessionRename(atlas_enabled=True, custom_system_prompt="  только это  "),
+        None,
+    ))
+    assert is_atlas_enabled("draft-runtime-only", hermes_home=home) is True
+    assert get_custom_system_prompt("draft-runtime-only", hermes_home=home) == "только это"
+
+
 def test_live_chat_toggle_off_clears_warm_prefetch_and_tools_then_on_restores(
     tmp_path: Path, monkeypatch
 ):
