@@ -330,6 +330,93 @@ def test_index_fallback_uses_matching_core_dir_when_active_core_has_no_hits(tmp_
     assert (vault.root / candidates[0]["path"]).is_file()
 
 
+def test_prefetch_default_timeout_is_10s_and_legacy_4_5_is_migrated(tmp_path):
+    home, vault = _make_vault(tmp_path)
+    assert librarian.DEFAULT_LIBRARIAN_CONFIG["prefetch_timeout_seconds"] == 10.0
+    assert librarian.PREFETCH_TIMEOUT_SECONDS == 10.0
+    assert librarian._prefetch_timeout_value({}) == 10.0
+    assert librarian._prefetch_timeout_value({"prefetch_timeout_seconds": 4.5}) == 10.0
+    assert librarian._prefetch_timeout_value({"prefetch_timeout_seconds": 120.0}) == 10.0
+    assert librarian._prefetch_config(home)["timeout"] == 10.0
+
+    captured = {}
+
+    def aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        captured["timeout"] = kwargs.get("timeout")
+        return '{"paths": []}'
+
+    # Explicit atlas_librarian(...) passes timeout=None and must get the 10s default.
+    result = service.atlas_librarian(
+        NOISE, core="demo", session_context=CTX, hermes_home=home, vault=vault, aux_call=aux
+    )
+    assert result["ok"] is True and result["notes"] == []
+    assert captured["timeout"] == 10.0
+
+
+def test_rank_prompt_is_compact_and_caps_candidates_at_12(tmp_path):
+    home, vault = _make_vault(tmp_path)
+    candidates = [
+        {
+            "path": f"cores/demo/wiki/entities/very-long-candidate-name-{i:02d}.md",
+            "title": "Long title " * 40,
+            "snippet": "Long snippet " * 80,
+            "score": 3.14159,
+        }
+        for i in range(15)
+    ]
+    captured = {}
+
+    def aux(system_prompt: str, user_prompt: str, **kwargs) -> str:
+        captured["system"], captured["user"] = system_prompt, user_prompt
+        return '{"paths": ["cores/demo/wiki/entities/very-long-candidate-name-00.md"]}'
+
+    notes, error = librarian._rank_librarian_candidates(
+        "find candidate zero",
+        {"title": "T" * 500, "previous_message": "P" * 5000, "current_message": "C" * 5000},
+        candidates,
+        aux_call=aux,
+        timeout=1.0,
+    )
+    assert error is None and [n["path"] for n in notes] == [candidates[0]["path"]]
+    lines = [line for line in captured["user"].splitlines() if line.startswith("- ")]
+    assert len(lines) == librarian.PREFETCH_MAX_CANDIDATES == 12
+    assert not any("candidate-name-12.md" in line for line in lines)
+    assert len(captured["system"]) <= 260
+    assert len(captured["user"]) <= 3100
+    assert captured["user"].count("\n") <= 20
+    # The compact contract stays explicit: only exact shortlist paths, empty on no match.
+    assert '{"paths":[]}' in captured["system"]
+    assert "never stretch unrelated topics" in captured["system"]
+
+
+def test_compact_prompt_preserves_noise_rejection_and_relevant_path_validation(tmp_path):
+    home, vault = _make_vault(tmp_path)
+
+    def aux_for(payload: str):
+        def _call(system_prompt: str, user_prompt: str, **kwargs) -> str:
+            return payload
+        return _call
+
+    empty = service.atlas_librarian(
+        NOISE, core="demo", session_context=CTX, hermes_home=home, vault=vault,
+        aux_call=aux_for('{"paths": []}'),
+    )
+    assert empty["ok"] is True and empty["notes"] == [] and empty["count"] == 0
+
+    invented = service.atlas_librarian(
+        NOISE, core="demo", session_context=CTX, hermes_home=home, vault=vault,
+        aux_call=aux_for('{"paths": ["cores/demo/wiki/entities/not-in-shortlist.md"]}'),
+    )
+    assert invented["ok"] is True and invented["notes"] == []
+
+    good = service.atlas_librarian(
+        NOISE, core="demo", session_context=CTX, hermes_home=home, vault=vault,
+        aux_call=aux_for(json.dumps({"paths": [OPENSKYDIVE_PATH]})),
+    )
+    assert good["ok"] is True and good["count"] == 1
+    assert good["notes"][0]["path"] == OPENSKYDIVE_PATH
+
+
 def test_call_aux_model_passes_reasoning_disabled_temperature_and_compact_limit(monkeypatch):
     from types import SimpleNamespace
 

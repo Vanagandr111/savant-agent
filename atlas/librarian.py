@@ -54,8 +54,8 @@ DEFAULT_LIBRARIAN_CONFIG: dict[str, Any] = {
     "max_retries": 2,
     "retry_delay_seconds": 0.25,
     "aux_timeout_seconds": 120,
-    "prefetch_timeout_seconds": 4.5,
-    "prefetch_max_candidates": 15,
+    "prefetch_timeout_seconds": 10.0,
+    "prefetch_max_candidates": 12,
     "prefetch_max_notes": 3,
     "prefetch_warm_ttl_seconds": 300,
     "lint_after_idle_minutes": 60,
@@ -545,8 +545,8 @@ def _parse_aux_json(response: Any) -> Any:
 # Turn-time FTS shortlist + background Librarian (prefetch)
 # ---------------------------------------------------------------------------
 
-PREFETCH_TIMEOUT_SECONDS = 4.5
-PREFETCH_MAX_CANDIDATES = 15
+PREFETCH_TIMEOUT_SECONDS = 10.0
+PREFETCH_MAX_CANDIDATES = 12
 PREFETCH_MAX_NOTES = 3
 PREFETCH_WARM_TTL_SECONDS = 300
 _INDEX_FALLBACK_CHAR_BUDGET = 1200
@@ -556,11 +556,9 @@ ATLAS_LIBRARIAN_HINTS = (
     "atlas_search(query=\"...\") — literal search by code/path/filename."
 )
 _LIBRARIAN_SYSTEM_PROMPT = (
-    "You are the Atlas Librarian for Savant. Select ONLY notes from the supplied shortlist "
-    "that directly help with the current message or clearly concern the named project, file "
-    "or entity. Never stretch unrelated topics. Return strict JSON {\"paths\":[\"...\"]} with "
-    "exact paths from the shortlist (0 to %(max_notes)d items). Return {\"paths\": []} when "
-    "nothing directly matches."
+    "Atlas Librarian. Pick 0-%(max_notes)d notes from SHORTLIST matching the message, "
+    "project, file or entity; never stretch unrelated topics. Reply ONLY strict JSON "
+    "{\"paths\":[exact paths from SHORTLIST]}, or {\"paths\":[]} when nothing matches."
 )
 _PREFETCH_JOBS: dict[tuple[str, str], "PrefetchJob"] = {}
 _WARM_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
@@ -582,7 +580,7 @@ def _prefetch_config(hermes_home: Optional[str | Path] = None) -> dict[str, Any]
     cfg = get_librarian_config(hermes_home)
     return {
         "timeout": _prefetch_timeout_value(cfg),
-        "max_candidates": max(1, min(int(cfg.get("prefetch_max_candidates") or PREFETCH_MAX_CANDIDATES), 30)),
+        "max_candidates": max(1, min(int(cfg.get("prefetch_max_candidates") or PREFETCH_MAX_CANDIDATES), PREFETCH_MAX_CANDIDATES)),
         "max_notes": max(1, min(int(cfg.get("prefetch_max_notes") or PREFETCH_MAX_NOTES), 3)),
         "warm_ttl": max(1.0, float(cfg.get("prefetch_warm_ttl_seconds") or PREFETCH_WARM_TTL_SECONDS)),
     }
@@ -600,7 +598,7 @@ def _prefetch_timeout_value(cfg: Optional[dict[str, Any]] = None) -> float:
         value = float(raw)
     except (TypeError, ValueError):
         value = PREFETCH_TIMEOUT_SECONDS
-    return max(0.05, min(5.0, value))
+    return max(0.05, min(10.0, value))
 
 
 def _state_db_session_title(session_id: str, hermes_home: Optional[str | Path] = None) -> str:
@@ -817,20 +815,21 @@ def _rank_librarian_candidates(
         return [], None
     timeout = float(timeout or _prefetch_timeout_value())
     context = session_context if isinstance(session_context, dict) else {"context": session_context}
-    title = _clipped(context.get("title") or context.get("session_title") or "", 160)
-    previous = _clipped(context.get("previous_message") or context.get("previous") or "", 420)
-    current = _clipped(context.get("current_message") or query, 600)
+    candidates = list(candidates)[:PREFETCH_MAX_CANDIDATES]
+    title = _clipped(context.get("title") or context.get("session_title") or "", 48)
+    previous = _clipped(context.get("previous_message") or context.get("previous") or "", 120)
+    current = _clipped(context.get("current_message") or query, 180)
     listing = "\n".join(
-        f"- {item['path']} | {_clipped(item.get('title'), 120)} | "
-        f"{_clipped(item.get('snippet'), 180)} | score={float(item.get('score') or 0):.4f}"
+        f"- {item['path']} | {_clipped(item.get('title'), 48)} | "
+        f"{_clipped(item.get('snippet'), 96)} | {float(item.get('score') or 0):.2f}"
         for item in candidates
     )
     system_prompt = _LIBRARIAN_SYSTEM_PROMPT % {"max_notes": max_notes}
     user_prompt = (
-        f"Chat title: {title or '(none)'}\n"
-        f"Previous user turn: {previous or '(none)'}\n"
-        f"Current message: {current or query}\n\n"
-        f"FTS shortlist (path | title | snippet | BM25):\n{listing}"
+        f"Title: {title or '-'}\n"
+        f"Previous: {previous or '-'}\n"
+        f"Current: {current or query}\n\n"
+        f"SHORTLIST (path | title | snippet | score):\n{listing}"
     )
     caller = aux_call or _call_aux_model
     try:
