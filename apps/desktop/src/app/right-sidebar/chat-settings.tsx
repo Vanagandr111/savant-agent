@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSessionView } from '@/app/chat/session-view'
 import { getSession, setSessionAtlasEnabled, setSessionCustomPrompt } from '@/api/sessions'
 import { Codicon } from '@/components/ui/codicon'
+import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/i18n'
-import { cn } from '@/lib/utils'
 import { $activeGatewayProfile } from '@/store/profile'
 import { openChatSettings } from '@/store/chat-settings-pane'
 
@@ -94,12 +94,15 @@ export function ChatSettingsPane() {
       className="flex h-full min-h-0 w-full flex-col overflow-auto bg-(--ui-sidebar-surface-background) p-3 text-(--ui-text-primary)"
       data-slot="chat-settings-pane"
     >
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex items-center gap-2 text-(--portal-text-brand)">
         <Codicon name="settings-gear" size="0.875rem" />
-        <h2 className="text-[13px] font-medium">Настройки чата</h2>
+        <h2 className="text-[13px] font-medium text-(--portal-text-primary)">Настройки чата</h2>
       </div>
 
-      <section className="mb-3 rounded-lg border border-(--ui-stroke-secondary) p-3" data-slot="chat-settings-atlas">
+      <section
+        className="mb-3 rounded-[var(--portal-radius-settings-card)] border border-(--portal-stroke-control) bg-(--portal-surface-card) p-3"
+        data-slot="chat-settings-atlas"
+      >
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-[12px] font-medium">Атлас знаний</div>
@@ -108,32 +111,19 @@ export function ChatSettingsPane() {
               не индексируется в базу знаний.
             </p>
           </div>
-          <button
-            aria-checked={atlas === true}
+          <Switch
             aria-label={atlas ? 'Атлас знаний: вкл' : 'Атлас знаний: выкл'}
-            className={cn(
-              'relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors disabled:opacity-50',
-              atlas
-                ? 'border-[rgba(212,179,106,.7)] bg-[rgba(212,179,106,.35)]'
-                : 'border-(--ui-stroke-secondary) bg-(--ui-bg-tertiary)'
-            )}
-            data-slot="chat-settings-atlas-toggle"
+            checked={atlas === true}
             disabled={busy || atlas === null}
-            onClick={() => void toggleAtlas()}
-            role="switch"
-            type="button"
-          >
-            <span
-              className={cn(
-                'absolute top-0.5 size-3.5 rounded-full bg-[#F1EDE4] transition-all',
-                atlas ? 'left-[18px]' : 'left-0.5'
-              )}
-            />
-          </button>
+            onCheckedChange={() => void toggleAtlas()}
+          />
         </div>
       </section>
 
-      <section className="rounded-lg border border-(--ui-stroke-secondary) p-3" data-slot="chat-settings-prompt">
+      <section
+        className="rounded-[var(--portal-radius-settings-card)] border border-(--portal-stroke-control) bg-(--portal-surface-card) p-3"
+        data-slot="chat-settings-prompt"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="text-[12px] font-medium">Локальный промпт чата</div>
           <span className="text-[10.5px] text-(--ui-text-quaternary)">
@@ -146,7 +136,7 @@ export function ChatSettingsPane() {
         </p>
         <textarea
           aria-label="Локальный системный промпт чата"
-          className="mt-2 min-h-40 w-full resize-y rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-tertiary) p-2 text-[12px] leading-relaxed text-(--ui-text-primary) outline-none focus:border-[rgba(212,179,106,.5)]"
+          className="mt-2 min-h-40 w-full resize-y rounded-[var(--portal-radius-control)] border border-(--portal-stroke-field) bg-(--portal-surface-control) p-2 text-[12px] leading-relaxed text-(--portal-text-primary) outline-none focus:border-(--portal-surface-brand)"
           maxLength={MAX_PROMPT}
           onChange={e => {
             setPrompt(e.target.value)
@@ -157,7 +147,7 @@ export function ChatSettingsPane() {
         />
         <div className="mt-2 flex items-center gap-2">
           <button
-            className="rounded-md bg-[#D4B36A] px-2.5 py-1 text-[11.5px] font-medium text-[#14110C] disabled:opacity-50"
+            className="rounded-[var(--portal-radius-control)] bg-(--portal-surface-brand) px-2.5 py-1 text-[11.5px] font-medium text-(--portal-text-on-brand) transition-colors hover:bg-(--portal-surface-brand-hover) disabled:opacity-50"
             data-slot="chat-settings-save"
             disabled={busy || !dirty}
             onClick={() => void savePrompt()}
@@ -166,7 +156,7 @@ export function ChatSettingsPane() {
             Сохранить
           </button>
           <button
-            className="rounded-md border border-(--ui-stroke-secondary) px-2.5 py-1 text-[11.5px] text-(--ui-text-secondary) disabled:opacity-50"
+            className="rounded-[var(--portal-radius-control)] border border-(--portal-stroke-control) px-2.5 py-1 text-[11.5px] text-(--portal-text-secondary) transition-colors hover:bg-(--portal-surface-control-hover) disabled:opacity-50"
             data-slot="chat-settings-clear"
             disabled={busy || (!prompt && !savedPrompt)}
             onClick={() => void savePrompt('')}
