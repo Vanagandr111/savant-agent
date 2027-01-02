@@ -15,6 +15,7 @@ import { useAgentLabel } from '@/app/routines/routine-parts'
 import { useAgentRoutines } from '@/app/routines/routines-by-agent'
 import { refOf, selectRoutine } from '@/app/routines/routines-store'
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
+import { revealTreePane } from '@/components/pane-shell/tree/store'
 import { AgentOrb } from '@/components/ui/agent-orb'
 import { PixelIcon } from '@/components/ui/pixel-icon'
 import { Switch } from '@/components/ui/switch'
@@ -25,7 +26,7 @@ import { localPreviewTarget } from '@/lib/local-preview'
 import type { PixelIconName } from '@/lib/pixel-icon-registry'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { artifactPreviewTarget, type ArtifactRecord } from '@/store/artifacts'
-import { openChatSettings } from '@/store/chat-settings-pane'
+import { CHAT_SETTINGS_PANE_ID, openChatSettings } from '@/store/chat-settings-pane'
 import { $clarifyRequests } from '@/store/clarify'
 import { getCronJobsSnapshotScope } from '@/store/cron'
 import { $fleetRoster } from '@/store/fleet-roster'
@@ -40,6 +41,7 @@ import { $sessionStates } from '@/store/session-states'
 import { $toolProgress } from '@/store/tool-progress'
 
 import { OVERVIEW_STATUS_LABELS, useDebouncedOverviewStatus } from './overview-status'
+import { prepareDeveloperToolPanel } from './developer-tool-panel'
 
 export const OVERVIEW_PANE_ID = 'portal-overview'
 
@@ -360,7 +362,11 @@ function OverviewPaneContent() {
         <button
           className="portal-overview-chat-settings"
           data-slot="overview-chat-settings"
-          onClick={() => openChatSettings()}
+          onClick={() => {
+            openChatSettings()
+            prepareDeveloperToolPanel(CHAT_SETTINGS_PANE_ID)
+            revealTreePane(CHAT_SETTINGS_PANE_ID)
+          }}
           type="button"
         >
           <span aria-hidden className="portal-overview-chat-settings-icon">

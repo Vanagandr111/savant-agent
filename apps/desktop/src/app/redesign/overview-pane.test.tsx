@@ -34,8 +34,20 @@ const api = vi.hoisted(() => ({
   pauseCronJob: vi.fn(),
   resumeCronJob: vi.fn()
 }))
+const paneFocus = vi.hoisted(() => ({
+  prepareDeveloperToolPanel: vi.fn(),
+  revealTreePane: vi.fn()
+}))
 
 vi.mock('@/hermes', async importOriginal => ({ ...(await importOriginal<typeof SavantApi>()), ...api }))
+vi.mock('@/components/pane-shell/tree/store', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/components/pane-shell/tree/store')>()),
+  revealTreePane: paneFocus.revealTreePane
+}))
+vi.mock('@/app/redesign/developer-tool-panel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/app/redesign/developer-tool-panel')>()),
+  prepareDeveloperToolPanel: paneFocus.prepareDeveloperToolPanel
+}))
 
 const row = (id: string, title: string) =>
   ({ id, title, profile: 'default', last_active: 50, message_count: 3, started_at: 1 }) as SessionInfo
@@ -94,6 +106,8 @@ describe('OverviewPane', () => {
     fireEvent.click(button!)
 
     await waitFor(() => expect($chatSettingsOpen.get()).toBe(true))
+    expect(paneFocus.prepareDeveloperToolPanel).toHaveBeenCalledWith('chat-settings')
+    expect(paneFocus.revealTreePane).toHaveBeenCalledWith('chat-settings')
   })
 
   it('renders the empty first view: no Needs you, no routines, no item count or chevron', async () => {
