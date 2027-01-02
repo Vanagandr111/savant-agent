@@ -161,8 +161,8 @@ export function MemoryLayersSummary({ builtin, onRetry, provider, status, status
 }
 
 export interface BuiltinMemoryLimits {
-  memory: number
-  user: number
+  memory?: number
+  user?: number
 }
 
 interface BuiltinMemoryDetailsProps {

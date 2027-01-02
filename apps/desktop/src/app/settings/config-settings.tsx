@@ -664,10 +664,15 @@ function ConfigSettingsInner({
   )
 
   const compactMemory = compactAgent && activeSectionId === 'memory'
+  const configuredLimit = (key: string): number | undefined => {
+    const value = Number(getNested(config, key))
+
+    return Number.isFinite(value) && value > 0 ? value : undefined
+  }
   const memoryLimits = compactMemory
     ? {
-        memory: Number(getNested(config, 'memory.memory_char_limit') ?? 0) || 0,
-        user: Number(getNested(config, 'memory.user_char_limit') ?? 0) || 0
+        memory: configuredLimit('memory.memory_char_limit'),
+        user: configuredLimit('memory.user_char_limit')
       }
     : undefined
   const memoryLayers = (

@@ -218,6 +218,26 @@ describe('memory layers', () => {
     await waitFor(() => expect(resetMemory).toHaveBeenCalledWith('user', undefined))
   })
 
+  it('shows status limits when configured limits are absent or zero', async () => {
+    vi.mocked(getMemoryStatus).mockResolvedValue(status(''))
+    render(
+      <MemoryLayersPanel
+        limits={{ memory: undefined, user: undefined }}
+        onLimitChange={vi.fn()}
+        provider=""
+        variant="files"
+      />
+    )
+
+    await screen.findByTestId('builtin-memory-files')
+    const memoryLimit = screen.getByTestId('builtin-memory-limit-memory') as HTMLInputElement
+    const userLimit = screen.getByTestId('builtin-memory-limit-user') as HTMLInputElement
+    await waitFor(() => expect(memoryLimit.value).toBe('2200'))
+    expect(userLimit.value).toBe('1375')
+    expect(screen.getByTestId('builtin-memory-usage-memory').textContent).toMatch(/67 \/ 2200/)
+    expect(screen.getByTestId('builtin-memory-usage-user').textContent).toMatch(/17 \/ 1375/)
+  })
+
   it('shows built-in usage, expands entries, and clears MEMORY.md via the reset API', async () => {
     vi.mocked(getMemoryStatus).mockResolvedValue(status('byterover'))
     render(<MemoryLayersPanel provider="byterover" />)
