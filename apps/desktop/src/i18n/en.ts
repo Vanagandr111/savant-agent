@@ -67,6 +67,7 @@ export const en: Translations = {
     sessions: 'Sessions',
     memory: 'Memory',
     librarian: 'Librarian',
+    prefetched: (count, core) => 'Atlas · retrieved ' + count + ' ' + (count === 1 ? 'link' : 'links') + (core ? ' (' + core + ')' : ''),
     trash: 'Trash',
     save: 'Save',
     saving: 'Saving…',

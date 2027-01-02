@@ -55,6 +55,7 @@ export const deOverrides = {
     sessions: 'Sitzungen',
     memory: 'Gedächtnis',
     librarian: 'Bibliothekar',
+    prefetched: (count, core) => 'Atlas · ' + count + ' ' + (count === 1 ? 'Link geladen' : 'Links geladen') + (core ? ' (' + core + ')' : ''),
     trash: 'Papierkorb',
     save: 'Speichern',
     saving: 'Speichern…',

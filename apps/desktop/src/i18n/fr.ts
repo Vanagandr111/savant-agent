@@ -55,6 +55,7 @@ export const frOverrides = {
     sessions: 'Sessions',
     memory: 'Mémoire',
     librarian: 'Bibliothécaire',
+    prefetched: (count, core) => 'Atlas · ' + count + ' ' + (count === 1 ? 'lien récupéré' : 'liens récupérés') + (core ? ' (' + core + ')' : ''),
     trash: 'Corbeille',
     save: 'Enregistrer',
     saving: 'Enregistrement…',

@@ -713,6 +713,7 @@
     "atlas.pendingTitle",
     "atlas.pin",
     "atlas.pinHint",
+    "atlas.prefetched",
     "atlas.preview",
     "atlas.properties",
     "atlas.quickPreview",

@@ -40,6 +40,7 @@ export const zhHantOverrides = {
     sessions: '工作階段',
     memory: '記憶',
     librarian: '圖書管理員',
+    prefetched: (count, core) => 'Atlas · 已載入 ' + count + ' 個連結' + (core ? ' (' + core + ')' : ''),
     trash: '資源回收筒',
     save: '儲存',
     saving: '儲存中…',

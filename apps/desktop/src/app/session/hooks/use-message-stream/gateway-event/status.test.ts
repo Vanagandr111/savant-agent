@@ -6,6 +6,7 @@
 // where retrying reproduces the failure.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { type ChatMessage, preserveLocalSystemNotices } from '@/lib/chat-messages'
 import { $notifications, dismissNotification } from '@/store/notifications'
 import { requestDesktopOnboarding } from '@/store/onboarding'
 import { clearAllPrompts, sessionApprovalRequests, setApprovalRequest } from '@/store/prompts'
@@ -47,9 +48,150 @@ function errorContext(message: string, code?: string) {
   return { ctx, failAssistantMessage }
 }
 
+function atlasContext(
+  updateSessionState: (sessionId: string, updater: (state: any) => any) => any,
+  occurredAt = 1_700_000_000
+): GatewayEventContext {
+  const payload = {
+    core: 'demo',
+    core_name: 'Demo core',
+    notes: [
+      { path: 'cores/demo/wiki/a.md', title: 'Note A' },
+      { path: 'cores/demo/wiki/b.md', title: 'Note B' }
+    ]
+  } as GatewayEventContext['payload']
+
+  return {
+    deps: { updateSessionState } as unknown as GatewayEventContext['deps'],
+    event: { payload, session_id: 'sess-atlas', type: 'atlas.prefetch' } as unknown as GatewayEventContext['event'],
+    explicitSid: 'sess-atlas',
+    fromActiveSource: () => true,
+    isActiveEvent: true,
+    occurredAt,
+    payload,
+    scheduleConfigRefresh: vi.fn(),
+    sessionId: 'sess-atlas'
+  }
+}
+
 afterEach(() => {
   $notifications.set([])
   vi.mocked(requestDesktopOnboarding).mockClear()
+})
+
+describe('atlas.prefetch plaque chronology', () => {
+  it('keeps the plaque above later tool calls, does not duplicate on replay, and survives hydration', () => {
+    const user = {
+      id: 'live-user',
+      role: 'user',
+      parts: [{ type: 'text', text: 'проверь сборку' }],
+      rowId: 10,
+      timestamp: 1
+    } as ChatMessage
+    const assistant = {
+      id: 'live-assistant',
+      role: 'assistant',
+      parts: [
+        { type: 'tool-call', toolCallId: 'call-1', toolName: 'terminal', args: {}, argsText: '{}' }
+      ],
+      pending: true,
+      timestamp: 2
+    } as unknown as ChatMessage
+    let state: any = { messages: [user, assistant] }
+    const update = vi.fn((_sessionId: string, updater: (value: any) => any) => {
+      state = updater(state)
+
+      return state
+    })
+    const ctx = atlasContext(update)
+
+    expect(handleStatusEvent(ctx)).toBe(true)
+    expect(state.messages.map((message: ChatMessage) => message.id)).toEqual([
+      'live-user',
+      expect.stringMatching(/^atlas-prefetch-1700000000-/),
+      'live-assistant'
+    ])
+    const atlas = state.messages[1] as ChatMessage
+    expect(atlas.atlasPrefetch?.notes.map(note => note.path)).toEqual([
+      'cores/demo/wiki/a.md',
+      'cores/demo/wiki/b.md'
+    ])
+    expect(atlas.anchorRowId).toBe(10)
+
+    // A second/redelivered atlas.prefetch in the same turn must not add another plaque.
+    expect(handleStatusEvent(atlasContext(update))).toBe(true)
+    expect(state.messages.filter((message: ChatMessage) => message.atlasPrefetch)).toHaveLength(1)
+
+    // New tool calls #2/#3 append to the assistant bubble; the plaque keeps its earlier slot.
+    state = {
+      ...state,
+      messages: state.messages.map((message: ChatMessage) =>
+        message.id === 'live-assistant'
+          ? {
+              ...message,
+              parts: [
+                ...message.parts,
+                { type: 'tool-call', toolCallId: 'call-2', toolName: 'atlas_search', args: {}, argsText: '{}' },
+                { type: 'tool-call', toolCallId: 'call-3', toolName: 'atlas_read', args: {}, argsText: '{}' }
+              ]
+            }
+          : message
+      )
+    }
+    expect(state.messages.map((message: ChatMessage) => message.id)).toEqual([
+      'live-user',
+      expect.stringMatching(/^atlas-prefetch-1700000000-/),
+      'live-assistant'
+    ])
+    expect(
+      (state.messages[2] as ChatMessage).parts
+        .filter((part: any) => part.type === 'tool-call')
+        .map((part: any) => part.toolCallId)
+    ).toEqual(['call-1', 'call-2', 'call-3'])
+
+    // Hydration replaces the live assistant with the stored row; the plaque stays after the user
+    // and above the assistant, once.
+    // Settle binds the live assistant to its durable row id before the refreshed page is grafted.
+    state = {
+      ...state,
+      messages: state.messages.map((message: ChatMessage) =>
+        message.id === 'live-assistant' ? { ...message, rowId: 11, pending: false } : message
+      )
+    }
+    const storedUser = { ...user, id: 'stored-user', rowId: 10 } as ChatMessage
+    const storedAssistant = {
+      ...assistant,
+      id: 'stored-assistant',
+      rowId: 11,
+      pending: false
+    } as unknown as ChatMessage
+    const hydrated = preserveLocalSystemNotices([storedUser, storedAssistant], state.messages)
+    expect(hydrated.map(message => message.id)).toEqual([
+      'stored-user',
+      expect.stringMatching(/^atlas-prefetch-1700000000-/),
+      'stored-assistant'
+    ])
+    expect(hydrated.filter(message => message.atlasPrefetch)).toHaveLength(1)
+  })
+
+  it('inserts after a pending user row with no durable id and still dedupes', () => {
+    const user = { id: 'pending-user', role: 'user', parts: [{ type: 'text', text: 'hi' }] } as ChatMessage
+    const assistant = { id: 'live-assistant', role: 'assistant', parts: [], pending: true } as ChatMessage
+    let state: any = { messages: [user, assistant] }
+    const update = (_sessionId: string, updater: (value: any) => any) => {
+      state = updater(state)
+
+      return state
+    }
+
+    handleStatusEvent(atlasContext(update))
+    handleStatusEvent(atlasContext(update))
+    expect(state.messages.map((message: ChatMessage) => message.id)).toEqual([
+      'pending-user',
+      expect.stringMatching(/^atlas-prefetch-1700000000-/),
+      'live-assistant'
+    ])
+  })
 })
 
 describe('gateway `error` event → error card + toast', () => {

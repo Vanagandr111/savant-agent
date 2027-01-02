@@ -1,8 +1,10 @@
 import { useState } from 'react'
 
+import { useI18n } from '@/i18n'
 import type { AtlasPrefetchMeta } from '@/lib/atlas-tools'
 
 export function AtlasPrefetchPlaque({ meta }: { meta: AtlasPrefetchMeta }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const notes = meta?.notes || []
   if (!notes.length) return null
@@ -16,7 +18,7 @@ export function AtlasPrefetchPlaque({ meta }: { meta: AtlasPrefetchMeta }) {
         type="button"
       >
         <span aria-hidden>✦</span>
-        <span>Атлас · подтянуто {notes.length} ссылок{core ? ` (${core})` : ''}</span>
+        <span>{t.atlas.prefetched(notes.length, core)}</span>
         <span className="opacity-60">{open ? '▾' : '▸'}</span>
       </button>
       {open ? (

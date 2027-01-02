@@ -2,7 +2,13 @@ import { registryBackendScopeKey } from '@hermes/shared'
 
 import { isSessionNotOwnedError } from '@/app/session/hooks/use-prompt-actions/utils'
 import { runtimeTranslations, translateNow } from '@/i18n'
-import { chatMessageText, latestTranscriptRowId, textPart } from '@/lib/chat-messages'
+import {
+  type ChatMessage,
+  chatMessageText,
+  insertAnchoredLocalRows,
+  latestTranscriptRowId,
+  textPart
+} from '@/lib/chat-messages'
 import { coerceGatewayText } from '@/lib/chat-runtime'
 import { type ErrorSurface, parseErrorSurface } from '@/lib/error-surface'
 import { errorCardText } from '@/lib/error-surface-copy'
@@ -106,30 +112,70 @@ function markLiveReviewArrival(id: string, replayed?: boolean): void {
   }
 }
 
+/** Keep the turn-start Atlas plaque above every assistant/tool row of its turn. */
+function placeAtlasPrefetchNotice(messages: ChatMessage[], notice: ChatMessage): ChatMessage[] {
+  const lastUserIndex = messages.findLastIndex(message => message.role === 'user')
+  const currentUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined
+
+  if (currentUser?.rowId !== undefined) {
+    return insertAnchoredLocalRows(messages, [{ ...notice, anchorRowId: currentUser.rowId }])
+  }
+
+  if (lastUserIndex >= 0) {
+    return [...messages.slice(0, lastUserIndex + 1), notice, ...messages.slice(lastUserIndex + 1)]
+  }
+
+  const liveAssistantIndex = messages.findLastIndex(
+    message => message.role === 'assistant' && message.rowId === undefined
+  )
+
+  return liveAssistantIndex >= 0
+    ? [...messages.slice(0, liveAssistantIndex), notice, ...messages.slice(liveAssistantIndex)]
+    : [...messages, notice]
+}
+
 export function handleStatusEvent(ctx: GatewayEventContext): boolean {
   if ((ctx.event.type as string) === 'atlas.prefetch' && ctx.sessionId) {
     const p = (ctx.payload || {}) as any
-    const notes = Array.isArray(p.notes)
-      ? p.notes.filter((n: any) => n && typeof n.path === 'string').map((n: any) => ({ path: String(n.path), title: String(n.title || '') }))
+    const notes: { path: string; title: string }[] = Array.isArray(p.notes)
+      ? p.notes
+          .filter((n: any) => n && typeof n.path === 'string')
+          .map((n: any) => ({ path: String(n.path), title: String(n.title || '') }))
       : []
     if (notes.length) {
-      const id = `atlas-prefetch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       ctx.deps.updateSessionState(ctx.sessionId, state => {
-        const anchorRowId = latestTranscriptRowId(state.messages)
-        return {
-          ...state,
-          messages: [
-            ...state.messages,
-            {
-              id,
-              role: 'system',
-              parts: [{ type: 'text', text: `Атлас · подтянуто ${notes.length} ссылок` }],
-              timestamp: ctx.occurredAt,
-              atlasPrefetch: { core: p.core ?? null, core_name: p.core_name ?? null, notes },
-              ...(anchorRowId !== undefined ? { anchorRowId } : {})
-            }
-          ]
+        const lastUserIndex = state.messages.findLastIndex(message => message.role === 'user')
+        const paths = notes.map(note => note.path).sort().join('\n')
+        const duplicate = state.messages.some((message, index) => {
+          const existing = message.atlasPrefetch?.notes
+          if (!existing?.length) {
+            return false
+          }
+
+          if (lastUserIndex >= 0 && index > lastUserIndex) {
+            return true
+          }
+
+          return (
+            message.timestamp === ctx.occurredAt &&
+            existing.map(note => note.path).sort().join('\n') === paths
+          )
+        })
+
+        if (duplicate) {
+          return state
         }
+
+        const id = `atlas-prefetch-${ctx.occurredAt}-${notes.map(note => note.path).join('|')}`
+        const notice: ChatMessage = {
+          id,
+          role: 'system',
+          parts: [textPart(translateNow('atlas.prefetched', notes.length, String(p.core_name || p.core || '')), ctx.occurredAt)],
+          timestamp: ctx.occurredAt,
+          atlasPrefetch: { core: p.core ?? null, core_name: p.core_name ?? null, notes }
+        }
+
+        return { ...state, messages: placeAtlasPrefetchNotice(state.messages, notice) }
       })
     }
     return true

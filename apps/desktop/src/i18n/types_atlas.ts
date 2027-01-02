@@ -22,6 +22,7 @@ export interface AtlasTranslations {
   sessions: string
   memory: string
   librarian: string
+  prefetched: (count: number, core: string) => string
   trash: string
   save: string
   saving: string

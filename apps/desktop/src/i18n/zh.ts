@@ -54,6 +54,7 @@ export const zhOverrides = {
     sessions: '会话',
     memory: '记忆',
     librarian: '图书管理员',
+    prefetched: (count, core) => 'Atlas · 已加载 ' + count + ' 个链接' + (core ? ' (' + core + ')' : ''),
     trash: '回收站',
     save: '保存',
     saving: '保存中…',

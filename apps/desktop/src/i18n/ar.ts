@@ -39,6 +39,7 @@ export const arOverrides = {
     sessions: 'الجلسات',
     memory: 'الذاكرة',
     librarian: 'أمين المكتبة',
+    prefetched: (count, core) => 'Atlas · تم جلب ' + count + ' ' + (count === 1 ? 'رابط' : 'روابط') + (core ? ' (' + core + ')' : ''),
     trash: 'المهملات',
     save: 'حفظ',
     saving: 'جارٍ الحفظ…',

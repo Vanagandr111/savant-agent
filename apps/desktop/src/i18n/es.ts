@@ -55,6 +55,7 @@ export const esOverrides = {
     sessions: 'Sesiones',
     memory: 'Memoria',
     librarian: 'Bibliotecario',
+    prefetched: (count, core) => 'Atlas · ' + count + ' ' + (count === 1 ? 'enlace cargado' : 'enlaces cargados') + (core ? ' (' + core + ')' : ''),
     trash: 'Papelera',
     save: 'Guardar',
     saving: 'Guardando…',

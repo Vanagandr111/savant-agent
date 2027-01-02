@@ -53,6 +53,7 @@ export const ruOverrides = {
     sessions: 'Сессии',
     memory: 'Память',
     librarian: 'Библиотекарь',
+    prefetched: (count, core) => 'Атлас · подтянуто ' + count + ' ' + RU_NOUN(count, 'ссылка', 'ссылки', 'ссылок') + (core ? ' (' + core + ')' : ''),
     trash: 'Корзина',
     save: 'Сохранить',
     saving: 'Сохранение…',

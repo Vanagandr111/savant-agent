@@ -55,6 +55,7 @@ export const jaOverrides = {
     sessions: 'セッション',
     memory: 'メモリー',
     librarian: 'リブラリアン',
+    prefetched: (count, core) => 'Atlas · ' + count + ' 件のリンクを取得' + (core ? ' (' + core + ')' : ''),
     trash: 'ゴミ箱',
     save: '保存',
     saving: '保存中…',
