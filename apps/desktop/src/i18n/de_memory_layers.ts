@@ -32,6 +32,7 @@ export const deMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'Einträge anzeigen',
   hideEntries: 'Einträge ausblenden',
   noEntries: 'Noch keine Einträge.',
+  charLimit: 'Zeichenlimit',
   clearFile: file => `${file} leeren`,
   clearConfirm: file => `${file} leeren? Alle Einträge werden gelöscht.`,
   clearDone: file => `${file} geleert.`,

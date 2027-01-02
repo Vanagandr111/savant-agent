@@ -1697,7 +1697,7 @@ export const frOverrides = {
         'La zone de notification est indisponible. Les fenêtres seront réduites et fermées normalement. Désactivez puis réactivez cette option pour réessayer.',
       none: 'Aucun',
       noneParen: '(aucun)',
-      builtinOnly: 'Intégré uniquement',
+      builtinOnly: 'Mémoire intégrée uniquement',
       notSet: 'Non défini',
       commaSeparated: 'valeurs séparées par des virgules',
       searchPlaceholder: 'Rechercher…',

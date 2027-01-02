@@ -663,16 +663,37 @@ function ConfigSettingsInner({
     </div>
   )
 
+  const compactMemory = compactAgent && activeSectionId === 'memory'
+  const memoryLimits = compactMemory
+    ? {
+        memory: Number(getNested(config, 'memory.memory_char_limit') ?? 0) || 0,
+        user: Number(getNested(config, 'memory.user_char_limit') ?? 0) || 0
+      }
+    : undefined
   const memoryLayers = (
     <MemoryLayersSlot
       builtin={{
         memory: getNested(config, 'memory.memory_enabled') !== false,
         user: getNested(config, 'memory.user_profile_enabled') !== false
       }}
+      limits={memoryLimits}
+      onLimitChange={
+        compactMemory
+          ? (key, value) =>
+              updateConfig(
+                setConfigField(
+                  config,
+                  key === 'memory' ? 'memory.memory_char_limit' : 'memory.user_char_limit',
+                  value
+                )
+              )
+          : undefined
+      }
       profile={scopeProfile}
       provider={asText(getNested(config, 'memory.provider'))}
       sectionId={activeSectionId}
       subpage={subpage}
+      variant={compactMemory ? 'files' : 'full'}
     />
   )
 
@@ -725,8 +746,8 @@ function ConfigSettingsInner({
         <EmptyState description={c.emptyDesc} title={c.emptyTitle} />
       ) : visibleFields.length === 0 ? null : compactAgent ? (
         <AgentConfigFields
-          // The provider status card is reference, not a primary control: it files under Advanced.
-          advancedExtra={activeSectionId === 'memory' ? memoryLayers : undefined}
+          // Built-in memory files and limits sit under the agent's memory toggles, not in Advanced.
+          inlineExtra={activeSectionId === 'memory' ? memoryLayers : undefined}
           fields={visibleFields}
           renderField={renderField}
           sectionId={activeSectionId}

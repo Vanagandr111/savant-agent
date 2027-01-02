@@ -70,7 +70,11 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
         "IANA timezone (e.g. America/New_York). Blank uses the system timezone.",
         *_timezone_options(), searchable=True, clearable=True,
     ),
-    "memory.provider": _select("Memory provider plugin", *_memory_provider_options()),
+    "memory.provider": _select(
+        "Additional memory provider on top of the built-in MEMORY.md and USER.md "
+        "(blank = built-in memory only)",
+        *_memory_provider_options(),
+    ),
     "model": {
         "type": "string",
         "description": "Default model (e.g. anthropic/claude-sonnet-4.6)",

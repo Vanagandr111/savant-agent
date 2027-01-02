@@ -30,6 +30,7 @@ export const zhMemoryLayers: MemoryLayersTranslations = {
   showEntries: '显示条目',
   hideEntries: '隐藏条目',
   noEntries: '还没有条目。',
+  charLimit: '字符上限',
   clearFile: file => `清空 ${file}`,
   clearConfirm: file => `清空 ${file}？其中的所有条目都会被删除。`,
   clearDone: file => `${file} 已清空。`,

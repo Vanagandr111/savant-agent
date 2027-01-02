@@ -33,6 +33,7 @@ export const frMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'Afficher les entrées',
   hideEntries: 'Masquer les entrées',
   noEntries: 'Aucune entrée pour le moment.',
+  charLimit: 'Limite de caractères',
   clearFile: file => `Vider ${file}`,
   clearConfirm: file => `Vider ${file} ? Toutes ses entrées seront supprimées.`,
   clearDone: file => `${file} vidé.`,

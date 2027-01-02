@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { getMemoryStatus, resetMemory } from '@/hermes'
 import { useI18n } from '@/i18n'
 import type { MemoryLayersTranslations } from '@/i18n/types_memory_layers'
@@ -159,18 +160,46 @@ export function MemoryLayersSummary({ builtin, onRetry, provider, status, status
   )
 }
 
+export interface BuiltinMemoryLimits {
+  memory: number
+  user: number
+}
+
 interface BuiltinMemoryDetailsProps {
+  limits?: BuiltinMemoryLimits
+  onLimitChange?: (key: 'memory' | 'user', value: number) => void
   onRefresh: () => Promise<void> | void
   profile?: SettingsOwner | string | null
   status: MemoryStatusResponse | null
 }
 
-function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetailsProps) {
+function BuiltinMemoryDetails({
+  limits,
+  onLimitChange,
+  onRefresh,
+  profile,
+  status
+}: BuiltinMemoryDetailsProps) {
   const { t } = useI18n()
   const m = t.settings.memoryLayers
   const info = status?.builtin
   const [open, setOpen] = useState<{ memory: boolean; user: boolean }>({ memory: false, user: false })
   const [busy, setBusy] = useState<'memory' | 'user' | null>(null)
+  const [limitDraft, setLimitDraft] = useState<{ memory: string; user: string }>({
+    memory: '',
+    user: ''
+  })
+
+  useEffect(() => {
+    if (!info) {
+      return
+    }
+
+    setLimitDraft({
+      memory: String(limits?.memory ?? info.memory_char_limit),
+      user: String(limits?.user ?? info.user_char_limit)
+    })
+  }, [info, limits?.memory, limits?.user])
 
   if (!info) {
     return null
@@ -182,7 +211,7 @@ function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetai
       file: 'MEMORY.md',
       entries: info.entries.memory,
       used: info.used.memory,
-      limit: info.memory_char_limit,
+      limit: limits?.memory ?? info.memory_char_limit,
       enabled: info.memory_enabled
     },
     {
@@ -190,10 +219,28 @@ function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetai
       file: 'USER.md',
       entries: info.entries.user,
       used: info.used.user,
-      limit: info.user_char_limit,
+      limit: limits?.user ?? info.user_char_limit,
       enabled: info.user_profile_enabled
     }
   ]
+
+  const commitLimit = (key: 'memory' | 'user', current: number, raw: string) => {
+    if (!onLimitChange) {
+      return
+    }
+
+    const parsed = Math.floor(Number(raw))
+
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setLimitDraft(value => ({ ...value, [key]: String(current) }))
+
+      return
+    }
+
+    if (parsed !== current) {
+      onLimitChange(key, parsed)
+    }
+  }
 
   const clear = async (key: 'memory' | 'user', file: string) => {
     if (!(await confirm({ destructive: true, title: m.clearConfirm(file) }))) {
@@ -233,6 +280,31 @@ function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetai
             }
             below={
               <>
+                {onLimitChange ? (
+                  <label className="mt-1 flex items-center gap-2 text-[length:var(--conversation-caption-font-size)] text-(--ui-text-tertiary)">
+                    <span>{m.charLimit}</span>
+                    <Input
+                      aria-label={`${item.file}: ${m.charLimit}`}
+                      className="h-7 w-28"
+                      data-testid={`builtin-memory-limit-${item.key}`}
+                      disabled={busy === item.key}
+                      min={1}
+                      onBlur={e => commitLimit(item.key, item.limit, e.currentTarget.value)}
+                      onChange={e =>
+                        setLimitDraft(value => ({ ...value, [item.key]: e.target.value }))
+                      }
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          e.currentTarget.blur()
+                        }
+                      }}
+                      step={1}
+                      type="number"
+                      value={limitDraft[item.key]}
+                    />
+                  </label>
+                ) : null}
                 <Button
                   aria-expanded={open[item.key]}
                   className="mt-1"
@@ -278,8 +350,11 @@ function BuiltinMemoryDetails({ onRefresh, profile, status }: BuiltinMemoryDetai
 
 interface MemoryLayersPanelProps {
   builtin?: BuiltinToggles
+  limits?: BuiltinMemoryLimits
+  onLimitChange?: (key: 'memory' | 'user', value: number) => void
   profile?: string
   provider: string
+  variant?: 'files' | 'full'
 }
 
 interface MemoryLayersSlotProps extends MemoryLayersPanelProps {
@@ -299,7 +374,14 @@ export function MemoryLayersSlot({ sectionId, subpage, ...panel }: MemoryLayersS
 /** `provider` is the page's live `memory.provider` draft; the active provider
  *  and readiness come from GET /api/memory, refetched whenever
  *  `$memoryStatusRevision` moves (config autosave, provider setup, OAuth). */
-export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider }: MemoryLayersPanelProps) {
+export function MemoryLayersPanel({
+  builtin,
+  limits,
+  onLimitChange,
+  profile: requestedProfile,
+  provider,
+  variant = 'full'
+}: MemoryLayersPanelProps) {
   const profile = useSettingsRequestScope(requestedProfile)
   const revision = useStore($memoryStatusRevision)
   const [status, setStatus] = useState<MemoryStatusResponse | null>(null)
@@ -340,14 +422,22 @@ export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider
 
   return (
     <>
-      <MemoryLayersSummary
-        builtin={builtin}
-        onRetry={() => setAttempt(n => n + 1)}
-        provider={provider}
+      {variant === 'full' ? (
+        <MemoryLayersSummary
+          builtin={builtin}
+          onRetry={() => setAttempt(n => n + 1)}
+          provider={provider}
+          status={status}
+          statusFailed={failed}
+        />
+      ) : null}
+      <BuiltinMemoryDetails
+        limits={limits}
+        onLimitChange={onLimitChange}
+        onRefresh={refreshStatus}
+        profile={profile}
         status={status}
-        statusFailed={failed}
       />
-      <BuiltinMemoryDetails onRefresh={refreshStatus} profile={profile} status={status} />
     </>
   )
 }

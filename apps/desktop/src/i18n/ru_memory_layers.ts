@@ -32,6 +32,7 @@ export const ruMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'Показать записи',
   hideEntries: 'Скрыть записи',
   noEntries: 'Записей пока нет.',
+  charLimit: 'Лимит символов',
   clearFile: file => `Очистить ${file}`,
   clearConfirm: file => `Очистить ${file}? Все записи будут удалены.`,
   clearDone: file => `${file} очищен.`,

@@ -1,6 +1,6 @@
 import './agent-config-fields.css'
 
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import { useI18n } from '@/i18n'
 import type { ConfigFieldSchema } from '@/types/hermes'
@@ -45,11 +45,13 @@ interface AgentConfigFieldsProps {
   sectionId: string
   fields: FieldEntry[]
   renderField: (field: FieldEntry) => ReactNode
-  /** Section reference content filed at the top of Advanced (memory's provider status). */
+  /** Section content mounted directly after its primary group (not under Advanced). */
+  inlineExtra?: ReactNode
+  /** Legacy slot rendered at the top of Advanced. */
   advancedExtra?: ReactNode
 }
 
-export function AgentConfigFields({ advancedExtra, sectionId, fields, renderField }: AgentConfigFieldsProps) {
+export function AgentConfigFields({ advancedExtra, inlineExtra, sectionId, fields, renderField }: AgentConfigFieldsProps) {
   const { t } = useI18n()
   const c = useAgentSettingsEditorCopy()
   const layout = useAgentSettingsLayoutCopy()
@@ -81,7 +83,11 @@ export function AgentConfigFields({ advancedExtra, sectionId, fields, renderFiel
   })
 
   const primaryKeys = new Set(groups.flatMap(group => group.fields.map(([key]) => key)))
-  const advanced = fields.filter(([key]) => !primaryKeys.has(key))
+  // Built-in memory limits are edited in the inline MEMORY.md / USER.md block.
+  const hiddenKeys = sectionId === 'memory' && inlineExtra
+    ? new Set(['memory.memory_char_limit', 'memory.user_char_limit'])
+    : null
+  const advanced = fields.filter(([key]) => !primaryKeys.has(key) && !hiddenKeys?.has(key))
   const voiceMode = sectionId === 'voice' ? byKey.get('voice.voice_chat_mode') : undefined
 
   const voiceHelp =
@@ -95,9 +101,12 @@ export function AgentConfigFields({ advancedExtra, sectionId, fields, renderFiel
       {groups
         .filter(group => group.fields.length > 0)
         .map(group => (
-          <SettingsGroup key={group.key} title={group.label}>
-            <SettingsCard className="agent-config-card">{group.fields.map(renderField)}</SettingsCard>
-          </SettingsGroup>
+          <Fragment key={group.key}>
+            <SettingsGroup title={group.label}>
+              <SettingsCard className="agent-config-card">{group.fields.map(renderField)}</SettingsCard>
+            </SettingsGroup>
+            {group.key === 'memory' ? inlineExtra : null}
+          </Fragment>
         ))}
       {(advanced.length > 0 || sectionId === 'voice' || advancedExtra) && (
         <SettingsDisclosure

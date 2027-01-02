@@ -33,6 +33,7 @@ export const jaMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'エントリを表示',
   hideEntries: 'エントリを隠す',
   noEntries: 'エントリはまだありません。',
+  charLimit: '文字数上限',
   clearFile: file => `${file} をクリア`,
   clearConfirm: file => `${file} をクリアしますか？すべてのエントリが削除されます。`,
   clearDone: file => `${file} をクリアしました。`,

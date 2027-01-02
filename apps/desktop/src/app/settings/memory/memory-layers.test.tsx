@@ -187,6 +187,37 @@ describe('memory layers', () => {
     expect(screen.queryByText('Selected memory provider')).toBeNull()
   })
 
+  it('shows compact MEMORY.md/USER.md rows with editable limits, entries and reset', async () => {
+    vi.mocked(getMemoryStatus).mockResolvedValue(status(''))
+    const onLimitChange = vi.fn()
+    render(
+      <MemoryLayersPanel
+        limits={{ memory: 3000, user: 2000 }}
+        onLimitChange={onLimitChange}
+        provider=""
+        variant="files"
+      />
+    )
+
+    await screen.findByTestId('builtin-memory-files')
+    expect(screen.queryByTestId('memory-layers')).toBeNull()
+    expect(screen.getByTestId('builtin-memory-usage-memory').textContent).toMatch(/67 \/ 3000/)
+    expect(screen.getByTestId('builtin-memory-usage-user').textContent).toMatch(/17 \/ 2000/)
+    const memoryLimit = screen.getByTestId('builtin-memory-limit-memory') as HTMLInputElement
+    const userLimit = screen.getByTestId('builtin-memory-limit-user') as HTMLInputElement
+    await waitFor(() => expect(memoryLimit.value).toBe('3000'))
+    expect(userLimit.value).toBe('2000')
+
+    fireEvent.change(memoryLimit, { target: { value: '3500' } })
+    fireEvent.blur(memoryLimit, { target: { value: '3500' } })
+    expect(onLimitChange).toHaveBeenCalledWith('memory', 3500)
+
+    fireEvent.click(screen.getByTestId('builtin-memory-toggle-user'))
+    expect(screen.getByTestId('builtin-memory-entries-user').textContent).toContain('user entry one')
+    fireEvent.click(screen.getByTestId('builtin-memory-clear-user'))
+    await waitFor(() => expect(resetMemory).toHaveBeenCalledWith('user', undefined))
+  })
+
   it('shows built-in usage, expands entries, and clears MEMORY.md via the reset API', async () => {
     vi.mocked(getMemoryStatus).mockResolvedValue(status('byterover'))
     render(<MemoryLayersPanel provider="byterover" />)

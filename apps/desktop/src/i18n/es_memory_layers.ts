@@ -33,6 +33,7 @@ export const esMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'Mostrar entradas',
   hideEntries: 'Ocultar entradas',
   noEntries: 'Aún no hay entradas.',
+  charLimit: 'Límite de caracteres',
   clearFile: file => `Vaciar ${file}`,
   clearConfirm: file => `¿Vaciar ${file}? Se eliminarán todas sus entradas.`,
   clearDone: file => `${file} vaciado.`,

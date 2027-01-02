@@ -1086,7 +1086,7 @@ export const jaOverrides = {
         'システムトレイを利用できないため、通常どおり最小化・終了します。再試行するには一度オフにしてからオンにしてください。',
       none: 'なし',
       noneParen: '(なし)',
-      builtinOnly: '内蔵のみ',
+      builtinOnly: '組み込みメモリーのみ',
       notSet: '未設定',
       commaSeparated: 'カンマ区切りの値',
       searchPlaceholder: '検索…',

@@ -32,6 +32,7 @@ export const arMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'عرض المدخلات',
   hideEntries: 'إخفاء المدخلات',
   noEntries: 'لا توجد مدخلات بعد.',
+  charLimit: 'حد الأحرف',
   clearFile: file => `مسح ${file}`,
   clearConfirm: file => `مسح ${file}؟ ستُحذف كل المدخلات.`,
   clearDone: file => `تم مسح ${file}.`,

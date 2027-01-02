@@ -31,6 +31,7 @@ export interface MemoryLayersTranslations {
   showEntries: string
   hideEntries: string
   noEntries: string
+  charLimit: string
   clearFile: (file: string) => string
   clearConfirm: (file: string) => string
   clearDone: (file: string) => string

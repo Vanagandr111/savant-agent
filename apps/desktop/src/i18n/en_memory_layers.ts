@@ -33,6 +33,7 @@ export const enMemoryLayers: MemoryLayersTranslations = {
   showEntries: 'Show entries',
   hideEntries: 'Hide entries',
   noEntries: 'No entries yet.',
+  charLimit: 'Character limit',
   clearFile: file => `Clear ${file}`,
   clearConfirm: file => `Clear ${file}? This deletes every entry in it.`,
   clearDone: file => `${file} cleared.`,

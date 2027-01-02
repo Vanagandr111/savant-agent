@@ -1453,7 +1453,7 @@ export const en: Translations = {
         'The system tray is unavailable. Windows will minimize and close normally. Turn this off and on to retry.',
       none: 'None',
       noneParen: '(none)',
-      builtinOnly: 'Built-in only',
+      builtinOnly: 'Built-in memory only',
       notSet: 'Not set',
       commaSeparated: 'comma-separated values',
       searchPlaceholder: 'Search…',
